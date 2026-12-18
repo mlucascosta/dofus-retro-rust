@@ -205,7 +205,7 @@ Pendências do lote 2:
 - `KICKFIGHT`, `ENDFIGHT`, `ENDFIGHTNULL`, `ENDFIGHTALL`, `CLEANFIGHT`: mexem no motor de luta, que outra frente está
   tocando.
 - `MORPH`, `SIZE`, `DEMORPHALL`, `FULLMORPH`, `UNFULLMORPH` (o personagem não tem aparência trocável), `TITRE`, `INV`,
-  `EMOTE`, `LSPELL`, `UNLSPELL`, `GETCASES`, `LISTMAP` (sem coordenadas de mapa), `RETURNTP`, `SAVETHAT`, `APPLYTHAT`.
+  `EMOTE`, `LSPELL`, `UNLSPELL`, `GETCASES`, `RETURNTP`, `SAVETHAT`, `APPLYTHAT`.
 - Armadilhas (`ADDTRIGGER`...), mapa (`ERASEMAP`, `RMOBS`, `MOVEMOB`, `ADDNPC`, `DELNPC`...), monstros de sub-área,
   `SF`, `FIGHTPOS`, guilda criada por comando, presentes, `RELOAD`, `UTILITY`.
 - `RENAMEPERSO`: quem está em linha vê o nome antigo até entrar de novo; o nome é chave dos objetos e da banca (feito)
@@ -226,3 +226,6 @@ Pendências do lote 2:
 Pendências: `.groupe` (grupo com os outros personagens da mesma conexão), `.event`, `.auction`; o modo mestre inteiro;
 `.transfert` sem a exclusão dos tipos de objeto do jogo (poção, documento, missão e outros) e sem a variante do mestre
 (recolher os objetos dos seguidores); `.banque` sem a assinatura.
+
+`LISTMAP` (T283): lista os mapas que estão na mesma posição do mundo que o mapa de quem digita, `número | ` para cada um, pela tabela de
+posição do importador (spec 46 §31); sem posição para o mapa, uma linha avisando.

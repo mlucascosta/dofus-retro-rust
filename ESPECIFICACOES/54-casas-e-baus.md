@@ -179,6 +179,12 @@ Na compra (1.6): se a casa tinha dono, os itens de cada baú vão para o banco d
 banco dele junto com o preço; os baús ficam com zero kamas, código `-` e o comprador como dono. Sem dono antigo os itens
 ficam onde estão e os kamas dos baús somem.
 
+### 2.9 A lixeira (habilidade 153)
+
+Uma lixeira (objeto que não é de baú) com a habilidade 153 abre o baú que a tabela guarda na célula dela, sem código e dentro
+ou fora de casa (o jogo abre com a chave `-`). Quem já tem o baú aberto bloqueia: o segundo recebe `Im120`. Célula sem baú
+na tabela: nada. O baú aberto assim usa as mesmas trocas de objetos e kamas (§2.6).
+
 ### 2.8 Pendências desta seção
 
 1. Um visitante sem guilda não consegue abrir o baú com o código (o código vai para a porta). O jogo parece não ter
@@ -187,7 +193,7 @@ ficam onde estão e os kamas dos baús somem.
    conta; aqui só vale a regra de 2.4 (o dono da casa vira dono do baú ao abri-lo).
 3. Os textos do baú cheio e do baú só para guilda não estão claros; vão como avisos simples.
 4. O baú criado sozinho só em mapa de dentro da casa (2.3) e os itens com dono gravado (2.6) são cuidados daqui, não do jogo.
-5. A habilidade 153 (lixeira) abre um baú; fica fora.
+5. A habilidade 153 (lixeira) abre um baú: feito em 18/12 (§2.9).
 
 ## 3. Casas de guilda: pôr na guilda, direitos, lista e teleporte
 

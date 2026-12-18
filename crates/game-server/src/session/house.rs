@@ -164,7 +164,7 @@ impl Session {
     /// `GA500<cell>;<skill>` on a house door (spec 54 §1.3). None when the cell is not a door object or the skill is not
     /// one of a house: the other uses go on as before.
     pub(super) fn use_house_object(&mut self, cell: CellId, skill: u32, world: &mut World) -> Option<Reply> {
-        if matches!(skill, crate::chests::SKILL_OPEN | crate::chests::SKILL_LOCK) {
+        if matches!(skill, crate::chests::SKILL_OPEN | crate::chests::SKILL_LOCK | crate::chests::SKILL_TRASH) {
             return self.use_chest_object(cell, skill, world);
         }
         if !matches!(

@@ -48,7 +48,9 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let accounts = match store::Store::open(&args.store).and_then(|store| Accounts::from_store(&store)) {
+    let accounts = match store::Store::open(&args.store)
+        .and_then(|store| Accounts::from_store(&store).map(|accounts| accounts.attach(Arc::new(store))))
+    {
         Ok(accounts) => accounts,
         Err(message) => {
             eprintln!("login-server: {message}");

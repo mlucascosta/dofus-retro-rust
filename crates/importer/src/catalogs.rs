@@ -18,6 +18,8 @@ pub const SCHEMAS: &str = "schemafights";
 pub const TUTORIALS: &str = "tutoriel";
 pub const MARKETS: &str = "hdvs";
 pub const MARKET_ITEMS: &str = "hdvs_items";
+/// The map table of the dump: only its position column is read (spec 46 §31).
+pub const MAPS: &str = "maps";
 
 /// Every table this module reads, in the order the files are written.
 pub const TABLES: &[&str] = &[
@@ -33,6 +35,7 @@ pub const TABLES: &[&str] = &[
     TUTORIALS,
     MARKETS,
     MARKET_ITEMS,
+    MAPS,
 ];
 
 /// One written file: its text, how many lines, and the rows left out.
@@ -430,6 +433,35 @@ pub fn market_items(store: &Store) -> Result<FileOut, Vec<String>> {
     Ok(out)
 }
 
+/// `map:x:y:subarea`, the position of each map on the world grid and its subarea (spec 46 §31). The dump keeps both in the
+/// `mappos` column of `maps` as `x,y,subarea`. The first row of a map is kept; a row whose position does not read is left
+/// out. A subarea of 0 means the map has none.
+pub fn map_positions(store: &Store) -> Result<FileOut, Vec<String>> {
+    let table = table(store, MAPS)?;
+    let at = columns(table, MAPS, &["id", "mappos"])?;
+    let mut out = FileOut { text: String::new(), lines: 0, warnings: Vec::new() };
+    let mut seen = std::collections::HashSet::new();
+    for row in &table.rows {
+        let Some(map) = whole(&row[at[0]]).filter(|m| *m >= 0) else {
+            out.warnings.push(format!("{MAPS}: a row has a map number that does not read, left out"));
+            continue;
+        };
+        let text = text_of(&row[at[1]]);
+        let parts: Vec<Option<i64>> = text.split(',').map(|p| p.trim().parse().ok()).collect();
+        let [Some(x), Some(y), Some(subarea)] = parts[..] else {
+            out.warnings.push(format!("{MAPS}: map {map} has a position that does not read, left out"));
+            continue;
+        };
+        if subarea < 0 || !seen.insert(map) {
+            out.warnings.push(format!("{MAPS}: map {map} has a negative subarea or is given twice, left out"));
+            continue;
+        }
+        out.text.push_str(&format!("{map}:{x}:{y}:{subarea}\n"));
+        out.lines += 1;
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -581,6 +613,20 @@ mod tests {
         let out = market_items(&store_of(sql, &[MARKET_ITEMS])).expect("converts");
         assert_eq!(out.text, "4:4216:7:100:10:281:12:00\n");
         assert_eq!(out.lines, 1);
+        assert_eq!(out.warnings.len(), 2);
+    }
+
+    #[test]
+    fn map_positions_read_x_y_and_subarea_and_leave_out_a_bad_or_repeated_row() {
+        let sql = "CREATE TABLE `maps` (`id` int, `mappos` varchar(15));
+            INSERT INTO `maps` VALUES (7411, '5,-3,12');
+            INSERT INTO `maps` VALUES (7412, '5,-4,12');
+            INSERT INTO `maps` VALUES (7411, '9,9,9');
+            INSERT INTO `maps` VALUES (7413, 'x,1,2');
+            INSERT INTO `maps` VALUES (7414, '0,0,0');";
+        let out = map_positions(&store_of(sql, &[MAPS])).expect("converts");
+        assert_eq!(out.text, "7411:5:-3:12\n7412:5:-4:12\n7414:0:0:0\n");
+        assert_eq!(out.lines, 3);
         assert_eq!(out.warnings.len(), 2);
     }
 }

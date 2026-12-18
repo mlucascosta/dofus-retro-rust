@@ -17,14 +17,15 @@ fn draw(top: u32) -> u32 {
     (nanos.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as u32 % top + 1
 }
 
-/// The coordinates of a map as the notices give them: the ones the zaaps know, `0,0` for the others.
+/// The coordinates of a map as the notices give them: the ones the importer read from the dump, else the ones the zaaps
+/// know, `0,0` for the others.
 fn coordinates(world: &World, map: u32) -> (i32, i32) {
-    world.zaaps.get(map).map_or((0, 0), |z| (z.x, z.y))
+    known_coordinates(world, map).unwrap_or((0, 0))
 }
 
-/// The coordinates of a map when the zaaps know it, None otherwise.
+/// The coordinates of a map when the dump positions or the zaaps know it, None otherwise.
 pub(super) fn known_coordinates(world: &World, map: u32) -> Option<(i32, i32)> {
-    world.zaaps.get(map).map(|z| (z.x, z.y))
+    world.presence.map_positions.get(&map).map(|p| (p.x, p.y)).or_else(|| world.zaaps.get(map).map(|z| (z.x, z.y)))
 }
 
 /// The most defenders a collector takes: the size of a team in a fight (the game asks the map, which gives up to eight).
@@ -416,10 +417,12 @@ pub(super) struct Spoils {
 pub(super) fn collector_spoils(world: &World, fight: &Fight) -> Option<Spoils> {
     let foe = fight.collector.as_ref().filter(|_| fight.outcome() == Some(0))?;
     let collector = world.presence.collectors.get(foe.number)?;
-    let winners = fight.heroes.len().max(1) as u64;
+    // the defenders of the collector are on its side: only the attackers take its spoils
+    let attackers = fight.team_heroes(0);
+    let winners = attackers.len().max(1) as u64;
     // the game divides the kamas by the number of winners twice: the ceiling, then the floor of each share
     let kamas = collector.kamas.div_ceil(winners) / winners;
-    let in_guild = fight.heroes.iter().filter(|&&h| world.presence.guilds.of(CharacterId(h)).is_some()).count() as u64;
+    let in_guild = attackers.iter().filter(|&&h| world.presence.guilds.of(CharacterId(h)).is_some()).count() as u64;
     let guild_xp = collector.xp.checked_div(in_guild).unwrap_or(0);
     // every winner takes the next `floor(items / winners) + 1` stacks of the items, shuffled
     let mut stacks = collector.items.clone();
@@ -429,8 +432,7 @@ pub(super) fn collector_spoils(world: &World, fight: &Fight) -> Option<Spoils> {
         stacks.swap(k, j);
     }
     let each = stacks.len() / winners as usize + 1;
-    let items = fight
-        .heroes
+    let items = attackers
         .iter()
         .map(|&h| {
             let take = each.min(stacks.len());
@@ -438,6 +440,71 @@ pub(super) fn collector_spoils(world: &World, fight: &Fight) -> Option<Spoils> {
         })
         .collect();
     Some(Spoils { kamas, items, guild_xp })
+}
+
+/// The fight `fight_id` against a collector is about to start: the members of the guild who offered to defend it (`gTJ`)
+/// and are free (in the game, not in a fight) join team 1 on a free cell of it, ready, wherever they stood (the game takes
+/// them to the map first); the others leave the list. Each one is told it left the list (`gITP-`). Done once per fight
+/// (spec 53 §5.5). The session of a defender takes the fight up at its next line (`Session::take_up_fight`).
+pub(super) fn collector_bring_defenders(world: &mut World, fight_id: FightId) {
+    let Some(fight) = world.fights.get_mut(fight_id) else {
+        return;
+    };
+    if !fight.defenders_pending() {
+        return;
+    }
+    fight.defenders_called = true;
+    let Some(number) = fight.collector.as_ref().map(|c| c.number) else {
+        return;
+    };
+    let Some(actor) = world.presence.collectors.get(number).map(Collector::actor_id) else {
+        return;
+    };
+    let listed: Vec<i64> = world.presence.collectors.defenders(number).to_vec();
+    for who in listed {
+        let id = CharacterId(who);
+        let alive = world.characters.get(id).is_some_and(|c| c.energy != crate::energy::DEAD);
+        let conn = world.presence.conn_of(id);
+        let free = alive && world.fights.find_by_hero(who).is_none();
+        let joined = match conn.filter(|_| free) {
+            Some(conn) => bring_defender(world, fight_id, id, conn),
+            None => false,
+        };
+        if !joined {
+            world.presence.collectors.leave_defence(number, who);
+        }
+        let gone = ServerMessage::GuildCollectorDefenders(format!("-{actor}|{}", guilds::to_base36(who as u64)));
+        world.presence.send_to_player(id, gone);
+    }
+}
+
+/// One defender of [`collector_bring_defenders`] into the fight: its packets, the others of the fight told, its map left.
+fn bring_defender(world: &mut World, fight_id: FightId, id: CharacterId, conn: ConnId) -> bool {
+    super::combat::recover_life(world, id);
+    let Some(stats) =
+        world.characters.get(id).map(|c| super::combat::hero_of(c, &worn_bonus(c, world.inventories, world.items)))
+    else {
+        return false;
+    };
+    let Some(fight) = world.fights.get_mut(fight_id) else {
+        return false;
+    };
+    let Some(cell) = fight.join_defender(id.0, stats) else {
+        return false;
+    };
+    let gm = fight.gm_packet();
+    let packets = vec![fight.join(), fight.places_of(id.0), gm.clone(), fight.positions()];
+    let others: Vec<i64> = fight.heroes.iter().copied().filter(|&h| h != id.0).collect();
+    world.presence.leave(conn);
+    world.presence.join_fight(conn, id.0);
+    for message in packets {
+        world.presence.send_to_character(id.0, message);
+    }
+    for hero in others {
+        world.presence.send_to_character(hero, gm.clone());
+        world.presence.send_to_character(hero, ServerMessage::FightCells(vec![(id.0, CellId(cell as u16))]));
+    }
+    true
 }
 
 impl Session {
@@ -925,6 +992,77 @@ mod tests {
         ));
         // a fighting collector is not a map actor, is not opened, is not attacked twice
         assert!(collector_actors(&world_of(&mut realm), 1001).is_empty());
+    }
+
+    /// A defender, the second member, called by `gTJ` while Bow attacks; Bow is ready and the fight starts.
+    #[test]
+    fn defenders_who_offered_join_team_1_when_the_last_attacker_is_ready_and_get_the_side_of_the_collector() {
+        let (mut realm, mut s1, rx2, _) = attacked();
+        let mut s2 = log_in_as(&mut realm, 2, 2);
+        // the second connection of the test was opened by `attacked`; the member offers to defend
+        realm.handle(&mut s2, "gTJ-10000");
+        assert_eq!(realm.presence.collectors.defenders(0), &[2]);
+        let _ = rx2.try_iter().count();
+        let id = realm.fights.find_by_hero(1).expect("the fight");
+        assert!(realm.fights.get(id).unwrap().team_heroes(1).is_empty(), "not before the start");
+        realm.handle(&mut s1, "GR1");
+        let fight = realm.fights.get(id).unwrap();
+        assert!(fight.started && fight.defenders_called);
+        assert_eq!((fight.team_heroes(0), fight.team_heroes(1)), (vec![1], vec![2]));
+        assert_eq!(realm.fights.find_by_hero(2), Some(id));
+        // the defender is told its join and that it left the list; its session takes the fight up
+        let heard: Vec<ServerMessage> = rx2.try_iter().collect();
+        assert!(heard.iter().any(|m| matches!(m, ServerMessage::FightJoined(_))), "{heard:?}");
+        assert!(heard.iter().any(|m| matches!(m, ServerMessage::GuildCollectorDefenders(t) if t.starts_with("-"))));
+        realm.handle(&mut s2, "GR1");
+        assert_eq!(s2.fight, Some(id));
+        // the collector wins: the attacker loses and the defender wins, the entry of each tells its side
+        for f in realm.fights.get_mut(id).map(|f| f.fighters.iter_mut().filter(|f| f.team == 0)).unwrap() {
+            f.life = 0;
+        }
+        let ended = realm.handle(&mut s2, "Gt").messages;
+        let ServerMessage::FightEnded { raw, .. } =
+            ended.iter().find(|m| matches!(m, ServerMessage::FightEnded { .. })).expect("the end")
+        else {
+            panic!()
+        };
+        assert!(raw.contains("|0;1;Bow;") && raw.contains("|2;2;Belle;"), "{raw}");
+        assert!(realm.presence.collectors.defenders(0).is_empty(), "the list goes with the fight");
+        assert!(realm.presence.collectors.on_map(1001).is_some(), "the collector stays");
+    }
+
+    #[test]
+    fn a_defender_that_is_busy_in_a_fight_is_left_out_and_dropped_from_the_list() {
+        let (mut realm, mut s1, _rx2, _) = attacked();
+        let mut s2 = log_in_as(&mut realm, 2, 2);
+        realm.handle(&mut s2, "gTJ-10000");
+        // the defender went into another fight before the start
+        let mut other = realm.fights.get(realm.fights.find_by_hero(1).unwrap()).unwrap().clone();
+        other.heroes = vec![2];
+        realm.fights.create(other);
+        realm.handle(&mut s1, "GR1");
+        let id = realm.fights.find_by_hero(1).unwrap();
+        let fight = realm.fights.get(id).unwrap();
+        assert!(fight.started && fight.team_heroes(1).is_empty());
+        assert!(realm.presence.collectors.defenders(0).is_empty());
+    }
+
+    #[test]
+    fn the_alert_of_the_guild_carries_the_coordinates_the_dump_gave_the_map() {
+        let (mut realm, mut s1) = loaded();
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        realm.presence.open(2, tx2);
+        let mut s2 = log_in_as(&mut realm, 2, 2);
+        realm.handle(&mut s2, "GI");
+        realm.presence.guilds.of_mut(CharacterId(1)).unwrap().add_member(CharacterId(2), 0);
+        realm.presence.map_positions = crate::collectors::parse_map_positions("1001:5:-3:12\n").unwrap();
+        let _ = rx2.try_iter().count();
+        realm.handle(&mut s1, "GA909-10000");
+        let heard: Vec<ServerMessage> = rx2.try_iter().collect();
+        assert!(
+            heard.iter().any(|m| matches!(m, ServerMessage::GuildCollectorAlert(a) if a.ends_with("|.|5|-3"))),
+            "{heard:?}"
+        );
     }
 
     #[test]

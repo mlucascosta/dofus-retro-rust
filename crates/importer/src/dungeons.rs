@@ -274,6 +274,84 @@ pub fn count_rule_of(source: &str) -> Result<Option<CountRule>, String> {
     Ok(Some(CountRule { map, monster, count, then: dest(then_entry)?, otherwise: dest(else_entry)? }))
 }
 
+/// A room rule of a dungeon whose rooms send the winners by the kind of monster they beat: with exactly `count` monsters
+/// of `monster` defeated the winners go to `dest` (spec 50 T267).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExitRule {
+    pub map: i64,
+    pub monster: i64,
+    pub count: i64,
+    pub dest: (i64, i64),
+}
+
+/// The members of the local group lists of a script, in the order they are written: `(name, monsters)`.
+fn local_groups(script: &Script, source: &str) -> Vec<(String, Vec<i64>)> {
+    let mut out = Vec::new();
+    for line in source.lines() {
+        let Some(rest) = line.strip_prefix("local ") else { continue };
+        let Some((name, value)) = rest.split_once('=') else { continue };
+        let name = name.trim();
+        if !value.trim().starts_with('{') || name.contains(' ') {
+            continue;
+        }
+        let Some(table) = script.local(name).and_then(Value::as_table) else { continue };
+        let members: Vec<i64> = table
+            .entries
+            .iter()
+            .filter_map(|(_, v)| v.as_table().and_then(|t| t.index(1)).and_then(Value::as_int))
+            .collect();
+        if !members.is_empty() {
+            out.push((name.to_owned(), members));
+        }
+    }
+    out
+}
+
+/// The room rules of a dungeon script that picks the next room by the monster beaten: a `mapsInfo` table with a `down`
+/// and a `right` destination per room, the models `downMobId` and `rightMobId` whose defeat takes those ways, and the
+/// model `bossMobId` whose defeat takes the winners to the place of its `p:teleport`. The number of monsters of each
+/// model is counted in the first local group list that holds it. A script of another form gives no rule.
+pub fn exit_rules_of(source: &str) -> Result<Vec<ExitRule>, String> {
+    let model = |name: &str| after(source, &format!("local {name} =")).and_then(leading_int);
+    let (Some(down), Some(right), Some(boss)) = (model("downMobId"), model("rightMobId"), model("bossMobId")) else {
+        return Ok(Vec::new());
+    };
+    let mut script = Script::new();
+    script.run(source).map_err(|e| format!("line {}: {}", e.line, e.message))?;
+    let Some(rooms) = script.local("mapsInfo").and_then(Value::as_table) else { return Ok(Vec::new()) };
+    let groups = local_groups(&script, source);
+    let count = |monster: i64| -> Result<i64, String> {
+        let group = groups.iter().find(|(_, members)| members.contains(&monster));
+        group
+            .map(|(_, members)| members.iter().filter(|m| **m == monster).count() as i64)
+            .ok_or_else(|| format!("no group list holds monster {monster}"))
+    };
+    let pair = |t: &Table, field: &str| -> Option<(i64, i64)> {
+        let t = t.get(field)?.as_table()?;
+        Some((t.index(1)?.as_int()?, t.index(2)?.as_int()?))
+    };
+    let boss_dest = {
+        // the last such branch is the end-of-fight one (an earlier one only tells which group has the boss)
+        let marker = "== bossMobId then";
+        let at = source.rfind(marker).map(|at| &source[at + marker.len()..]).ok_or("no branch for the boss")?;
+        let at = after(at, "p:teleport(").ok_or("the boss branch does not teleport")?;
+        (
+            leading_int(at).ok_or("the boss place is not a map")?,
+            leading_int(after(at, ",").ok_or("no cell")?).ok_or("no cell")?,
+        )
+    };
+    let mut rules = Vec::new();
+    for (key, value) in &rooms.entries {
+        let (Key::Int(map), Some(fields)) = (key, value.as_table()) else { continue };
+        for (monster, field) in [(down, "down"), (right, "right")] {
+            let dest = pair(fields, field).ok_or_else(|| format!("map {map}: {field} is not a map and a cell"))?;
+            rules.push(ExitRule { map: *map, monster, count: count(monster)?, dest });
+        }
+        rules.push(ExitRule { map: *map, monster: boss, count: count(boss)?, dest: boss_dest });
+    }
+    Ok(rules)
+}
+
 /// The `staticGroups` value a room's fixed group makes: a list with one item, `{cell, {members}}`.
 pub fn static_groups(cell: i64, members: &Table) -> Value {
     let item = Table {
@@ -360,12 +438,22 @@ pub fn convert(
             Err(e) => out.warnings.push(format!("{file}: {e}, the rule is left out")),
         }
     }
+    let mut exit_rules = Vec::new();
+    for (file, source) in dungeons {
+        match exit_rules_of(source) {
+            Ok(found) => exit_rules.extend(found),
+            Err(e) => out.warnings.push(format!("{file}: {e}, the exit rules are left out")),
+        }
+    }
     for (map, (_, (dest_map, dest_cell))) in &rooms {
         let _ = writeln!(lines, "S{map}:{dest_map}:{dest_cell}");
         out.rooms += 1;
     }
     for rule in rules.values() {
         let _ = writeln!(lines, "R{}:{}:{}:{}:{}", rule.map, rule.monster, rule.count, rule.then.0, rule.then.1);
+    }
+    for rule in &exit_rules {
+        let _ = writeln!(lines, "R{}:{}:{}:{}:{}", rule.map, rule.monster, rule.count, rule.dest.0, rule.dest.1);
     }
     if !errors.is_empty() {
         return Err(errors);
@@ -499,6 +587,22 @@ mod tests {
         let files = crate::groups::convert(&script, &grades, &BTreeMap::new()).expect("converts");
         assert_eq!(files.fixed, 1);
         assert!(files.groups.contains("270@134,1,2!30000"), "{}", files.groups);
+    }
+
+    #[test]
+    fn rooms_that_send_the_winners_by_the_monster_beaten_give_one_rule_per_way() {
+        let source = "local downMobId = 819\nlocal rightMobId = 820\nlocal bossMobId = 289\n\
+            local mapsInfo = {\n [100] = {down = {101, 5}, right = {102, 6}},\n [101] = {down = {100, 7}, right = {102, 8}}\n}\n\
+            local bossGroup = {\n {289, {1}},\n {823, {1}}\n}\n\
+            local groupA = {\n {820, {1}},\n {820, {1}},\n {281, {1}}\n}\n\
+            local groupB = {\n {819, {1}},\n {819, {1}},\n {819, {1}}\n}\n\
+            local function onFightEnd(p)\n if mob:id() == bossMobId then\n p:teleport(900, 50)\n end\nend\n";
+        let rules = exit_rules_of(source).expect("reads");
+        assert_eq!(rules.len(), 6);
+        assert!(rules.contains(&ExitRule { map: 100, monster: 819, count: 3, dest: (101, 5) }));
+        assert!(rules.contains(&ExitRule { map: 101, monster: 820, count: 2, dest: (102, 8) }));
+        assert!(rules.contains(&ExitRule { map: 101, monster: 289, count: 1, dest: (900, 50) }));
+        assert_eq!(exit_rules_of("local mapsInfo = {}\n").expect("reads"), Vec::new());
     }
 
     #[test]

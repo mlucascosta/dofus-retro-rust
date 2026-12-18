@@ -21,6 +21,7 @@ impl Session {
             "RENAMEPERSO" => self.console_rename_character(words, world),
             "LISTEXTRA" => vec![line(0, texts::admin_no_extra_monsters())],
             "LISTTYPE" => console_list_type(words, world),
+            "LISTMAP" => self.console_list_map(world),
             "ITEMSET" => self.console_item_set(words, world),
             "RESET" => self.console_reset(words, world),
             "RESETALL" => self.console_reset_all(world),
@@ -253,6 +254,21 @@ fn console_list_type(words: &[&str], world: &World) -> Vec<ServerMessage> {
     models.sort_unstable();
     let list: Vec<String> = models.iter().map(u32::to_string).collect();
     vec![line(0, &texts::admin_type_list(&list.join(",")))]
+}
+
+impl Session {
+    /// `LISTMAP`: the numbers of the maps that stand on the same position of the world grid as the map of the speaker
+    /// (spec 51 §8), from the positions the importer read from the dump (spec 46 §31).
+    fn console_list_map(&self, world: &World) -> Vec<ServerMessage> {
+        let Some(position) = self.place.and_then(|(map, _)| world.presence.map_positions.get(&map)) else {
+            return vec![line(0, texts::admin_map_position_unknown())];
+        };
+        let list: String = crate::collectors::maps_at(&world.presence.map_positions, position.x, position.y)
+            .iter()
+            .map(|m| format!("{m} | "))
+            .collect();
+        vec![line(0, &texts::admin_map_list(position.x, position.y, &list))]
+    }
 }
 
 /// The objects `.transfert` never moves (the tools of the jobs that are not for the bank).
@@ -488,6 +504,16 @@ mod tests {
     fn listextra_says_there_are_no_extra_monsters() {
         let (mut realm, mut admin, _o, _rx) = pair(2);
         assert_eq!(said(&mut realm, &mut admin, "LISTEXTRA"), vec!["Não existe nenhum monstro extra."]);
+    }
+
+    #[test]
+    fn listmap_lists_the_maps_on_the_position_of_the_map_of_the_speaker() {
+        let (mut realm, mut admin, _o, _rx) = pair(2);
+        assert_eq!(said(&mut realm, &mut admin, "LISTMAP"), vec!["A posição deste mapa não é conhecida."]);
+        let map = admin.place.unwrap().0;
+        realm.presence.map_positions =
+            crate::collectors::parse_map_positions(&format!("{map}:5:-3:12\n7:5:-3:12\n8:6:-3:12\n")).unwrap();
+        assert_eq!(said(&mut realm, &mut admin, "LISTMAP"), vec![format!("Mapas na posição (5,-3): 7 | {map} | ")],);
     }
 
     #[test]

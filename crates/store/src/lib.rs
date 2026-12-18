@@ -13,6 +13,7 @@ pub mod marriages;
 pub mod merchants;
 pub mod paddocks;
 pub mod password;
+pub mod settings;
 
 use codec::{Reader, Writer};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
@@ -20,7 +21,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The schema number kept in `meta`.
-pub const FORMAT: u32 = 11;
+pub const FORMAT: u32 = 12;
 const NEWEST: u8 = 1;
 /// Version 1 of a mount record ended with the percent of the experience; version 2 does not (it is on the
 /// character); version 3 ends with the map of the paddock whose stable holds the mount; version 4 adds whether the mount
@@ -29,8 +30,9 @@ const MOUNT_VERSION: u8 = 4;
 /// Version 1 of a character record had no administration group; version 2 ends with it; version 3 adds the percent of
 /// the experience given to the mount; version 4 adds the quest book (spec 41 §26); version 5 adds the raised spell levels (spec 41 §4l); version 6 adds the base points bought with capital; version 7 adds the points not spent yet.
 const CHARACTER_VERSION: u8 = 8;
-/// Version 1 of an account record had the password as typed; version 2 has its Argon2 hash (spec 49, section 12).
-const ACCOUNT_VERSION: u8 = 2;
+/// Version 1 of an account record had the password as typed; version 2 has its Argon2 hash (spec 49, section 12);
+/// version 3 ends with the secret question.
+const ACCOUNT_VERSION: u8 = 3;
 /// Version 1 of an item record ended at the effect text. Version 2 adds the forge well (spec 48 §8, spec 49).
 const ITEM_VERSION: u8 = 2;
 
@@ -60,6 +62,8 @@ pub struct Account {
     /// The PHC string of the Argon2id hash of the password (see [`password`]); never the clear text.
     pub password_hash: String,
     pub nickname: String,
+    /// The secret question the login sends; empty for none.
+    pub question: String,
 }
 
 /// Where one character is in one quest (spec 41 §26). The catalog stays out of the store.
@@ -241,6 +245,16 @@ pub struct State {
     pub gifts: Vec<gifts::GiftsRow>,
     /// The objects eaten by mimibiotes (spec 48 §12b).
     pub eaten: Vec<gifts::EatenRow>,
+    /// The chat channels each character listens to (spec 41 §4f).
+    pub channels: Vec<settings::ChannelsRow>,
+    /// The shortcut bar of each character (spec 41 §33).
+    pub shortcuts: Vec<settings::ShortcutsRow>,
+    /// The options of the jobs of each character (`JO`, spec 45 §15).
+    pub job_options: Vec<settings::JobOptionsRow>,
+    /// The characters whose public workshop is open (spec 41 §33).
+    pub workshops: Vec<i64>,
+    /// The units sold and the kamas paid by model, for the average price of the market (spec 41 §32).
+    pub sales: Vec<settings::SaleRow>,
     /// The friends of each account: (account, friend accounts in the order added).
     pub friends: Vec<(String, Vec<String>)>,
     /// The enemies of each account, in the same form.
@@ -416,13 +430,15 @@ fn sync_texts(
 
 fn encode_account(a: &Account) -> Vec<u8> {
     let mut w = Writer::new(ACCOUNT_VERSION);
-    w.text(&a.password_hash).text(&a.nickname);
+    w.text(&a.password_hash).text(&a.nickname).text(&a.question);
     w.finish()
 }
 
 fn decode_account(name: &str, bytes: &[u8]) -> Result<Account, String> {
-    let (mut r, _) = Reader::new("account", bytes, ACCOUNT_VERSION)?;
-    let account = Account { name: name.to_owned(), password_hash: r.text()?, nickname: r.text()? };
+    let (mut r, version) = Reader::new("account", bytes, ACCOUNT_VERSION)?;
+    let (password_hash, nickname) = (r.text()?, r.text()?);
+    let question = if version >= 3 { r.text()? } else { String::new() };
+    let account = Account { name: name.to_owned(), password_hash, nickname, question };
     r.done("account")?;
     Ok(account)
 }
@@ -780,6 +796,11 @@ impl Store {
             tx.open_table(paddocks::PADDOCKS).map_err(|e| db_err("paddock_states", e))?;
             tx.open_table(gifts::GIFTS).map_err(|e| db_err("gifts", e))?;
             tx.open_table(gifts::EATEN).map_err(|e| db_err("eaten", e))?;
+            tx.open_table(settings::CHANNELS).map_err(|e| db_err("channels", e))?;
+            tx.open_table(settings::SHORTCUTS).map_err(|e| db_err("shortcuts", e))?;
+            tx.open_table(settings::JOB_OPTIONS).map_err(|e| db_err("job_options", e))?;
+            tx.open_table(settings::WORKSHOPS).map_err(|e| db_err("workshops", e))?;
+            tx.open_table(settings::SALES).map_err(|e| db_err("market_sales", e))?;
             tx.open_table(FRIENDS).map_err(|e| db_err("friends", e))?;
             tx.open_table(ENEMIES).map_err(|e| db_err("enemies", e))?;
             tx.open_table(BANS).map_err(|e| db_err("bans", e))?;
@@ -881,6 +902,32 @@ impl Store {
         for entry in table.iter().map_err(|e| db_err("eaten", e))? {
             let (_, v) = entry.map_err(|e| db_err("eaten", e))?;
             state.eaten.push(gifts::decode_eaten(v.value())?);
+        }
+        let table = tx.open_table(settings::CHANNELS).map_err(|e| db_err("channels", e))?;
+        for entry in table.iter().map_err(|e| db_err("channels", e))? {
+            let (k, v) = entry.map_err(|e| db_err("channels", e))?;
+            state.channels.push(settings::decode_channels(k.value(), v.value())?);
+        }
+        let table = tx.open_table(settings::SHORTCUTS).map_err(|e| db_err("shortcuts", e))?;
+        for entry in table.iter().map_err(|e| db_err("shortcuts", e))? {
+            let (k, v) = entry.map_err(|e| db_err("shortcuts", e))?;
+            state.shortcuts.push(settings::decode_shortcuts(k.value(), v.value())?);
+        }
+        let table = tx.open_table(settings::JOB_OPTIONS).map_err(|e| db_err("job_options", e))?;
+        for entry in table.iter().map_err(|e| db_err("job_options", e))? {
+            let (k, v) = entry.map_err(|e| db_err("job_options", e))?;
+            state.job_options.push(settings::decode_job_options(k.value(), v.value())?);
+        }
+        let table = tx.open_table(settings::WORKSHOPS).map_err(|e| db_err("workshops", e))?;
+        for entry in table.iter().map_err(|e| db_err("workshops", e))? {
+            let (k, v) = entry.map_err(|e| db_err("workshops", e))?;
+            settings::decode_workshop(v.value())?;
+            state.workshops.push(k.value() as i64);
+        }
+        let table = tx.open_table(settings::SALES).map_err(|e| db_err("market_sales", e))?;
+        for entry in table.iter().map_err(|e| db_err("market_sales", e))? {
+            let (k, v) = entry.map_err(|e| db_err("market_sales", e))?;
+            state.sales.push(settings::decode_sale(k.value(), v.value())?);
         }
         let table = tx.open_table(FRIENDS).map_err(|e| db_err("friends", e))?;
         for entry in table.iter().map_err(|e| db_err("friends", e))? {
@@ -1048,6 +1095,89 @@ impl Store {
         let changed = sync_numbers(&tx, "eaten", gifts::EATEN, new)?;
         tx.commit().map_err(|e| db_err("commit", e))?;
         Ok(changed)
+    }
+
+    /// Makes the table of chat channels hold these rows, writing only the rows that changed (spec 41 §4f).
+    pub fn put_channels(&self, rows: &[settings::ChannelsRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().map(|c| (c.character as u64, settings::encode_channels(c))).collect();
+        let changed = sync_numbers(&tx, "channels", settings::CHANNELS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the shortcut table hold these rows (a character with an empty bar has no row), writing only the rows
+    /// that changed (spec 41 §33).
+    pub fn put_shortcuts(&self, rows: &[settings::ShortcutsRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows
+            .iter()
+            .filter(|s| !s.places.is_empty())
+            .map(|s| (s.character as u64, settings::encode_shortcuts(s)))
+            .collect();
+        let changed = sync_numbers(&tx, "shortcuts", settings::SHORTCUTS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the job options table hold these rows, writing only the rows that changed (spec 45 §15).
+    pub fn put_job_options(&self, rows: &[settings::JobOptionsRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows
+            .iter()
+            .filter(|j| !j.jobs.is_empty())
+            .map(|j| (j.character as u64, settings::encode_job_options(j)))
+            .collect();
+        let changed = sync_numbers(&tx, "job_options", settings::JOB_OPTIONS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the table of the open public workshops hold these characters (spec 41 §33).
+    pub fn put_workshops(&self, characters: &[i64]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = characters.iter().map(|c| (*c as u64, settings::encode_workshop())).collect();
+        let changed = sync_numbers(&tx, "workshops", settings::WORKSHOPS, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Makes the table of the market sales hold these rows, writing only the rows that changed (spec 41 §32).
+    pub fn put_sales(&self, rows: &[settings::SaleRow]) -> Result<usize, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let new = rows.iter().map(|s| (u64::from(s.model), settings::encode_sale(s))).collect();
+        let changed = sync_numbers(&tx, "market_sales", settings::SALES, new)?;
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(changed)
+    }
+
+    /// Keeps the nickname of one account, in one transaction. False when the account does not exist.
+    pub fn set_account_nickname(&self, name: &str, nickname: &str) -> Result<bool, String> {
+        self.change_account(name, |a| a.nickname = nickname.to_owned())
+    }
+
+    /// Keeps the secret question of one account, in one transaction. False when the account does not exist.
+    pub fn set_account_question(&self, name: &str, question: &str) -> Result<bool, String> {
+        self.change_account(name, |a| a.question = question.to_owned())
+    }
+
+    fn change_account(&self, name: &str, change: impl FnOnce(&mut Account)) -> Result<bool, String> {
+        let tx = self.db.begin_write().map_err(|e| db_err("begin", e))?;
+        let found = {
+            let mut table = tx.open_table(ACCOUNT).map_err(|e| db_err("account", e))?;
+            let old = table.get(name).map_err(|e| db_err("account", e))?.map(|v| v.value().to_vec());
+            match old {
+                Some(bytes) => {
+                    let mut account = decode_account(name, &bytes)?;
+                    change(&mut account);
+                    table.insert(name, encode_account(&account).as_slice()).map_err(|e| db_err("account", e))?;
+                    true
+                }
+                None => false,
+            }
+        };
+        tx.commit().map_err(|e| db_err("commit", e))?;
+        Ok(found)
     }
 
     /// Makes the friends table hold these rows (account, friend accounts), writing only the rows that changed (spec 23
@@ -1332,13 +1462,23 @@ mod tests {
     }
 
     fn account(clear: &str) -> Account {
-        Account { name: "conta".into(), password_hash: password::hash(clear).unwrap(), nickname: "Nick".into() }
+        Account {
+            name: "conta".into(),
+            password_hash: password::hash(clear).unwrap(),
+            nickname: "Nick".into(),
+            question: String::new(),
+        }
     }
 
     #[test]
     fn a_clear_password_is_refused_by_every_write_of_accounts() {
         let store = Store::in_memory().unwrap();
-        let clear = Account { name: "conta".into(), password_hash: "segredo".into(), nickname: "Nick".into() };
+        let clear = Account {
+            name: "conta".into(),
+            password_hash: "segredo".into(),
+            nickname: "Nick".into(),
+            question: String::new(),
+        };
         let error = store.put_accounts(std::slice::from_ref(&clear)).unwrap_err();
         assert!(error.contains("not a hash"), "{error}");
         assert!(store.import(std::slice::from_ref(&clear), &sample()).unwrap_err().contains("not a hash"));

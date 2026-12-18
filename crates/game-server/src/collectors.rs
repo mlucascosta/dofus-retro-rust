@@ -133,6 +133,56 @@ pub fn load_map_subareas(path: Option<&std::path::Path>) -> Result<BTreeMap<u32,
     Ok(maps.maps.values().map(|m| (m.id, m.subarea)).collect())
 }
 
+/// The file of the positions of the maps (spec 46 §31): one `map:x:y:subarea` line per map.
+pub const MAP_POSITIONS: &str = "mapas-posicao.txt";
+
+/// Where a map stands on the world grid and the subarea it belongs to (0: none), read from the dump by the importer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapPosition {
+    pub x: i32,
+    pub y: i32,
+    pub subarea: u32,
+}
+
+/// Parses the text of the positions file. A line that does not read refuses the file; a map given twice keeps the first.
+pub fn parse_map_positions(text: &str) -> Result<BTreeMap<u32, MapPosition>, String> {
+    let mut out = BTreeMap::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let bad = || format!("line {}: not `map:x:y:subarea`", n + 1);
+        let parts: Vec<&str> = line.split(':').collect();
+        let [map, x, y, subarea] = parts[..] else { return Err(bad()) };
+        let (Ok(map), Ok(x), Ok(y), Ok(subarea)) = (map.parse(), x.parse(), y.parse(), subarea.parse()) else {
+            return Err(bad());
+        };
+        out.entry(map).or_insert(MapPosition { x, y, subarea });
+    }
+    Ok(out)
+}
+
+/// Reads the positions of the maps from the folder; without a folder or a file there is no data (and then the collector
+/// limit per subarea never refuses, `LISTMAP` lists nothing and the notices give the zaap coordinates only).
+pub fn load_map_positions(dir: Option<&std::path::Path>) -> Result<BTreeMap<u32, MapPosition>, String> {
+    let Some(path) = dir.map(|d| d.join(MAP_POSITIONS)).filter(|p| p.exists()) else {
+        return Ok(BTreeMap::new());
+    };
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse_map_positions(&text).map_err(|e| format!("{MAP_POSITIONS}: {e}"))
+}
+
+/// The subarea of each map that has one (a subarea of 0 is none): what `Collectors::subarea_taken` asks for.
+pub fn subareas_of(positions: &BTreeMap<u32, MapPosition>) -> BTreeMap<u32, u32> {
+    positions.iter().filter(|(_, p)| p.subarea != 0).map(|(m, p)| (*m, p.subarea)).collect()
+}
+
+/// The maps standing on the grid cell `(x, y)`, in map order (what `LISTMAP` lists).
+pub fn maps_at(positions: &BTreeMap<u32, MapPosition>, x: i32, y: i32) -> Vec<u32> {
+    positions.iter().filter(|(_, p)| p.x == x && p.y == y).map(|(m, _)| *m).collect()
+}
+
 /// The collectors of the server and the maps that must wait.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Collectors {
@@ -461,6 +511,24 @@ mod tests {
         assert!(!all.subarea_taken(2, 7412, of), "another guild");
         assert!(!all.subarea_taken(1, 9999, of), "a map with no subarea data");
         assert!(!all.subarea_taken(1, 7412, |_| None), "no subarea data at all");
+    }
+
+    #[test]
+    fn the_positions_file_gives_coordinates_subareas_and_the_maps_of_a_cell() {
+        let text = "# map:x:y:subarea\n7411:5:-3:12\n7412:5:-3:12\n7413:6:-3:13\n7414:0:0:0\n7411:9:9:9\n";
+        let positions = parse_map_positions(text).unwrap();
+        assert_eq!(positions[&7411], MapPosition { x: 5, y: -3, subarea: 12 }, "the first row of a map is kept");
+        assert_eq!(maps_at(&positions, 5, -3), vec![7411, 7412]);
+        let subareas = subareas_of(&positions);
+        assert_eq!(subareas.get(&7413), Some(&13));
+        assert!(!subareas.contains_key(&7414), "a subarea of 0 is none");
+        // the limit of a collector per subarea refuses 7412 once the guild has one on 7411, and never refuses 7413
+        let mut all = Collectors::default();
+        all.place(collector(0, 7411, 1));
+        let of = |m: u32| subareas.get(&m).copied();
+        assert!(all.subarea_taken(1, 7412, of) && !all.subarea_taken(1, 7413, of));
+        assert!(parse_map_positions("7411:5:-3\n").is_err() && parse_map_positions("a:1:2:3\n").is_err());
+        assert_eq!(load_map_positions(None).unwrap(), BTreeMap::new());
     }
 
     #[test]

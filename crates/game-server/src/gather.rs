@@ -121,12 +121,44 @@ impl JobBook {
 
     /// `JO` from the client (spec 45 §15): keeps the options (only bits 1, 2 and 4 count) and the public places of the
     /// job in the place `position`, and answers the packet with what was kept. None when no job of the character is
-    /// there. The options live in memory only (spec 45 §15, pending).
+    /// there. The caller writes them to the store (`persist::save_job_options`).
     pub fn set_options(&mut self, character: i64, position: u32, options: u32, slots: u32) -> Option<ServerMessage> {
         let entry = self.jobs.get_mut(&character)?.values_mut().find(|j| j.slot == position && j.level > 0)?;
         entry.options = options & 7;
         entry.public_slots = slots;
         Some(ServerMessage::JobOptions { position, options: entry.options, slots })
+    }
+
+    /// The options and public places of the jobs that have some, for the store. The job is named by its number, not by
+    /// its place, so a restart cannot mix them.
+    pub fn option_rows(&self) -> Vec<store::settings::JobOptionsRow> {
+        let mut rows: Vec<store::settings::JobOptionsRow> = self
+            .jobs
+            .iter()
+            .filter_map(|(character, known)| {
+                let jobs: Vec<(u32, u32, u32)> = known
+                    .iter()
+                    .filter(|(_, j)| j.options != 0 || j.public_slots != 0)
+                    .map(|(job, j)| (*job, j.options, j.public_slots))
+                    .collect();
+                (!jobs.is_empty()).then_some(store::settings::JobOptionsRow { character: *character, jobs })
+            })
+            .collect();
+        rows.sort_by_key(|r| r.character);
+        rows
+    }
+
+    /// Gives the jobs already known the options the store kept (a job the character does not know is left out).
+    pub fn restore_options(&mut self, rows: &[store::settings::JobOptionsRow]) {
+        for r in rows {
+            let Some(known) = self.jobs.get_mut(&r.character) else { continue };
+            for (job, options, slots) in &r.jobs {
+                if let Some(entry) = known.get_mut(job) {
+                    entry.options = options & 7;
+                    entry.public_slots = *slots;
+                }
+            }
+        }
     }
 
     /// Forgets the jobs of a deleted character.

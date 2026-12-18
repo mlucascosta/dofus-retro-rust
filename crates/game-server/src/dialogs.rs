@@ -11,7 +11,8 @@
 //! - `R<answer>:<action>`: what the answer does (spec 46 §6.17): `P<question>` shows another question; `F` closes the
 //!   dialog; `X` is a complex action not done yet, and closes it too; `J<job>[,<success>[,<failure>]]` learns a job;
 //!   `G<item>,<quantity>` gives (above zero) or takes (below zero) items; `K<amount>` adds kamas; `T<map>,<cell>` is a
-//!   teleport, not done yet (it closes the dialog); `S` opens the mount stable (spec 52 §5); `M<quest>` starts that
+//!   teleport, not done yet (it closes the dialog); `S` opens the mount stable (spec 52 §5); `W` opens the wedding and `D` ends the
+//!   marriage (spec 41 §35); `M<quest>` starts that
 //!   quest and `A<quest>` moves a completed step on to the next one (spec 41 §26). Several actions are joined by `+` and
 //!   run in order; the last one decides how the dialog goes on.
 //!
@@ -49,6 +50,10 @@ pub enum Action {
     StartQuest(u32),
     /// Moves this quest to the next step when the current one is done; the dialog ends (spec 41 §26).
     AdvanceQuest(u32),
+    /// The priest: opens the ceremony for the two who stand on the cells before him (spec 41 §35); the dialog ends.
+    Wedding,
+    /// The priest: ends the marriage of the character for 50 000 kamas (spec 41 §35); the dialog ends.
+    Divorce,
 }
 
 /// A question: its parameters, the answers it offers, and who may see it (spec 41 §4h).
@@ -221,6 +226,8 @@ fn parse_action(text: &str) -> Result<Action, String> {
         ('F' | 'X', [""]) => Ok(Action::Close),
         ('S', [""]) => Ok(Action::Stable),
         ('C', [""]) => Ok(Action::GuildPanel),
+        ('W', [""]) => Ok(Action::Wedding),
+        ('D', [""]) => Ok(Action::Divorce),
         ('J', [job]) => Ok(Action::LearnJob { job: id(job)?, success: None, failure: None }),
         ('J', [job, success]) => Ok(Action::LearnJob { job: id(job)?, success: Some(id(success)?), failure: None }),
         ('J', [job, success, failure]) => {
@@ -246,7 +253,7 @@ fn parse_action(text: &str) -> Result<Action, String> {
         ('M', [quest]) => Ok(Action::StartQuest(id(quest)?)),
         ('A', [quest]) => Ok(Action::AdvanceQuest(id(quest)?)),
         _ => Err("action is P<question>, F, X, J<job>[,<success>[,<failure>]], G<item>,<quantity>, K<amount>, \
-                  T<map>,<cell>, S, Y<side>[,<replace>], M<quest> or A<quest>"
+                  T<map>,<cell>, S, W, D, Y<side>[,<replace>], M<quest> or A<quest>"
             .to_owned()),
     }
 }
@@ -403,6 +410,12 @@ mod tests {
         assert_eq!(d.shown(9999, &class(2)), Some(9999), "a question the table does not have stays");
         assert_eq!(d.question(9404).unwrap().condition, "PG=8");
         assert_eq!(d.question(9500).unwrap().if_false, None);
+    }
+
+    #[test]
+    fn the_priest_actions_are_read() {
+        let d = Dialogs::parse("R1:W\nR2:D\n").unwrap();
+        assert_eq!((d.action(1), d.action(2)), (Action::Wedding, Action::Divorce));
     }
 
     #[test]

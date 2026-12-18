@@ -81,11 +81,14 @@ pub struct Accounts {
     list: Vec<Account>,
     /// What the connections change while the login runs: the nicknames chosen and the authorized addresses.
     live: Arc<Mutex<Live>>,
+    /// The store the nicknames and the questions are written to; none for accounts built from text.
+    store: Option<Arc<store::Store>>,
 }
 
 #[derive(Debug, Default)]
 struct Live {
     nicknames: BTreeMap<String, String>,
+    questions: BTreeMap<String, String>,
     authorized: Vec<String>,
 }
 
@@ -116,7 +119,7 @@ impl Accounts {
             }
             out.push(Account::new(name, Secret::Clear(password.into()), nickname));
         }
-        Ok(Accounts { list: out, live: Arc::default() })
+        Ok(Accounts { list: out, live: Arc::default(), store: None })
     }
 
     /// The accounts the store holds, with the bans it keeps (spec 49).
@@ -127,11 +130,18 @@ impl Accounts {
             .into_iter()
             .map(|a| {
                 let mut account = Account::new(&a.name, Secret::Hash(a.password_hash), &a.nickname);
+                account.question = a.question;
                 account.ban = state.bans.iter().find(|(who, _)| *who == a.name).map(|(_, until)| Ban { until: *until });
                 account
             })
             .collect();
-        Ok(Accounts { list, live: Arc::default() })
+        Ok(Accounts { list, live: Arc::default(), store: None })
+    }
+
+    /// The same accounts, writing the nicknames and the questions they change to `store` from now on (spec 49 §14).
+    pub fn attach(mut self, store: Arc<store::Store>) -> Self {
+        self.store = Some(store);
+        self
     }
 
     /// The same accounts with `account` added or replaced (tests and the caller that builds the list by hand).
@@ -170,9 +180,31 @@ impl Accounts {
         self.list.iter().any(|a| same(&a.name) || same(&self.nickname_of(&a.name)))
     }
 
-    /// Keeps the nickname chosen for the account (in memory: the store is not written by the login).
+    /// Keeps the nickname chosen for the account, and writes it to the store when there is one. A failure is printed;
+    /// the answer to the player stays.
     pub fn set_nickname(&self, name: &str, nickname: &str) {
         self.live().nicknames.insert(name.to_owned(), nickname.to_owned());
+        if let Some(Err(error)) = self.store.as_ref().map(|s| s.set_account_nickname(name, nickname)) {
+            eprintln!("login-server: the nickname was not written: {error}");
+        }
+    }
+
+    /// The secret question of the account: the one set while the login runs, else the one it holds.
+    pub fn question_of(&self, name: &str) -> String {
+        self.live()
+            .questions
+            .get(name)
+            .cloned()
+            .or_else(|| self.get(name).map(|a| a.question.clone()))
+            .unwrap_or_default()
+    }
+
+    /// Keeps the secret question of the account, and writes it to the store when there is one.
+    pub fn set_question(&self, name: &str, question: &str) {
+        self.live().questions.insert(name.to_owned(), question.to_owned());
+        if let Some(Err(error)) = self.store.as_ref().map(|s| s.set_account_question(name, question)) {
+            eprintln!("login-server: the question was not written: {error}");
+        }
     }
 
     /// The addresses the moderators authorized (`BA` commands).

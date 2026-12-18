@@ -31,6 +31,7 @@ impl Session {
     pub(super) fn public_mode(&mut self, on: bool, world: &mut World) -> Reply {
         let Some(id) = self.selected else { return Reply::default() };
         world.presence.merchants.set_public(id.0, on);
+        crate::persist::save_workshops(world);
         let sign = if on { '+' } else { '-' };
         let jobs: Vec<u32> = world.gathering.jobs.saved(id.0).into_iter().map(|(job, _)| job).collect();
         let mut messages: Vec<ServerMessage> =
@@ -98,6 +99,19 @@ mod tests {
         assert_eq!(off[2], ServerMessage::PublicMode("-".into()));
         assert_eq!(off[3], ServerMessage::PublicMode("-1".into()));
         assert!(!realm.presence.merchants.is_public(1));
+    }
+
+    #[test]
+    fn the_public_workshop_survives_a_restart() {
+        let (mut realm, mut s) = shop_realm(0);
+        let store = with_store(&mut realm);
+        realm.handle(&mut s, "EW+");
+        let loaded = crate::persist::testing::reload(&store);
+        assert_eq!(loaded.workshops, vec![1]);
+        let merchants = crate::merchants::Merchants::default().with_public(&loaded.workshops);
+        assert!(merchants.is_public(1));
+        realm.handle(&mut s, "EW-");
+        assert!(crate::persist::testing::reload(&store).workshops.is_empty());
     }
 
     #[test]

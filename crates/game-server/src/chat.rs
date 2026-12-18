@@ -60,6 +60,25 @@ pub struct Chat {
 }
 
 impl Chat {
+    /// The channels the characters turned on or off, for the store (a character that never changed them has no row).
+    pub fn rows(&self) -> Vec<store::settings::ChannelsRow> {
+        let mut rows: Vec<store::settings::ChannelsRow> = self
+            .channels
+            .iter()
+            .map(|(who, channels)| store::settings::ChannelsRow { character: who.0, channels: channels.clone() })
+            .collect();
+        rows.sort_by_key(|r| r.character);
+        rows
+    }
+
+    /// Takes the channels back from the rows the store kept.
+    pub fn with_rows(mut self, rows: &[store::settings::ChannelsRow]) -> Self {
+        for r in rows {
+            self.channels.insert(CharacterId(r.character), r.channels.clone());
+        }
+        self
+    }
+
     /// The channels the character listens to, in the order they were turned on.
     pub fn channels(&self, who: CharacterId) -> &str {
         self.channels.get(&who).map_or(DEFAULT_CHANNELS, String::as_str)

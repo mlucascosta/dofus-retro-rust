@@ -529,6 +529,15 @@ impl Session {
                 self.dialog_advance_quest(quest, world);
                 self.dialog_next(None, vec![], world)
             }
+            Action::Wedding => {
+                let reply = self.dialog_next(None, vec![], world);
+                self.wedding_open(world);
+                reply
+            }
+            Action::Divorce => {
+                let messages = self.divorce(world);
+                self.dialog_next(None, messages, world)
+            }
             Action::Close => self.dialog_next(None, vec![], world),
         }
     }

@@ -47,7 +47,12 @@ pub fn import_text(store: &Store, dir: &Path) -> Result<Imported, String> {
         .map(|a| {
             let clear = a.clear_password().ok_or("accounts.txt: a text account without a clear password")?;
             let password_hash = store::password::hash(clear)?;
-            Ok(store::Account { name: a.name.clone(), password_hash, nickname: a.nickname.clone() })
+            Ok(store::Account {
+                name: a.name.clone(),
+                password_hash,
+                nickname: a.nickname.clone(),
+                question: String::new(),
+            })
         })
         .collect::<Result<Vec<store::Account>, String>>()?;
     store.import(&rows, &players)?;

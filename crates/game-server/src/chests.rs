@@ -15,6 +15,8 @@ pub const OBJECT_GRAPHICS: [u32; 3] = [7350, 7351, 7353];
 /// The skills of a chest: open and put the code.
 pub const SKILL_OPEN: u32 = 104;
 pub const SKILL_LOCK: u32 = 105;
+/// The skill of a trash can: it opens the chest of its cell with no code, in a house or out of one (spec 54 §2.9).
+pub const SKILL_TRASH: u32 = 153;
 
 /// A chest holds this many different objects at most.
 pub const MOST_OBJECTS: usize = 10_000;

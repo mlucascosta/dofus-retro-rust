@@ -321,6 +321,22 @@ impl Markets {
         entry.1 += price;
     }
 
+    /// The sales by model, for the store.
+    pub fn sale_rows(&self) -> Vec<store::settings::SaleRow> {
+        self.sold
+            .iter()
+            .map(|(model, (units, kamas))| store::settings::SaleRow { model: *model, units: *units, kamas: *kamas })
+            .collect()
+    }
+
+    /// Takes the sales back from the rows the store kept.
+    pub fn with_sale_rows(mut self, rows: &[store::settings::SaleRow]) -> Self {
+        for r in rows {
+            self.sold.insert(r.model, (r.units, r.kamas));
+        }
+        self
+    }
+
     /// The average price of one unit of the model (0 when none was sold).
     pub fn average(&self, model: u32) -> u64 {
         self.sold.get(&model).map_or(0, |(units, kamas)| if *units == 0 { 0 } else { kamas / units })

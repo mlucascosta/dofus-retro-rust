@@ -14,6 +14,30 @@ pub struct Shown {
 pub struct Shortcuts(BTreeMap<i64, BTreeMap<u32, Shown>>);
 
 impl Shortcuts {
+    /// The bars for the store: one row per character with a place in use.
+    pub fn rows(&self) -> Vec<store::settings::ShortcutsRow> {
+        self.0
+            .iter()
+            .filter(|(_, bar)| !bar.is_empty())
+            .map(|(character, bar)| store::settings::ShortcutsRow {
+                character: *character,
+                places: bar.iter().map(|(place, s)| (*place, s.model, s.effects.clone())).collect(),
+            })
+            .collect()
+    }
+
+    /// Takes the bars back from the rows the store kept.
+    pub fn with_rows(mut self, rows: &[store::settings::ShortcutsRow]) -> Self {
+        for r in rows {
+            let bar = r
+                .places
+                .iter()
+                .map(|(place, model, effects)| (*place, Shown { model: *model, effects: effects.clone() }));
+            self.0.insert(r.character, bar.collect());
+        }
+        self
+    }
+
     /// Puts `shown` on `place`. The same object on another place leaves it first; the place it left is returned.
     pub fn add(&mut self, character: i64, place: u32, shown: Shown) -> Option<u32> {
         let bar = self.0.entry(character).or_default();
@@ -68,6 +92,18 @@ mod tests {
         assert_eq!(bar.of(1), vec![(4, shown(9102)), (9, shown(9101))]);
         assert_eq!(bar.move_to(1, 3, 4), None);
         assert_eq!(bar.move_to(2, 3, 4), None);
+    }
+
+    #[test]
+    fn the_bars_go_to_rows_and_come_back() {
+        let mut bar = Shortcuts::default();
+        bar.add(1, 3, Shown { model: 9101, effects: "7e#1".into() });
+        bar.add(1, 8, shown(9102));
+        bar.add(2, 1, shown(9103));
+        bar.remove(2, 1);
+        let rows = bar.rows();
+        assert_eq!(rows.len(), 1, "an empty bar has no row");
+        assert_eq!(Shortcuts::default().with_rows(&rows).of(1), bar.of(1));
     }
 
     #[test]

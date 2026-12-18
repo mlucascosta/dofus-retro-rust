@@ -62,6 +62,13 @@ pub struct Loaded {
     pub marriages: crate::marriages::Marriages,
     pub gifts: crate::gifts::Gifts,
     pub eaten: crate::mimibiotes::Eaten,
+    /// The chat channels (spec 41 §4f) and the shortcut bars (§33) of the characters, the open public workshops (§33),
+    /// the options of the jobs (spec 45 §15) and the sales of the markets (§32).
+    pub channels: Vec<store::settings::ChannelsRow>,
+    pub shortcuts: crate::shortcuts::Shortcuts,
+    pub workshops: Vec<i64>,
+    pub job_options: Vec<store::settings::JobOptionsRow>,
+    pub sales: Vec<store::settings::SaleRow>,
     /// The friends of the accounts (spec 23 §4).
     pub friends: crate::friends::Friends,
     /// The enemies of the accounts, kept the same way.
@@ -89,6 +96,11 @@ pub fn load(store: Arc<Store>) -> Result<Loaded, String> {
         marriages: crate::marriages::Marriages::default().with_rows(&state.marriages),
         gifts: crate::gifts::Gifts::default().with_rows(&state.gifts),
         eaten: crate::mimibiotes::Eaten::default().with_rows(&state.eaten),
+        channels: state.channels,
+        shortcuts: crate::shortcuts::Shortcuts::default().with_rows(&state.shortcuts),
+        workshops: state.workshops,
+        job_options: state.job_options,
+        sales: state.sales,
         banks: BankKamas::from_rows(&players.banks),
         known_zaaps,
         accounts: state.accounts,
@@ -232,6 +244,56 @@ pub fn save_eaten(world: &World) {
     };
     if let Err(error) = store.put_eaten(&world.presence.eaten.rows()) {
         eprintln!("game-server: the eaten objects were not written: {error}");
+    }
+}
+
+/// Writes the chat channels of the characters, only the rows that changed (spec 41 §4f); nothing without a store.
+pub fn save_channels(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_channels(&world.presence.chat.rows()) {
+        eprintln!("game-server: the chat channels were not written: {error}");
+    }
+}
+
+/// Writes the shortcut bars, only the rows that changed (spec 41 §33); nothing without a store.
+pub fn save_shortcuts(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_shortcuts(&world.presence.shortcuts.rows()) {
+        eprintln!("game-server: the shortcuts were not written: {error}");
+    }
+}
+
+/// Writes the options of the jobs, only the rows that changed (spec 45 §15); nothing without a store.
+pub fn save_job_options(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_job_options(&world.gathering.jobs.option_rows()) {
+        eprintln!("game-server: the job options were not written: {error}");
+    }
+}
+
+/// Writes who has a public workshop open (spec 41 §33); nothing without a store.
+pub fn save_workshops(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_workshops(&world.presence.merchants.public_rows()) {
+        eprintln!("game-server: the public workshops were not written: {error}");
+    }
+}
+
+/// Writes the sales that make the average price of the markets (spec 41 §32); nothing without a store.
+pub fn save_sales(world: &World) {
+    let Some(store) = world.characters.store() else {
+        return;
+    };
+    if let Err(error) = store.put_sales(&world.presence.markets.sale_rows()) {
+        eprintln!("game-server: the market sales were not written: {error}");
     }
 }
 

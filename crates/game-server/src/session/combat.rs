@@ -66,6 +66,9 @@ pub fn away_ticks(now_ms: u64, world: &mut World) {
 /// to the characters of the fight; a fight that ends this way gets its end (spec 41 §13). Runs after `away_ticks`.
 pub fn connected_ticks(now_ms: u64, world: &mut World) {
     for id in world.fights.ids() {
+        if world.fights.get(id).is_some_and(|f| f.placement_over(now_ms)) {
+            super::collector::collector_bring_defenders(world, id);
+        }
         let Some(fight) = world.fights.get_mut(id) else {
             continue;
         };
@@ -138,7 +141,9 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
     // what a fight won against a collector takes from it (spec 53 §5.4)
     let spoils = super::collector::collector_spoils(world, &fight);
     if let Some(spoils) = &spoils {
-        gains.iter_mut().for_each(|gain| gain.kamas = spoils.kamas);
+        for (gain, &(hero, _)) in gains.iter_mut().zip(&winners) {
+            gain.kamas = if fight.team_of_hero(hero) == 0 { spoils.kamas } else { 0 };
+        }
     }
     let mut endings = Vec::new();
     let mut after: Vec<(i64, Option<ServerMessage>, Vec<ServerMessage>)> = Vec::new();
@@ -146,7 +151,9 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
     // a fight between characters has a winning side and a losing one; a fight against monsters or a collector, only the
     // characters' side (spec 41 §29)
     let pvp = fight.pvp;
-    let hero_lost = |hero: i64| if pvp.is_some() { fight.hero_lost(hero) } else { lost };
+    // defenders on the collector's side make two sides of it too (spec 53 §5.5)
+    let two_sides = pvp.is_some() || !fight.team_heroes(1).is_empty();
+    let hero_lost = |hero: i64| if two_sides { fight.hero_lost(hero) } else { lost };
     let mut honors = super::pvp::settle_honor(world, &fight);
     let mut pvp_endings: Vec<fight::PvpEnding> = Vec::new();
     // the losers with energy left go back to their save point (spec 41 §22)
@@ -229,17 +236,17 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             }
         }
         // the winners of a collector give their guild a share of what it held (spec 53 §5.4)
-        if let Some(spoils) = spoils.as_ref().filter(|_| !fight.has_left(hero)) {
+        if let Some(spoils) = spoils.as_ref().filter(|_| !fight.has_left(hero) && fight.team_of_hero(hero) == 0) {
             gain.guild_xp = super::guild::guild_gain(world, me, spoils.guild_xp);
         }
         // a character in a guild gives it a part of the experience (spec 53 §2.1), before the mount takes its part
-        if !lost && !fight.has_left(hero) && gain.xp > 0 {
+        if !(if pvp.is_some() { lost } else { hero_lost(hero) }) && !fight.has_left(hero) && gain.xp > 0 {
             let (given, left) = super::guild::guild_after_fight(world, me, gain.xp);
             gain.guild_xp = given;
             gain.xp = left;
         }
         // a character that won on its mount gives a part of the experience to it (spec 52 §2.6)
-        if !lost && !fight.has_left(hero) && gain.xp > 0 {
+        if !(if pvp.is_some() { lost } else { hero_lost(hero) }) && !fight.has_left(hero) && gain.xp > 0 {
             if let Some((owner, level)) = world.characters.get(me).map(|c| (c.name.clone(), c.level)) {
                 let (left, messages) = super::mount::mount_after_fight(world, &owner, level, gain.xp);
                 gain.xp = left;
@@ -673,6 +680,12 @@ impl Session {
     /// `GR1` / `GR0`: the character is (not) ready; ready starts the fight (see `Fight::set_ready`).
     pub(super) fn ready(&mut self, ready: bool, world: &mut World) -> Reply {
         let hero = self.hero();
+        // the last attacker ready starts a fight against a collector: its defenders come into team 1 first (spec 53 §5.5)
+        if let Some(id) = self.fight.filter(|&id| {
+            ready && world.fights.get(id).is_some_and(|f| f.heroes.contains(&hero) && f.defenders_due_on_ready(hero))
+        }) {
+            super::collector::collector_bring_defenders(world, id);
+        }
         let messages =
             self.fight.and_then(|id| world.fights.get_mut(id)).map_or_else(Vec::new, |f| f.set_ready(hero, ready));
         self.tell_others(&messages, world);

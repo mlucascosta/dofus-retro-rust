@@ -56,6 +56,8 @@ pub struct Presence {
     pub catalog: crate::catalogs::Catalog,
     /// The subarea of each map (spec 53 §6.2); empty without the data, and then no limit per subarea applies.
     pub map_subareas: BTreeMap<u32, u32>,
+    /// The position of each map on the world grid and its subarea (spec 46 §31); empty without the data.
+    pub map_positions: BTreeMap<u32, crate::collectors::MapPosition>,
     /// The stands of the characters and the merchants on the maps (spec 41 §33).
     pub merchants: crate::merchants::Merchants,
     /// The shortcut bars of the characters (spec 41 §33).
@@ -194,6 +196,11 @@ impl Presence {
             let on = l.on_map.as_ref()?;
             on.actor.name().eq_ignore_ascii_case(name).then(|| (*id, on.character, on.actor.name().to_owned()))
         })
+    }
+
+    /// The connection of the character in the game on any map.
+    pub fn conn_of(&self, character: CharacterId) -> Option<ConnId> {
+        self.links.iter().find_map(|(id, l)| l.on_map.as_ref().filter(|on| on.character == character).map(|_| *id))
     }
 
     /// The connection of the character on `map`, if it is in the game there.

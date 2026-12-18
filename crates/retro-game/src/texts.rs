@@ -1730,6 +1730,16 @@ pub fn admin_renamed(old: &str, new: &str) -> String {
     format!("Você renomeou {old} para {new}.")
 }
 
+/// `LISTMAP`: the maps that stand on the position of the map the administrator is on, `number | ` for each one.
+pub fn admin_map_list(x: i32, y: i32, maps: &str) -> String {
+    format!("Mapas na posição ({x},{y}): {maps}")
+}
+
+/// `LISTMAP` on a map the data has no position for.
+pub fn admin_map_position_unknown() -> &'static str {
+    "A posição deste mapa não é conhecida."
+}
+
 pub fn admin_type_list(items: &str) -> String {
     format!("Modelos do tipo: {items}")
 }

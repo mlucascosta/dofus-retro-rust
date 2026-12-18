@@ -389,6 +389,8 @@ pub struct Fight {
     dead: Vec<i64>,
     /// The collector this fight is against (spec 53 §5), None for a fight against monsters.
     pub collector: Option<CollectorFoe>,
+    /// True once the defenders of the collector were called into team 1 (they come once, when the fight starts).
+    pub defenders_called: bool,
     /// The kind of a fight between two characters (spec 41 §29), None for a fight against monsters or a collector.
     pub pvp: Option<crate::pvp::PvpKind>,
     /// What the chiefs of the teams set: block joiners, party only, help, spectators (spec 41 §30).
@@ -817,6 +819,7 @@ impl Fight {
             start_cells: BTreeMap::new(),
             dead: Vec::new(),
             collector: None,
+            defenders_called: false,
             pvp: None,
             options: FightOptions::default(),
             challenges: Challenges::on_map(grid.width, grid.height),
@@ -1152,8 +1155,15 @@ impl Fight {
                 let items =
                     e.items.iter().map(|(model, quantity)| format!("{model}~{quantity}")).collect::<Vec<_>>().join(",");
                 let who = &e.who;
+                // with defenders on the collector's side the entry says which side the character was on (2 won, 0 lost)
+                let situation = if self.collector.is_some() && !self.team_heroes(1).is_empty() && self.hero_lost(e.hero)
+                {
+                    0
+                } else {
+                    2
+                };
                 format!(
-                    "2;{id};{name};{level};{figure};{dead};{min};{xp};{max};{won};{guild};;{items};{kamas}|",
+                    "{situation};{id};{name};{level};{figure};{dead};{min};{xp};{max};{won};{guild};;{items};{kamas}|",
                     id = e.hero,
                     name = who.name,
                     level = who.level,

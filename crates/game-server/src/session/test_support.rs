@@ -403,6 +403,13 @@ pub(super) fn talking() -> (Realm, Session) {
 
 /// The NPC -1 of `talking` is the model 7001, which sells 9101 (40 kamas), 9102 (100) and 9103 (no line in the item table: no price).
 /// Bow has `kamas` kamas.
+/// Gives the realm a new in-memory store, to read back what its actions wrote (`persist::testing::reload`).
+pub(super) fn with_store(realm: &mut Realm) -> std::sync::Arc<store::Store> {
+    let store = std::sync::Arc::new(store::Store::in_memory().unwrap());
+    realm.characters = std::mem::take(&mut realm.characters).attach(store.clone());
+    store
+}
+
 pub(super) fn shop_realm(kamas: u64) -> (Realm, Session) {
     let (mut realm, s) = talking();
     realm.shops = Shops::parse("7001:9101,9102,9103\n").unwrap();

@@ -45,6 +45,13 @@ impl Session {
     /// `GA500<cell>;<skill>` on a chest object (spec 54 §2.3). None when the cell is not a chest object.
     pub(super) fn use_chest_object(&mut self, cell: CellId, skill: u32, world: &mut World) -> Option<Reply> {
         let (Some(_), Some((map, _))) = (self.selected, self.place) else { return None };
+        // a trash can is no chest object: its skill opens the chest the table keeps on its cell (spec 54 §2.9)
+        if skill == chests::SKILL_TRASH {
+            if self.house_is_busy(world) {
+                return Some(Reply::default());
+            }
+            return Some(self.chest_trash(map, i32::from(cell.0), world));
+        }
         if !is_chest_object(world.maps, map, cell) {
             return None;
         }
@@ -57,6 +64,16 @@ impl Session {
         } else {
             self.chest_lock(map, cell, world)
         })
+    }
+
+    /// Skill 153: the chest of the table on the cell opens with no code and wherever it is; one that another character has
+    /// open answers `Im120`; a cell with no chest in the table does nothing.
+    fn chest_trash(&mut self, map: u32, cell: i32, world: &mut World) -> Reply {
+        let Some(id) = world.presence.chests.at(map, cell) else { return Reply::default() };
+        if !world.presence.chests.viewers(id).is_empty() {
+            return Reply { messages: vec![im_message("120", None)], close: false };
+        }
+        self.chest_open(id, world)
     }
 
     /// The chest of the cell: the one of the table, or a new one in the house the character is at.
@@ -397,6 +414,22 @@ mod tests {
         let (mut c, _rc) = login(&mut realm3, "ana", 1, 1);
         realm3.maps.set_interactive(1001, vec![(260, 7350)]);
         assert_eq!(realm3.handle(&mut c, "GA500260;104"), Reply::default());
+    }
+
+    #[test]
+    fn a_trash_can_opens_the_chest_of_its_cell_with_no_code_and_not_while_another_has_it_open() {
+        let (mut realm, mut a, mut b, ..) = inside();
+        // the trash can has no chest graphic; its chest is in the table, with an owner and a code Ana never typed
+        realm.maps.set_interactive(1002, vec![(300, 7350), (310, 7351), (320, 7000), (330, 1531)]);
+        realm.presence.chests = crate::chests::Chests::parse("1:1:1002:300\n2:0:1002:330\n").unwrap();
+        realm.presence.chests.get_mut(2).unwrap().key = KEY.into();
+        assert_eq!(realm.handle(&mut a, "GA500320;153"), Reply::default(), "a cell with no chest in the table");
+        let opened = realm.handle(&mut a, "GA500330;153");
+        assert!(matches!(opened.messages[0], ServerMessage::ExchangeStarted { .. }), "{opened:?}");
+        assert_eq!(a.house.chest, Some(2));
+        let busy = realm.handle(&mut b, "GA500330;153");
+        assert_eq!(busy.messages, vec![im_message("120", None)]);
+        assert_eq!(b.house.chest, None);
     }
 
     #[test]

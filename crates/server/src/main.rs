@@ -101,7 +101,7 @@ fn main() {
         );
         return;
     }
-    let accounts = Accounts::from_store(&store).unwrap_or_else(|m| fail(m));
+    let accounts = Accounts::from_store(&store).unwrap_or_else(|m| fail(m)).attach(store.clone());
     let loaded = persist::load(store).unwrap_or_else(|m| fail(m));
     let tickets = new_shared_tickets();
     let game = build_game(args.server, loaded, tickets.clone(), &args.tables).unwrap_or_else(|m| fail(m));

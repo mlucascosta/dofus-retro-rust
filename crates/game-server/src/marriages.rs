@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Marriages {
     spouse: BTreeMap<i64, i64>,
     said_yes: BTreeSet<i64>,
+    /// The two who stand before the priest cannot walk until the ceremony ends.
+    blocked: BTreeSet<i64>,
 }
 
 impl Marriages {
@@ -55,10 +57,23 @@ impl Marriages {
         self
     }
 
-    /// Clears the answers of the two (the wedding ended without a marriage).
+    /// Clears the answers of the two and lets them walk again (the wedding ended).
     pub fn clear(&mut self, groom: i64, bride: i64) {
-        self.said_yes.remove(&groom);
-        self.said_yes.remove(&bride);
+        for who in [groom, bride] {
+            self.said_yes.remove(&who);
+            self.blocked.remove(&who);
+        }
+    }
+
+    /// The ceremony starts: the two cannot walk until it ends.
+    pub fn block(&mut self, groom: i64, bride: i64) {
+        self.blocked.insert(groom);
+        self.blocked.insert(bride);
+    }
+
+    /// Whether the character is held before the priest.
+    pub fn is_blocked(&self, character: i64) -> bool {
+        self.blocked.contains(&character)
     }
 }
 
@@ -79,6 +94,18 @@ mod tests {
         assert_eq!((m.spouse_of(1), m.spouse_of(2)), (Some(2), Some(1)));
         assert!(!m.said_yes(1) && !m.said_yes(2));
         assert_eq!(m.spouse_of(3), None);
+    }
+
+    #[test]
+    fn the_two_are_held_until_the_wedding_ends() {
+        let mut m = Marriages::default();
+        m.block(1, 2);
+        assert!(m.is_blocked(1) && m.is_blocked(2) && !m.is_blocked(3));
+        m.wed(1, 2);
+        assert!(!m.is_blocked(1) && !m.is_blocked(2));
+        m.block(3, 4);
+        m.clear(3, 4);
+        assert!(!m.is_blocked(3));
     }
 
     #[test]

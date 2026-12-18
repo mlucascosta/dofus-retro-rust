@@ -118,6 +118,17 @@ impl Merchants {
         self.stands.get_mut(&character)?.placed.take()
     }
 
+    /// The characters with a public workshop open, for the store.
+    pub fn public_rows(&self) -> Vec<i64> {
+        self.public.iter().copied().collect()
+    }
+
+    /// Opens again the public workshops the store kept.
+    pub fn with_public(mut self, characters: &[i64]) -> Self {
+        self.public.extend(characters.iter().copied());
+        self
+    }
+
     pub fn set_public(&mut self, character: i64, on: bool) {
         if on {
             self.public.insert(character);

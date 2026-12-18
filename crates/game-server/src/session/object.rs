@@ -39,6 +39,7 @@ impl Session {
             messages.push(ServerMessage::ShortcutRemoved(left));
         }
         messages.push(ServerMessage::ShortcutAdded { place, model: shown.model, effects: shown.effects });
+        crate::persist::save_shortcuts(world);
         Reply { messages, close: false }
     }
 
@@ -50,6 +51,7 @@ impl Session {
         };
         let mut messages: Vec<ServerMessage> = left.map(ServerMessage::ShortcutRemoved).into_iter().collect();
         messages.push(ServerMessage::ShortcutAdded { place: to, model: shown.model, effects: shown.effects });
+        crate::persist::save_shortcuts(world);
         Reply { messages, close: false }
     }
 
@@ -57,6 +59,7 @@ impl Session {
     pub(super) fn shortcut_remove(&mut self, place: u32, world: &mut World) -> Reply {
         let Some(id) = self.selected else { return Reply::default() };
         let message = if world.presence.shortcuts.remove(id.0, place) {
+            crate::persist::save_shortcuts(world);
             ServerMessage::ShortcutRemoved(place)
         } else {
             ServerMessage::Nothing
@@ -203,6 +206,23 @@ mod tests {
             vec![ServerMessage::Nothing],
             "not the character's object"
         );
+    }
+
+    #[test]
+    fn the_shortcut_bar_survives_a_restart() {
+        let (mut realm, mut s) = shop_realm(0);
+        let store = with_store(&mut realm);
+        let a = realm.inventories.give("Bow", 9101, 1, "7e#1");
+        let b = realm.inventories.give("Bow", 9102, 1, "");
+        realm.handle(&mut s, &format!("OrA4;{a}"));
+        realm.handle(&mut s, &format!("OrA1;{b}"));
+        realm.handle(&mut s, "OrM1;9");
+        let loaded = crate::persist::testing::reload(&store);
+        assert_eq!(loaded.shortcuts.of(1), realm.presence.shortcuts.of(1));
+        assert_eq!(loaded.shortcuts.of(1).len(), 2);
+        realm.handle(&mut s, "OrR4");
+        realm.handle(&mut s, "OrR9");
+        assert!(crate::persist::testing::reload(&store).shortcuts.of(1).is_empty(), "an emptied bar leaves no row");
     }
 
     #[test]

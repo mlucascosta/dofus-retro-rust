@@ -229,4 +229,26 @@ Quem grava: `persist::save_marriages` (depois do casamento), `save_paddocks` (co
 dos cercados, que gasta a durabilidade, por `save_paddocks_of`), `save_gifts` (depois de `AG`) e `save_eaten` (depois de
 `AEi1` e `AEi0`). Testes: um de ida e volta por tabela no `store` (grava, repete sem escrever, muda, remove, registro
 estragado recusado) e um de reinício por estado no servidor (`persist::testing::reload` lê o que o arquivo guardou).
-Pendências: o item 9 da lista 2 do `PORTE.md` (apelido, pergunta secreta, canais, atalhos, preço médio, oficina pública).
+Pendências: as da seção 14.
+
+## 14. Apelido, pergunta secreta, canais, atalhos, opções de ofício, oficina pública e preço médio (T282, formato 12)
+
+O formato passa de 11 para 12 (arquivos mais antigos abrem: as tabelas novas nascem vazias). O registro da conta passa à versão 3, que termina com a pergunta secreta (registros da versão 2 leem a pergunta vazia). Cinco tabelas novas, cada uma com versão própria de registro (1), escrita só das linhas que mudaram e lida em `Store::load`:
+
+| Tabela | Chave | Valor |
+|---|---|---|
+| `channels` | número do personagem | os canais de chat ligados, na ordem em que foram ligados (`cC+`, `cC-`; spec 41 §4f); personagem que nunca mexeu fica com os canais de partida e sem linha |
+| `shortcuts` | número do personagem | os lugares da barra: lugar, modelo e efeitos (`OrA`, `OrM`, `OrR`; spec 41 §33); barra vazia não tem linha |
+| `job_options` | número do personagem | por número de ofício, opções (bits 1, 2 e 4) e lugares públicos (`JO`, spec 45 §15); ofício sem opção não entra |
+| `workshops` | número do personagem | só a chave: a oficina pública está aberta (`EW+`/`EW-`) |
+| `market_sales` | modelo do objeto | unidades vendidas e kamas pagos, de onde sai o preço médio de `EHP` (spec 41 §32) |
+
+Login: `Accounts::attach(store)` liga o login à gravação. `Accounts::set_nickname` (resposta ao `AlEr`) grava o apelido da conta na hora (`Store::set_account_nickname`, uma transação que lê e reescreve o registro, sem mexer no hash) e `Accounts::set_question` grava a pergunta (`Store::set_account_question`); `from_store` lê as duas ao iniciar. O jogo não tem pacote que mude a pergunta, então só a API a escreve.
+
+Jogo: `persist::save_channels`, `save_shortcuts`, `save_job_options`, `save_workshops` e `save_sales` escrevem depois da ação (`cC±`, `Or*`, `JO`, `EW±`, compra no mercado). Ao iniciar, `persist::load` entrega as linhas e `main` as aplica: `Chat::with_rows`, `Shortcuts::with_rows`, `Merchants::with_public`, `Markets::with_sale_rows` e, depois de `restore_jobs`, `JobBook::restore_options` (a opção volta ao ofício pelo número dele, não pelo lugar; ofício que o personagem não sabe mais é ignorado).
+
+Conjuntos personalizados: o servidor não os guarda (o Retro 1.39 não tem pacote para eles; ficam no cliente, `CustomSet*`).
+
+Testes: uma volta de ida e volta por tabela no `store` (grava, repete sem escrever, muda, remove, registro estragado recusado), apelido e pergunta no `store`, e um teste de reinício por estado: login (apelido por `AlEr` e pergunta, relidos por um login novo), canais (`cC-*`), atalhos (`OrA`, `OrM`, `OrR`), opções de ofício (`JO`), oficina pública (`EW+`/`EW-`) e preço médio (`EHB`).
+
+Lista exata do que sobra de P1 a P4 e P6 (seção 9): P1, P2, P3 e P6 estão feitas (seções 10 a 12); sobram P4 (cópia de segurança do arquivo), P5 (atualizar os textos antigos das specs 21, 40, 41 e 46), P8 (troca de senha), P9 (novo hash quando os parâmetros mudarem) e P10 (tempo da conta que não existe).

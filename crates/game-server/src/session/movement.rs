@@ -186,6 +186,9 @@ impl Session {
         if self.trading(world) || self.craft.is_some() {
             return refused;
         }
+        if self.fight.is_none() && self.selected.is_some_and(|id| world.presence.marriages.is_blocked(id.0)) {
+            return refused; // held before the priest (spec 41 §35)
+        }
         if self.turn_expired(world) {
             return self.pass_turn(world);
         }

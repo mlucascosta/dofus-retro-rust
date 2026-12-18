@@ -226,6 +226,11 @@ impl Session {
         if let Some(id) = world.fights.find_by_hero(me.0) {
             self.fight = Some(id);
             self.pending = None;
+            // a defender called to a collector's fight comes from another map: its place and grid are the fight's
+            if let Some(fight) = world.fights.get(id).filter(|f| self.place.is_none_or(|(map, _)| map != f.map)) {
+                self.place = Some((fight.map, fight.cell_of(me.0)));
+                self.grid = world.maps.grid(fight.map);
+            }
         }
     }
 }

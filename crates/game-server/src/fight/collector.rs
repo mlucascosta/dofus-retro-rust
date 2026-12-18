@@ -99,4 +99,24 @@ impl Fight {
         fight.collector = Some(foe);
         Some(fight)
     }
+
+    /// True when the defenders of the collector are still to be called and `hero` being ready leaves every attacker ready:
+    /// the fight is about to start (spec 53 §5.5).
+    pub fn defenders_due_on_ready(&self, hero: i64) -> bool {
+        self.defenders_pending() && self.team_heroes(0).iter().all(|&h| h == hero || self.ready.contains(&h))
+    }
+
+    /// True for a collector fight that has not started and has not called its defenders yet.
+    pub fn defenders_pending(&self) -> bool {
+        self.collector.is_some() && !self.started && !self.defenders_called
+    }
+
+    /// Puts the defender `hero` in team 1 on a free cell of it, ready to fight; None when the fight started or no cell of the
+    /// team is free. Marks the defenders as called.
+    pub fn join_defender(&mut self, hero: i64, stats: Hero) -> Option<i32> {
+        self.defenders_called = true;
+        let cell = self.join_hero_in(1, hero, stats)?;
+        self.ready.push(hero);
+        Some(cell)
+    }
 }

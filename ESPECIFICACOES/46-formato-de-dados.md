@@ -1302,3 +1302,13 @@ O importador (`retro-importer --only catalogs`, `crates/importer/src/catalogs.rs
 Amostra sintética de `monstros-extras.txt`: `253::4,5:-1`.
 
 Ainda de fora: nível exigido do feitiço (P-S1, §6.9), drops de perícia (P-S4), gerador de saídas (P6). A fila `.auction` não é uma destas doze. A checagem de contagem contra o dump fica para a fase de jogar.
+
+## 31. Posição e subárea dos mapas (volta T283)
+
+`retro-importer --only catalogs` também grava `mapas-posicao.txt`, uma linha `mapa:x:y:subárea` por mapa, lida da coluna `mappos`
+(`x,y,subárea`) da tabela `maps` do dump (a primeira linha de cada mapa vale; posição que não lê fica de fora, com aviso;
+subárea 0 quer dizer sem subárea). O servidor lê o arquivo na pasta `--gather` (`collectors::load_map_positions`): arquivo
+ausente vale vazio, linha ruim recusa o arquivo. Serve ao limite de um coletor por subárea da guilda (spec 53 §6.5), às
+coordenadas dos avisos do coletor e da lista de casas e ao `LISTMAP` (spec 51). Comando para regenerar no pacote:
+`retro-importer --only catalogs --dump 04-game.sql --dump 05-update_game_16.04.23.sql ... --out ~/DofusDados/servidor` (os
+mesmos dumps das outras tabelas do banco, na ordem 04 a 09).

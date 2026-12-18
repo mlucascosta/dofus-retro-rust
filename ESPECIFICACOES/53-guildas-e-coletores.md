@@ -279,8 +279,7 @@ etc.). A parte do coletor numa luta ganha contra monstros (§3.4) não se aplica
 
 ### 5.5 Pendências desta seção
 
-- Defender: os membros da guilda se inscrevem (`gITJ<id>`, `gITV<id>`) e entram na luta pelo time 1 quando ela começa; precisa de
-  personagens no time 1, o que a luta daqui não tem. Por isso `gITP` vai vazio.
+- Defender: feito em 18/12 (§6.5).
 - A IA do coletor (modelo 7).
 - A bandeira da luta no mapa e o contador `GJK` para quem está no mapa.
 - O estado 2 (luta já começada) do painel `gITM`: o painel mostra 1 durante toda a luta; as vagas de defensor são sempre 7.
@@ -306,7 +305,7 @@ Depois de `Im1168;1` (o mapa já tem coletor) e antes do limite da guilda, a pos
 arena 10131 a 10138 (o jogo compara o número do mapa com o texto da lista, de modo que números que são pedaço do texto
 também seriam recusados; isso é um erro do jogo e aqui vale a lista). O jogo recusa também os mapas com menos de dois pontos
 de início de luta e os marcados como sem coletor, e limita um coletor por subárea da guilda (`Im1168;1`, depois da espera);
-nada disso está nos dados daqui (pendência).
+o limite por subárea usa o dado do importador (§6.5); os mapas com menos de dois pontos de início e os marcados sem coletor continuam sem dado (pendência).
 
 ### 6.3 O crédito do coletor na luta perdida
 
@@ -319,17 +318,25 @@ com zeros e o coletor não muda.
 
 - O importador escrever `C` para a ação de criar guilda dos diálogos.
 - O texto mostrado a quem abre o painel sem o item.
-- Os mapas sem pontos de início e os marcados sem coletor. O limite por subárea tem a regra e o carregador (§6.5); falta o dado de subárea no pacote.
+- Os mapas sem pontos de início e os marcados sem coletor. O dado de subárea vem de `mapas-posicao.txt` (§6.5); enquanto o arquivo não estiver no pacote, a regra nunca recusa.
 
 ### 6.5 Limite por subárea, defensores, IA e cercado da guilda (18/12)
 
 - **Subárea.** Depois da espera, o jogo recusa o coletor com `Im1168;1` quando a guilda já tem outro na mesma subárea do
-  mapa. O servidor tem a regra (`Collectors::subarea_taken`) e o carregador do mapa para a subárea (`load_map_subareas`, lê o
-  `lang` do pacote); sem esse dado (hoje o caso) a regra nunca recusa.
+  mapa. O servidor tem a regra (`Collectors::subarea_taken`) e a tabela de posição dos mapas (`mapas-posicao.txt`, `load_map_positions`, spec 46 §31): a subárea de cada mapa vem dela, e
+  as coordenadas dos avisos (`gITM`, `gA`) também (antes só as dos zaaps). Sem o arquivo a regra nunca recusa e as
+  coordenadas voltam às dos zaaps.
 - **Defensores (`gTJ<id>`, `gTV<id>`).** Quem tem guilda e está livre (fora de luta, conversa, loja, banco, oficina) entra na
   lista de defensores de um coletor da guilda que está em luta, até oito (o tamanho do time); sai com `gTV`. Entrar duas vezes
   não vale. A lista some quando a luta acaba. A guilda recebe `gITP+<coletor>|<id36>;<nome>;<figura>;<nível>;<cores em base
-  36>;` a cada mudança. Pendente: pôr os defensores no time 1 ao começar a luta.
+  36>;` a cada mudança. **No time (T283).** Quando o último atacante fica pronto, ou o tempo de colocação acaba, os defensores
+  da lista que estão no jogo e fora de luta entram no time 1 numa casa livre dele, prontos, vindos de qualquer mapa (a sessão
+  do defensor adota a luta e o mapa dela na linha seguinte); quem não pode entrar sai da lista; cada um da lista recebe
+  `gITP-<coletor>|<id36>`. Os defensores ficam do lado do coletor: se ele morre, os atacantes dividem o que ele guardava
+  (o resto da §5.4 só vale para os atacantes) e os defensores perdem como o lado perdedor (energia, arma); se ele vence, os
+  defensores ganham e os atacantes perdem. O `GE` marca o lado de cada um (2 vencedor, 0 perdedor) quando há defensores.
+  A IA 7 já escolhe inimigos por time. Stand-in: o jogo dá mais 15 s de colocação depois da entrada dos defensores; aqui a
+  luta começa na hora.
 - **IA do coletor (modelo 7).** Sete passos por turno, numa fase que sobe um a cada passo com inimigo: fase 0 usa um dos feitiços
   de reforço (461, 451 a 454) em si e fica na fase enquanto restar outro; fase 1 usa 460 num inimigo a até doze casas com mais
   de um efeito; fase 2 usa o primeiro ataque (458, 456, 457, 462) que alcança o inimigo mais perto (458, a pedra, só onde

@@ -97,6 +97,7 @@ pub const COMMANDS: &[CommandInfo] = &[
     CommandInfo { name: "RENAMEGUILDE", args: "[ancien] [nouveau]", desc: "Renames a guild." },
     CommandInfo { name: "RENAMEPERSO", args: "[ancien] [nouveau]", desc: "Renames a character." },
     CommandInfo { name: "LISTEXTRA", args: "", desc: "Lists the extra monsters." },
+    CommandInfo { name: "LISTMAP", args: "", desc: "Lists the maps on the position of your map." },
     CommandInfo { name: "LISTTYPE", args: "[type]", desc: "Lists the item models of a type." },
     CommandInfo { name: "ITEMSET", args: "[panoplie] [MAX]", desc: "Adds the pieces of an item set to your bag." },
     CommandInfo { name: "RESET", args: "[Pseudo]", desc: "Takes back the characteristic points of a player." },

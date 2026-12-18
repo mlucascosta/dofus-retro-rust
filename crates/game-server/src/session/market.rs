@@ -46,6 +46,7 @@ impl Session {
     fn market_save(&self, world: &World) {
         crate::persist::save(world);
         crate::persist::save_markets(world);
+        crate::persist::save_sales(world);
     }
 
     /// The objects of the listings that stayed past their hours go to the bank of their seller (the account).
@@ -542,6 +543,21 @@ mod tests {
         assert_eq!(realm.inventories.of("Breeze").len(), 1);
         assert_eq!(realm.presence.markets.count_of(1001, "conta"), 1);
         assert_eq!(realm.presence.markets.average(9101), 60, "the sale counts for the average");
+    }
+
+    #[test]
+    fn the_average_price_survives_a_restart() {
+        let (mut realm, mut bow, mut breeze, _) = market_realm();
+        let store = with_store(&mut realm);
+        realm.handle(&mut bow, "ER10|");
+        put(&mut realm, &mut bow, 1, 1, 60);
+        kamas(&mut realm, "Breeze", 100);
+        realm.handle(&mut breeze, "ER11|");
+        realm.handle(&mut breeze, "EHB1|1|60");
+        assert_eq!(realm.presence.markets.average(9101), 60);
+        let loaded = crate::persist::testing::reload(&store);
+        let back = Markets::parse("1001:10:10:2000:2:24\n").unwrap().with_sale_rows(&loaded.sales);
+        assert_eq!(back.average(9101), 60, "the sale still counts after the restart");
     }
 
     #[test]

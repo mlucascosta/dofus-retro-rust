@@ -257,6 +257,8 @@ fn main() {
         presence.marriages = loaded.marriages;
         presence.gifts = loaded.gifts;
         presence.eaten = loaded.eaten;
+        presence.chat = std::mem::take(&mut presence.chat).with_rows(&loaded.channels);
+        presence.shortcuts = loaded.shortcuts;
         presence.friends = loaded.friends;
         presence.enemies = loaded.enemies;
         presence.moderation = std::mem::take(&mut presence.moderation).with_ban_rows(&loaded.bans);
@@ -274,14 +276,23 @@ fn main() {
                 std::process::exit(1);
             }
         };
-        presence.merchants = game_server::persist::merchants_from_rows(&loaded.merchant_rows);
+        presence.merchants =
+            game_server::persist::merchants_from_rows(&loaded.merchant_rows).with_public(&loaded.workshops);
         presence.markets = match game_server::markets::Markets::load(args.gather.as_deref()) {
-            Ok(markets) => markets.with_rows(&loaded.market_rows),
+            Ok(markets) => markets.with_rows(&loaded.market_rows).with_sale_rows(&loaded.sales),
             Err(e) => {
                 eprintln!("game-server: --gather (markets): {e}");
                 std::process::exit(1);
             }
         };
+        presence.map_positions = match game_server::collectors::load_map_positions(args.gather.as_deref()) {
+            Ok(positions) => positions,
+            Err(e) => {
+                eprintln!("game-server: --gather (map positions): {e}");
+                std::process::exit(1);
+            }
+        };
+        presence.map_subareas = game_server::collectors::subareas_of(&presence.map_positions);
         presence.catalog = match game_server::catalogs::Catalog::load(args.gather.as_deref()) {
             Ok(catalog) => catalog,
             Err(e) => {
@@ -345,6 +356,7 @@ fn main() {
         &shared.gather,
         shared.characters.get_mut().unwrap_or_else(|p| p.into_inner()).all(),
     );
+    book.jobs.restore_options(&loaded.job_options);
     if !args.gives.is_empty() {
         if let Err(message) = persist::save_shared(&shared) {
             eprintln!("game-server: {message}");

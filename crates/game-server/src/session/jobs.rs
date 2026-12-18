@@ -241,7 +241,10 @@ impl Session {
             return Reply::default();
         };
         match world.gathering.jobs.set_options(id.0, position, options, slots) {
-            Some(message) => Reply { messages: vec![message], close: false },
+            Some(message) => {
+                crate::persist::save_job_options(world);
+                Reply { messages: vec![message], close: false }
+            }
             None => Reply::default(),
         }
     }
@@ -272,6 +275,22 @@ mod tests {
     use crate::session::test_support::*;
 
     use retro_protocol::ids::Color;
+
+    #[test]
+    fn the_options_of_a_job_survive_a_restart() {
+        let (mut realm, mut s, _rx) = fisher(5, 2188);
+        let store = with_store(&mut realm);
+        let kept = realm.handle(&mut s, "JO0|13|2").messages;
+        assert!(matches!(kept[..], [ServerMessage::JobOptions { position: 0, options: 5, slots: 2 }]), "{kept:?}");
+        let loaded = crate::persist::testing::reload(&store);
+        assert_eq!(loaded.job_options, realm.gathering.jobs.option_rows());
+        // the next start: the jobs come from the characters, then the options
+        let mut book = crate::gather::JobBook::default();
+        book.restore(&crate::jobs::GatherTable::default(), 1, &[(36, 0)]);
+        assert_eq!(book.options_message(1, 36), Some(ServerMessage::JobOptions { position: 0, options: 0, slots: 0 }));
+        book.restore_options(&loaded.job_options);
+        assert_eq!(book.options_message(1, 36), Some(ServerMessage::JobOptions { position: 0, options: 5, slots: 2 }));
+    }
 
     #[test]
     fn the_sure_fish_always_works_and_its_catch_is_an_item_and_its_experience() {

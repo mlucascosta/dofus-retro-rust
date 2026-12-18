@@ -216,7 +216,7 @@ impl Session {
                 ServerMessage::Community(0),
                 ServerMessage::ServerStatuses(statuses),
                 ServerMessage::AccountAccepted { moderator: account.moderator },
-                ServerMessage::SecretQuestion(account.question.clone()),
+                ServerMessage::SecretQuestion(config.accounts.question_of(&account.name)),
             ],
             close: false,
         }
@@ -383,6 +383,7 @@ mod tests {
                 name: "conta".into(),
                 password_hash: hash.clone(),
                 nickname: "Nick".into(),
+                question: String::new(),
             }])
             .unwrap();
         let from_store = Accounts::from_store(&store).unwrap();
@@ -445,6 +446,32 @@ mod tests {
         assert!(accepted.messages.contains(&ServerMessage::Nickname("Novo-Apelido.1".into())), "{accepted:?}");
         assert!(accepted.messages.contains(&ServerMessage::AccountAccepted { moderator: false }));
         assert_eq!(h.config.accounts.nickname_of("conta"), "Novo-Apelido.1");
+    }
+
+    #[test]
+    fn the_nickname_and_the_question_survive_a_restart_of_the_login() {
+        let store = std::sync::Arc::new(store::Store::in_memory().unwrap());
+        let hash = store::password::hash("password").unwrap();
+        let blank = store::Account {
+            name: "conta".into(),
+            password_hash: hash,
+            nickname: String::new(),
+            question: String::new(),
+        };
+        store.put_accounts(&[blank]).unwrap();
+        let mut h = Rig::new();
+        h.config.accounts = Accounts::from_store(&store).unwrap().attach(store.clone());
+        h.login_with("conta", "password");
+        assert_eq!(h.say("Af"), refusal('r', "", false));
+        h.say("Novo-Apelido.1");
+        h.config.accounts.set_question("conta", "pergunta");
+        // a new login process reads the file again
+        let mut again = Rig::new();
+        again.config.accounts = Accounts::from_store(&store).unwrap().attach(store);
+        again.login_with("conta", "password");
+        let reply = again.say("Af");
+        assert!(reply.messages.contains(&ServerMessage::Nickname("Novo-Apelido.1".into())), "{reply:?}");
+        assert!(reply.messages.contains(&ServerMessage::SecretQuestion("pergunta".into())), "{reply:?}");
     }
 
     #[test]

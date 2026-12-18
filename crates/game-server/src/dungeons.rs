@@ -273,4 +273,173 @@ mod tests {
         assert_eq!(e.answers(true, Some("32e###1c8f")), vec![2577, 6604]);
         assert_eq!(e.answers(true, Some("32e###1c90")), vec![2577]);
     }
+
+    /// The dungeons whose reference has no fight room at all: the keeper opens the door and the first map is the whole
+    /// dungeon (no script of the reference lists rooms for it).
+    const NO_ROOMS: [u32; 1] = [707];
+    /// The dungeons whose last map has no way out in the tables: the way out is held by an NPC conversation that the
+    /// route tables do not cover yet (or the reference only talks there and does not move the player).
+    /// The bosses a dungeon script spawns on a room of its own pick: (keeper, monster). The engine has no such spawn yet,
+    /// so the rule that sends the winners to the treasure fires only when a group with the boss is put on a room.
+    const SPAWNED_BY_SCRIPT: [(u32, u32); 1] = [(774, 289)];
+    const NO_WAY_OUT: [u32; 4] = [758, 783, 797, 1162];
+
+    /// With the real pack, each of the 26 keepers opens a dungeon that can be walked: the door and its key, every room
+    /// of the chain with its fixed group (the monsters have their sheets, the cell is on the grid), the destination of
+    /// each win, and a way out of the dungeon from the entrance (spec 50 §8). Pure data and engine, no sockets, no fight.
+    #[test]
+    fn the_real_pack_serves_each_dungeon_from_the_door_to_the_way_out() {
+        use std::collections::{BTreeSet, HashMap};
+        let Some(pack) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+        let pack = Path::new(&pack);
+        let dir = pack.join("servidor");
+        let read = |name: &str| std::fs::read_to_string(dir.join(name));
+        let Ok(text) = read(DUNGEONS_FILE) else { return };
+        let dungeons = Dungeons::parse(&text).expect("the table reads");
+        assert_eq!(dungeons.keepers.len(), 26, "the reference has 26 dungeons with a keeper");
+        let index = crate::maps::MapIndex::from_pack(pack, &HashMap::new()).expect("the maps");
+        let table = crate::monsters::Table::load(Some(&dir)).expect("the monsters");
+        let scripts = crate::scripts::Scripts::load(Some(&dir.join("roteiros-masmorra.txt"))).expect("the routes");
+        let dialogs = crate::dialogs::Dialogs::load(Some(&dir.join("dialogos.txt"))).expect("the dialogs");
+        let field = |line: &str, at: usize| line.split(':').nth(at).and_then(|f| f.parse::<u32>().ok());
+        let lines = |name: &str| read(name).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+        let items: BTreeSet<u32> = lines("itens.txt").iter().filter_map(|l| field(l, 0)).collect();
+        let inside: BTreeSet<u32> = lines("mapas-masmorra.txt").iter().filter_map(|l| l.trim().parse().ok()).collect();
+        let mut stands: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for line in lines("npcs.txt").iter().filter(|l| !l.starts_with('#')) {
+            if let (Some(map), Some(model)) = (field(line, 0), field(line, 3)) {
+                stands.entry(model).or_default().insert(map);
+            }
+        }
+        // where a player can go from a map: wins, exits, cells that move, and the conversations that teleport
+        let mut ways: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for (&map, &(to, _)) in &dungeons.rooms {
+            ways.entry(map).or_default().insert(to);
+        }
+        for (&(map, _), rules) in &dungeons.rules {
+            ways.entry(map).or_default().extend(rules.iter().map(|(_, (to, _))| *to));
+        }
+        let exits = crate::maps::parse_exits(&read("saidas.txt").expect("the exits")).expect("the exits read");
+        for (&(map, _), exit) in &exits {
+            ways.entry(map).or_default().insert(exit.map);
+        }
+        for line in lines("acoes-celula.txt") {
+            let parts: Vec<&str> = line.split('|').collect();
+            if let (Some(map), Some(step)) = (parts.first().and_then(|m| m.parse::<u32>().ok()), parts.get(3)) {
+                if let Some(to) =
+                    step.strip_prefix("tp:").and_then(|t| t.split(':').next()).and_then(|t| t.parse().ok())
+                {
+                    ways.entry(map).or_default().insert(to);
+                }
+            }
+        }
+        for (npc, rule) in scripts.all_rules() {
+            let on: Vec<u32> = match rule.state.as_slice() {
+                [(crate::scripts::State::OnMap(map), false), ..] => vec![*map],
+                _ => stands.get(&npc).map(|m| m.iter().copied().collect()).unwrap_or_default(),
+            };
+            for step in rule.steps.iter().chain(&rule.otherwise) {
+                if let crate::scripts::Step::Teleport { map, .. } = step {
+                    for from in &on {
+                        ways.entry(*from).or_default().insert(*map);
+                    }
+                }
+            }
+        }
+        let mut served = 0;
+        let mut room_count = 0;
+        let mut unspawned = BTreeSet::new();
+        for (&model, e) in &dungeons.keepers {
+            let me = |what: &str| format!("dungeon of keeper {model}: {what}");
+            // the door: the keeper stands somewhere, the key exists, the way in lands on a cell of a map of the pack
+            assert!(stands.contains_key(&model), "{}", me("the keeper is on no map"));
+            assert!(items.contains(&e.key), "{}", me("the key is no item"));
+            let opens = e.direct || scripts.has(model) || dialogs.start(model).is_some();
+            assert!(opens, "{}", me("nothing opens the conversation"));
+            let grid = index.grid(e.map).unwrap_or_else(|| panic!("{}", me("the entrance map has no grid")));
+            assert!(grid.cell(e.cell).is_some(), "{}", me("the entrance cell is off the grid"));
+            // the chain: every map that can be reached from the entrance inside the dungeon
+            let mut reached = BTreeSet::from([e.map]);
+            let mut todo = vec![e.map];
+            while let Some(map) = todo.pop() {
+                for &next in ways.get(&map).into_iter().flatten() {
+                    if inside.contains(&next) && reached.insert(next) {
+                        todo.push(next);
+                    }
+                }
+            }
+            let rooms: Vec<u32> = reached
+                .iter()
+                .copied()
+                .filter(|m| dungeons.rooms.contains_key(m) || dungeons.rules.keys().any(|(rm, _)| rm == m))
+                .collect();
+            assert_eq!(
+                rooms.is_empty(),
+                NO_ROOMS.contains(&model),
+                "{}",
+                me("rooms against the list of the bare ones")
+            );
+            for &room in &rooms {
+                let found = table.maps.iter().find(|m| m.map == room && !m.fixed.is_empty());
+                let found = found.unwrap_or_else(|| panic!("{}", me(&format!("room {room} has no fixed group"))));
+                for group in &found.fixed {
+                    let on = index.grid(room).unwrap_or_else(|| panic!("{}", me(&format!("room {room} has no grid"))));
+                    assert!(
+                        on.cell(group.cell).is_some(),
+                        "{}",
+                        me(&format!("room {room}: the group is off the grid"))
+                    );
+                    for (monster, grades) in &group.members {
+                        // a grade with no sheet is never drawn; the monster needs at least one that has one
+                        assert!(
+                            grades.iter().any(|g| table.sheets.contains_key(&(*monster, *g))),
+                            "{}",
+                            me(&format!("room {room}: monster {monster} has no sheet"))
+                        );
+                    }
+                }
+                let mut destinations: Vec<(u32, i32)> = dungeons.rooms.get(&room).copied().into_iter().collect();
+                for ((rule_map, monster), rules) in &dungeons.rules {
+                    if *rule_map != room {
+                        continue;
+                    }
+                    destinations.extend(rules.iter().map(|(_, to)| *to));
+                    // a rule that no group of the room can fire is a rule that would never take anyone; the boss of a
+                    // dungeon that spawns it by script (no fixed group holds it) is listed apart
+                    for (count, _) in rules {
+                        let held = |g: &crate::monsters::FixedGroup| {
+                            g.members.iter().filter(|(m, _)| m == monster).count() as u32
+                        };
+                        if found.fixed.iter().any(|g| held(g) == *count) {
+                            continue;
+                        }
+                        let anywhere = rooms
+                            .iter()
+                            .any(|r| table.maps.iter().any(|m| m.map == *r && m.fixed.iter().any(|g| held(g) > 0)));
+                        assert!(!anywhere, "{}", me(&format!("room {room}: no group beaten by {count} of {monster}")));
+                        unspawned.insert((model, *monster));
+                    }
+                }
+                assert!(!destinations.is_empty(), "{}", me(&format!("room {room} leads nowhere")));
+                for (to, cell) in destinations {
+                    let grid = index
+                        .grid(to)
+                        .unwrap_or_else(|| panic!("{}", me(&format!("room {room} leads to a lost map {to}"))));
+                    assert!(
+                        grid.cell(cell).is_some(),
+                        "{}",
+                        me(&format!("room {room}: arrival cell {cell} is off map {to}"))
+                    );
+                }
+            }
+            // the way out: some map of the chain leads outside the dungeon
+            let out = reached.iter().any(|m| ways.get(m).is_some_and(|w| w.iter().any(|n| !inside.contains(n))));
+            assert_eq!(!out, NO_WAY_OUT.contains(&model), "{}", me("way out against the list of the closed ones"));
+            served += 1;
+            room_count += rooms.len();
+        }
+        eprintln!("DUNGEONS served {served} of 26, {room_count} rooms with a group");
+        assert_eq!(unspawned.into_iter().collect::<Vec<_>>(), SPAWNED_BY_SCRIPT, "bosses no fixed group holds");
+        assert_eq!(served, 26);
+    }
 }

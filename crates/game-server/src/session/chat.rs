@@ -327,6 +327,7 @@ impl Session {
         } else {
             world.presence.chat.unsubscribe(id, channel);
         }
+        crate::persist::save_channels(world);
         Reply { messages: vec![ServerMessage::ChatChannels { on, channels: channel.to_string() }], close: false }
     }
 }
@@ -432,6 +433,21 @@ mod tests {
         );
         assert_eq!(realm.handle(&mut a, "cC+*").messages, vec![], "on already");
         assert_eq!(realm.handle(&mut a, "BM*|oi|").messages.len(), 1);
+    }
+
+    #[test]
+    fn the_channels_a_character_turned_off_survive_a_restart() {
+        let (mut realm, [mut a, ..], _) = crowd();
+        let store = with_store(&mut realm);
+        realm.handle(&mut a, "cC-*");
+        let loaded = crate::persist::testing::reload(&store);
+        assert_eq!(loaded.channels, realm.presence.chat.rows());
+        let back = crate::chat::Chat::default().with_rows(&loaded.channels);
+        assert!(!back.listens(CharacterId(1), '*'), "the map stays off after the restart");
+        assert!(back.listens(CharacterId(1), 'i'));
+        realm.handle(&mut a, "cC+*");
+        let after = crate::persist::testing::reload(&store);
+        assert!(crate::chat::Chat::default().with_rows(&after.channels).listens(CharacterId(1), '*'));
     }
 
     #[test]
