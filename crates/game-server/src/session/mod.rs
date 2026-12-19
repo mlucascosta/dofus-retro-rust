@@ -190,6 +190,9 @@ pub struct World<'a> {
     pub recipes: &'a Recipes,
     /// Milliseconds of the server clock: the gathering counts them (tests give their own).
     pub clock_ms: u64,
+    /// Drop rate of the server (`system.server.game.rate.drop` of the reference; default 1): it multiplies the chance of
+    /// every rolled drop of a won fight.
+    pub drop_rate: u32,
     /// The fights against monsters draw a challenge (spec 41 §31); the realm turns it on, most tests leave it off.
     pub fight_challenges: bool,
     /// The turn order of a fight is drawn by initiative when it starts (spec 41 §38); the realm turns it on, most tests

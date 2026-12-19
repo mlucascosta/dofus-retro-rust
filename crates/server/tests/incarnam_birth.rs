@@ -1607,9 +1607,16 @@ fn fight_group(
     let ended = play_fight_for(game, &mut fs, grid, limit);
     let me = fs.my_fighter().expect("me");
     let alive = me.life > 0;
-    // the server ended the fight (GE): if we are alive, every foe is down. The server sends FightEnded
-    // before the last life updates of the foes, so a client that stops at GE sees foes_down false.
-    let foes_down = ended && alive;
+    let foes_down = fs.fighters.values().filter(|f| f.team != me.team).all(|f| f.dead || f.life <= 0);
+    if ended && alive && !foes_down {
+        let up: Vec<_> = fs
+            .fighters
+            .values()
+            .filter(|f| f.team != me.team && !f.dead && f.life > 0)
+            .map(|f| (f.id, f.life, f.team))
+            .collect();
+        eprintln!("DEBUG foes_down false: me team {:?}, foes up {up:?}", me.team);
+    }
     let outcome = FightOutcome { ended, alive, foes_down };
     LIFE_TRACK.with(|t| {
         let mut t = t.borrow_mut();

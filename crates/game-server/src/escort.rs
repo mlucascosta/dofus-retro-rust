@@ -215,6 +215,23 @@ mod tests {
     }
 
     #[test]
+    fn the_patrol_tick_steps_the_npcs_with_a_route_and_groups_the_notices_by_map() {
+        let grid = grid();
+        let cells = walkable(&grid, 3);
+        let escorts = Escorts::default();
+        escorts.begin(CharacterId(5), npc(cells[0], vec![cells[1], cells[2]]));
+        escorts.begin(CharacterId(6), npc(cells[0], Vec::new()));
+        let walked = escorts.patrol_tick(|map| (map == 100).then(|| grid.clone()));
+        assert_eq!(walked.len(), 1, "one map");
+        assert_eq!(walked[0].0, 100);
+        assert_eq!(walked[0].1.len(), 1, "only the NPC with a route stepped");
+        assert_eq!(escorts.of(CharacterId(5)).expect("walker").cell, cells[1]);
+        assert_eq!(escorts.of(CharacterId(6)).expect("still").cell, cells[0]);
+        assert!(escorts.patrol_tick(|_| None).is_empty(), "no grid, no step");
+        assert_eq!(escorts.of(CharacterId(5)).expect("walker").cell, cells[1]);
+    }
+
+    #[test]
     fn an_escort_follows_the_character_and_stops_next_to_it() {
         let grid = grid();
         let cells = walkable(&grid, 40);

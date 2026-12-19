@@ -4,13 +4,13 @@
 //! Usage: `server --store FILE [--import-text DIR] [--server 601] [--login-port 450] [--game-port 5555]
 //!                [--pack DIR] [--map-keys FILE] [--exits FILE] [--npcs FILE] [--dialogs FILE] [--monsters DIR]
 //!                [--spells DIR] [--gather DIR] [--start MAP:CELL] [--items FILE] [--shops FILE]
-//!                [--give CHARACTER:MODEL:QUANTITY]...`
+//!                [--give CHARACTER:MODEL:QUANTITY]... [--drop-rate N]`
 //! `--import-text DIR` reads the old text files of `DIR` (`accounts.txt`, `characters.txt`, `inventarios.txt`,
 //! `banco.txt`) into the store once, and exits without serving (spec 49 §7).
 //! Without a flag, each table is read from `--pack` (`servidor/`, `idioma/maps_pt.json`) when it is there; without `--start`
 //! a new character is born on the map of its class. The login offers one game server, `--server`, at 127.0.0.1 on `--game-port`. `--pack`, `--map-keys`, `--exits`,
-//! `--npcs`, `--dialogs`, `--monsters`, `--spells`, `--gather`, `--start`, `--items`, `--shops` and `--give` are the same as in
-//! `game-server`.
+//! `--npcs`, `--dialogs`, `--monsters`, `--spells`, `--gather`, `--start`, `--items`, `--shops`, `--give` and
+//! `--drop-rate` are the same as in `game-server`.
 
 mod import;
 
@@ -71,6 +71,9 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--items" => args.tables.items = Some(value()?.into()),
             "--shops" => args.tables.shops = Some(value()?.into()),
             "--give" => args.tables.gives.push(value()?),
+            "--drop-rate" => {
+                args.tables.drop_rate = Some(value()?.parse().map_err(|_| "--drop-rate: not a number".to_owned())?)
+            }
             "--start" => args.tables.start = Some(maps::parse_start(&value()?)?),
             other => return Err(format!("unknown argument {other}")),
         }

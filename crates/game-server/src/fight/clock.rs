@@ -273,6 +273,13 @@ impl Fight {
             && self.placement_since.is_some_and(|since| now_ms.saturating_sub(since) >= PLACEMENT_MS as u64)
     }
 
+    /// True when the second placement window of a fight against a collector is over at `now_ms`; false before the
+    /// defenders were called and once the fight started.
+    pub fn defenders_window_over(&self, now_ms: u64) -> bool {
+        !self.started
+            && self.defenders_window_since.is_some_and(|since| now_ms.saturating_sub(since) >= DEFENDERS_WINDOW_MS)
+    }
+
     /// The fight starts by itself when its placement time is up (spec 41 §19); nothing once it has started.
     pub fn start_on_time(&mut self) -> Vec<ServerMessage> {
         if self.started {

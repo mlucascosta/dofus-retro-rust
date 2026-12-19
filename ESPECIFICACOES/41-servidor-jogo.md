@@ -662,7 +662,8 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   linhas (3 971 do próprio monstro e 19 432 cópias das globais). Ações do arquivo: -1 (10 541), -2 (12 640), 1 (169, caçador
   com nível que não rola aqui), 2 a 5 e 7 a 9 (com condição, não rolam aqui). Os drops normais voltam a valer: as linhas -1 passam a rolar.
 - Regra do servidor (não mudou na volta 113): cada monstro da luta vencida rola, para cada drop do seu grau, a chance
-  em porcento vezes `max(prospecção, 100) / 100` (a taxa de drop e o limiar da configuração são 1).
+  em porcento vezes `max(prospecção, 100) / 100` vezes a taxa de drop configurada (`--drop-rate`, padrão 1, como
+  `system.server.game.rate.drop` da referência; o limiar da configuração é 1).
 - Regra do jogo, com palavras próprias: não rola drop cujo teto passa da prospecção do personagem. Só as ações -1 e -2 rolam (as outras pedem profissão ou
   condição). Ação -2 vale uma vez por luta. Ganho de luta perdida: nenhum.
 - Prospecção do personagem: 100 (`PROSPECTION` em `fight/`, base do Retro; o personagem ainda não tem atributo de
@@ -698,7 +699,9 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   bolsa vazia, vence o procurado antes de começar a missão, recebe o troféu pelo drop, depois começa e entrega. Em `drops.txt` há 19
   linhas de ação 4 (condições 29 a 35, 115 a 119, 231 e 999, esta última de missão que não existe: cai sempre).
 - Drops por profissão (ação 1, feito em 18/12): o caçador (ofício 41) com nível igual ou maior que o da `condition` da linha; `Fight::items_for_hunter`. O importador ainda precisa escrever o nível (coluna `level` do dump) na `condition`; vazio vale 0.
-- Não feito: drops com condição (ações 2, 3 e 5 a 9), taxa de drop do servidor,
+- Taxa de drop do servidor (T321): `--drop-rate` (padrão 1) multiplica a chance de cada drop rolado; a ação 4 e a parte
+  do coletor não a recebem, como a referência não as multiplica. Teste de unidade em `fight` com taxa 1 e 2.
+- Não feito: drops com condição (ações 2, 3 e 5 a 9),
   prospecção por atributo, semente com o id do grupo do mapa.
 
 ### 4s. Efeitos de característica na ficha (volta 114)

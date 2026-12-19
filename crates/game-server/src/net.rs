@@ -57,6 +57,9 @@ pub struct Shared {
     pub server: ServerId,
     /// The time the server counts (see `Clock`).
     pub clock: Clock,
+    /// Drop rate of the server (`system.server.game.rate.drop` of the reference; default 1): it multiplies the chance of
+    /// every rolled drop of a won fight.
+    pub drop_rate: u32,
     /// The characters. A creation or a deletion changes them, and the file they are read from.
     pub characters: Mutex<Characters>,
     /// Tickets handed out by the login. Shared with the login when both run in the same process.
@@ -121,6 +124,7 @@ impl Shared {
         Shared {
             server,
             clock: Clock::default(),
+            drop_rate: 1,
             characters: Mutex::new(characters),
             tickets,
             maps: MapIndex::default(),
@@ -341,6 +345,7 @@ fn with_world<T>(shared: &Shared, f: impl FnOnce(&mut World, &mut TicketStore) -
         banks: &shared.banks,
         quest_books: &shared.quest_books,
         clock_ms: shared.clock.millis(),
+        drop_rate: shared.drop_rate,
         fight_challenges: true,
         fight_by_initiative: true,
     };

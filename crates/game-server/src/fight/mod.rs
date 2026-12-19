@@ -66,6 +66,10 @@ const PLACES_PER_GROUP: usize = 8;
 /// Placement time shown to the client, in milliseconds (our value).
 pub const PLACEMENT_MS: i64 = 45_000;
 
+/// Second placement time of a fight against a collector, in milliseconds: when its defenders were called, the fight waits
+/// this long (or for every fighter to be ready again) before it starts (the reference schedules 15 seconds).
+pub const DEFENDERS_WINDOW_MS: u64 = 15_000;
+
 /// Turn time shown to the client, in milliseconds (our value).
 pub const TURN_MS: i64 = 30_000;
 
@@ -400,6 +404,9 @@ pub struct Fight {
     pub prism: Option<PrismFoe>,
     /// True once the defenders of the collector were called into team 1 (they come once, when the fight starts).
     pub defenders_called: bool,
+    /// When the defenders of the collector were called (server clock): the second placement window that begins then
+    /// lasts [`DEFENDERS_WINDOW_MS`], or until every fighter is ready again. None before they are called.
+    pub defenders_window_since: Option<u64>,
     /// Characters watching the fight from the map (`GA903<fight>`), in the order they came (spec 41 §38).
     pub spectators: Vec<i64>,
     /// The spells each character of the fight knows, by id; the rules of challenges 7, 12, 14 and 15 read them.
@@ -912,6 +919,7 @@ impl Fight {
             collector: None,
             prism: None,
             defenders_called: false,
+            defenders_window_since: None,
             spectators: Vec::new(),
             known_spells: BTreeMap::new(),
             flag: None,
@@ -1055,6 +1063,11 @@ impl Fight {
         if !self.heroes.iter().all(|h| self.ready.contains(h)) {
             return messages;
         }
+        // a fight against a collector starts only once its defenders were called: the ready that calls them opens
+        // their window, and the fight starts at its end or when every fighter is ready again (the reference)
+        if self.collector.is_some() && self.defenders_window_since.is_none() {
+            return messages;
+        }
         messages.extend(self.start_messages());
         messages
     }
@@ -1182,6 +1195,7 @@ impl Fight {
             |_| false,
             0,
             &DropEnv::default(),
+            1,
         );
         (xp / 10, kamas, items)
     }
@@ -1216,6 +1230,20 @@ impl Fight {
         hunter_level: u32,
         env: &DropEnv,
     ) -> Vec<(u32, u32)> {
+        self.items_for_hunter_rate(hero, quest_holds, hunter_level, env, 1)
+    }
+
+    /// [`Fight::items_for_hunter`] with the drop rate of the server: the reference multiplies the chance of every rolled
+    /// drop by its configured rate (`system.server.game.rate.drop`, default 1). The drops of action 4 and the share of
+    /// a collector do not take the rate, as in the reference.
+    pub fn items_for_hunter_rate(
+        &self,
+        hero: i64,
+        quest_holds: impl Fn(u32) -> bool,
+        hunter_level: u32,
+        env: &DropEnv,
+        drop_rate: u32,
+    ) -> Vec<(u32, u32)> {
         if self.outcome() != Some(0) {
             return Vec::new();
         }
@@ -1227,11 +1255,12 @@ impl Fight {
         let team = self.team_heroes(self.team_of_hero(hero));
         let side: i64 = self.prospects.iter().filter(|(id, _)| team.contains(id)).map(|(_, p)| *p).sum::<i64>().max(0);
         let ceiling = side * i64::from(100 + self.challenge_drop()) / 100;
-        self.roll_items(seed, ceiling, factor, quest_holds, hunter_level, env)
+        self.roll_items(seed, ceiling, factor, quest_holds, hunter_level, env, drop_rate)
     }
 
     /// The roll of the drops: a drop whose ceil is over `ceiling` is not rolled; the chance of a drop is its chance times
-    /// `factor` over 100.
+    /// `factor`, the drop rate, over 100.
+    #[allow(clippy::too_many_arguments)]
     fn roll_items(
         &self,
         seed: u64,
@@ -1240,6 +1269,7 @@ impl Fight {
         quest_holds: impl Fn(u32) -> bool,
         hunter_level: u32,
         env: &DropEnv,
+        drop_rate: u32,
     ) -> Vec<(u32, u32)> {
         let mut won: BTreeMap<u32, u32> = BTreeMap::new();
         let mut once: Vec<u32> = Vec::new();
@@ -1264,7 +1294,7 @@ impl Fight {
                 }
                 let jet = roll(seed, index) % 100_000;
                 index += 1;
-                let chance = u64::from(rule.chance) * factor / 100;
+                let chance = u64::from(rule.chance).saturating_mul(factor).saturating_mul(u64::from(drop_rate)) / 100;
                 if jet < chance {
                     let Some(quantity) = self.drop_quantity(rule, env, roll(seed, index + (1 << 32))) else {
                         continue;
@@ -1782,6 +1812,32 @@ mod tests {
         set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
         assert!(fight.items_for(1, |_| false).is_empty(), "no condition, no drop");
         assert_eq!(fight.items_for(1, |quest| quest == 77 || quest == 78), vec![(9106, 1)], "the ceil still holds");
+    }
+
+    #[test]
+    fn the_server_drop_rate_multiplies_the_chance_of_the_rolled_drops_like_the_reference() {
+        use crate::monsters::DropRule;
+        // Invented item 9109 with a 40 % chance (40 000 in thousandths of a percent).
+        let rule = DropRule { model: 9109, action: -1, ceil: 100, chance: 40_000, condition: 0, list: Vec::new() };
+        let (_grid, mut fight) = started();
+        fight.foes = vec![(3, crate::monsters::Reward::default())];
+        fight.drops = vec![vec![rule]];
+        set_life(&mut fight, FIRST_MONSTER_ID, 0);
+        set_life(&mut fight, FIRST_MONSTER_ID - 1, 0);
+        // the first roll of this fight is 51 665 thousandths of a percent: above 40 000, under 80 000
+        assert_eq!(roll(fight.seed, 0) % 100_000, 51_665);
+        assert!(fight.items_for_hunter(1, |_| false, 0, &DropEnv::default()).is_empty());
+        let base = fight.items_for_hunter(1, |_| false, 0, &DropEnv::default());
+        assert_eq!(fight.items_for_hunter_rate(1, |_| false, 0, &DropEnv::default(), 1), base, "rate 1 keeps the roll");
+        assert_eq!(
+            fight.items_for_hunter_rate(1, |_| false, 0, &DropEnv::default(), 2),
+            vec![(9109, 1)],
+            "rate 2 doubles the chance"
+        );
+        // a roll under the base chance comes at both rates
+        fight.drops[0][0].chance = 60_000;
+        assert_eq!(fight.items_for_hunter_rate(1, |_| false, 0, &DropEnv::default(), 1), vec![(9109, 1)]);
+        assert_eq!(fight.items_for_hunter_rate(1, |_| false, 0, &DropEnv::default(), 2), vec![(9109, 1)]);
     }
 
     #[test]

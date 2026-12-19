@@ -71,14 +71,19 @@ pub fn away_ticks(now_ms: u64, world: &mut World) {
 /// to the characters of the fight; a fight that ends this way gets its end (spec 41 §13). Runs after `away_ticks`.
 pub fn connected_ticks(now_ms: u64, world: &mut World) {
     for id in world.fights.ids() {
-        if world.fights.get(id).is_some_and(|f| f.placement_over(now_ms)) {
+        if world.fights.get(id).is_some_and(|f| f.placement_over(now_ms) && f.defenders_pending()) {
+            world.clock_ms = now_ms;
             super::collector::collector_bring_defenders(world, id);
             super::fight_watch::refresh_known_spells(world, id);
         }
         let Some(fight) = world.fights.get_mut(id) else {
             continue;
         };
-        let messages = if fight.placement_over(now_ms) {
+        // the placement time is up: a fight starts; a fight against a collector first calls its defenders (above) and
+        // starts when their window is over (spec 53 §5.5)
+        let start_fight =
+            if fight.collector.is_some() { fight.defenders_window_over(now_ms) } else { fight.placement_over(now_ms) };
+        let messages = if start_fight {
             let mut started = fight.start_on_time();
             if let Some(grid) = world.maps.grid(fight.map) {
                 started.extend(fight.play_opening(&grid, &world.spells.table));
@@ -228,11 +233,12 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 side: world.presence.map_subareas.get(&fight.map).map(|s| world.presence.conquest.side_of(*s)),
             };
             for (model, quantity) in fight
-                .items_for_hunter(
+                .items_for_hunter_rate(
                     hero,
                     |quest| !open.contains(&quest),
                     world.gathering.jobs.level(me.0, crate::fight::HUNTER_JOB),
                     &env,
+                    world.drop_rate,
                 )
                 .into_iter()
                 .chain(from_collector.into_iter().flat_map(|(_, i)| i.clone()))
@@ -816,18 +822,21 @@ impl Session {
     /// `GR1` / `GR0`: the character is (not) ready; ready starts the fight (see `Fight::set_ready`).
     pub(super) fn ready(&mut self, ready: bool, world: &mut World) -> Reply {
         let hero = self.hero();
-        // the last attacker ready starts a fight against a collector: its defenders come into team 1 first (spec 53 §5.5)
-        if let Some(id) = self.fight.filter(|&id| {
+        // the last attacker ready in a fight against a collector calls its defenders into team 1, which opens their
+        // placement window; the fight starts at its end or when every fighter is ready again (spec 53 §5.5)
+        let defenders = self.fight.filter(|&id| {
             ready && world.fights.get(id).is_some_and(|f| f.heroes.contains(&hero) && f.defenders_due_on_ready(hero))
-        }) {
-            super::collector::collector_bring_defenders(world, id);
-        }
+        });
         if let Some(id) = self.fight.filter(|_| ready) {
             super::fight_watch::refresh_known_spells(world, id);
         }
         let grid = self.grid.clone();
         let mut messages =
             self.fight.and_then(|id| world.fights.get_mut(id)).map_or_else(Vec::new, |f| f.set_ready(hero, ready));
+        if let Some(id) = defenders {
+            super::collector::collector_bring_defenders(world, id);
+            super::fight_watch::refresh_known_spells(world, id);
+        }
         if let (Some(grid), Some(fight)) = (grid, self.fight.and_then(|id| world.fights.get_mut(id))) {
             messages.extend(fight.play_opening(&grid, &world.spells.table));
         }

@@ -26,13 +26,15 @@ pub struct Tables {
     pub items: Option<PathBuf>,
     pub shops: Option<PathBuf>,
     pub gives: Vec<String>,
+    /// Multiplier of the chance of every rolled drop of a won fight (`None`: 1, the reference's default).
+    pub drop_rate: Option<u32>,
 }
 
 impl Tables {
     /// The same tables with every unset path taken from the `servidor` folder of the pack (and `idioma/maps_pt.json`),
     /// when the file or folder exists.
     pub fn with_pack_defaults(&self) -> Tables {
-        let mut t = Tables { gives: self.gives.clone(), ..Tables::default() };
+        let mut t = Tables { gives: self.gives.clone(), drop_rate: self.drop_rate, ..Tables::default() };
         t.pack = self.pack.clone();
         t.start = self.start;
         let given = [
@@ -146,6 +148,7 @@ pub fn build_game(
     game.boost_costs = boost_costs;
     game.start = start;
     game.birth_by_breed = tables.start.is_none();
+    game.drop_rate = tables.drop_rate.unwrap_or(1);
     game.items = items;
     game.shops = shops;
     game.inventories = std::sync::Mutex::new(loaded.inventories);

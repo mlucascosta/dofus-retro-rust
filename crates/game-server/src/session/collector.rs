@@ -454,6 +454,7 @@ pub(super) fn collector_bring_defenders(world: &mut World, fight_id: FightId) {
         return;
     }
     fight.defenders_called = true;
+    fight.defenders_window_since = Some(world.clock_ms);
     let Some(number) = fight.collector.as_ref().map(|c| c.number) else {
         return;
     };
@@ -1013,16 +1014,23 @@ mod tests {
         let id = realm.fights.find_by_hero(1).expect("the fight");
         assert!(realm.fights.get(id).unwrap().team_heroes(1).is_empty(), "not before the start");
         realm.handle(&mut s1, "GR1");
+        let id = realm.fights.find_by_hero(1).expect("the fight");
         let fight = realm.fights.get(id).unwrap();
-        assert!(fight.started && fight.defenders_called);
+        // the defenders were called: their placement window opens and the fight does not start yet
+        assert!(fight.defenders_called && fight.defenders_window_since.is_some());
+        assert!(!fight.started, "not before the window of the defenders");
         assert_eq!((fight.team_heroes(0), fight.team_heroes(1)), (vec![1], vec![2]));
         assert_eq!(realm.fights.find_by_hero(2), Some(id));
         // the defender is told its join and that it left the list; its session takes the fight up
         let heard: Vec<ServerMessage> = rx2.try_iter().collect();
         assert!(heard.iter().any(|m| matches!(m, ServerMessage::FightJoined(_))), "{heard:?}");
         assert!(heard.iter().any(|m| matches!(m, ServerMessage::GuildCollectorDefenders(t) if t.starts_with("-"))));
+        // every fighter ready again within the window: the fight starts, with the defender in team 1
         realm.handle(&mut s2, "GR1");
         assert_eq!(s2.fight, Some(id));
+        let fight = realm.fights.get(id).unwrap();
+        assert!(fight.started, "every fighter is ready again");
+        assert!(fight.fighters.iter().any(|f| f.id == 2 && f.team == 1), "defender in team 1");
         // the collector wins: the attacker loses and the defender wins, the entry of each tells its side
         for f in realm.fights.get_mut(id).map(|f| f.fighters.iter_mut().filter(|f| f.team == 0)).unwrap() {
             f.life = 0;
@@ -1050,8 +1058,17 @@ mod tests {
         realm.handle(&mut s1, "GR1");
         let id = realm.fights.find_by_hero(1).unwrap();
         let fight = realm.fights.get(id).unwrap();
-        assert!(fight.started && fight.team_heroes(1).is_empty());
+        // the defenders were called: their placement window opens and the fight does not start yet
+        let since = fight.defenders_window_since.expect("the window of the defenders");
+        assert!(fight.defenders_called && !fight.started);
         assert!(realm.presence.collectors.defenders(0).is_empty());
+        assert!(fight.team_heroes(1).is_empty(), "the busy defender did not join");
+        // the clock starts the fight when the window is over, not a millisecond before
+        let window = crate::fight::DEFENDERS_WINDOW_MS;
+        crate::session::combat::connected_ticks(since + window - 1, &mut world_of(&mut realm));
+        assert!(!realm.fights.get(id).unwrap().started, "the window is not over");
+        crate::session::combat::connected_ticks(since + window, &mut world_of(&mut realm));
+        assert!(realm.fights.get(id).unwrap().started, "started at the end of the window");
     }
 
     #[test]

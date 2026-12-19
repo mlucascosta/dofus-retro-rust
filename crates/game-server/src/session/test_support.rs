@@ -114,6 +114,7 @@ impl Realm {
             banks: &self.banks,
             quest_books: &self.quest_books,
             clock_ms: self.clock_ms,
+            drop_rate: 1,
             fight_challenges: self.challenges,
             fight_by_initiative: self.by_initiative,
         };
@@ -289,6 +290,7 @@ pub(super) fn world_of(realm: &mut Realm) -> World<'_> {
         banks: &realm.banks,
         quest_books: &realm.quest_books,
         clock_ms: realm.clock_ms,
+        drop_rate: 1,
         fight_challenges: realm.challenges,
         fight_by_initiative: realm.by_initiative,
     }

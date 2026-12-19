@@ -188,6 +188,9 @@ pub enum Outcome {
     Failed(String),
 }
 
+/// Fights a goal may lose in a row before the script gives up on it.
+const MAX_LOSSES: u32 = 3;
+
 pub struct Script {
     goals: Vec<Goal>,
     at: usize,
@@ -205,6 +208,8 @@ pub struct Script {
     /// The fight of a [`Goal::Fight`]: seen started, and its result once known (true = won).
     fight_seen: bool,
     fight_won: Option<bool>,
+    /// Fights lost in a row on the goal being played; past [`MAX_LOSSES`] the goal fails.
+    losses: u32,
     /// My turn being played (its number in the fight) and the spells tried in it.
     turn_seen: u32,
     turn_tries: std::collections::BTreeMap<u32, u32>,
@@ -595,6 +600,7 @@ impl Script {
             stuck_tries: 0,
             fight_seen: false,
             fight_won: None,
+            losses: 0,
             turn_seen: 0,
             turn_tries: std::collections::BTreeMap::new(),
             on_target: false,
@@ -1204,12 +1210,17 @@ impl Script {
                 self.fight_won = None;
                 self.last_try_ms = None;
                 if !won {
-                    // the character died and will respawn: keep trying the collection instead of aborting the
-                    // tutorial; a level 1 character loses the first fight against the two-monster group and the
-                    // script must not stop on the first defeat (spec 41, death and respawn)
-                    self.log.push(format!("     fight of {goal:?} lost: keeps trying"));
+                    // the character died and will respawn: a level 1 character loses the first fight against the
+                    // two-monster group, so the script tries again, but only a few times in a row (spec 41, death and
+                    // respawn)
+                    self.losses += 1;
+                    if self.losses > MAX_LOSSES {
+                        return Outcome::Failed(format!("{goal:?}: lost {} fights in a row", self.losses));
+                    }
+                    self.log.push(format!("     fight of {goal:?} lost ({} in a row): tries again", self.losses));
                     return Outcome::Running;
                 }
+                self.losses = 0;
                 let on_target = std::mem::take(&mut self.on_target);
                 if let Goal::Collect { item, .. } = goal {
                     // one more fight, unless the bag already has enough (checked below)

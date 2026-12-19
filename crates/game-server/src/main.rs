@@ -17,6 +17,7 @@
 //! the characters carry are kept in the store with the characters (see `persist`, spec 49).
 //! `--give CHARACTER:MODEL:QUANTITY` (repeatable) puts an object in the bag of a character when the server starts,
 //! for tests only: the model must be in the `--items` table, and the object is written to the store.
+//! `--drop-rate N` multiplies the chance of every rolled drop of a won fight (the reference's `rate.drop`, default 1).
 
 use game_server::{inventories, maps, persist, Dialogs, MonsterTable, Monsters, Npcs, Shared, Shops};
 use retro_protocol::ids::ServerId;
@@ -43,6 +44,7 @@ struct Args {
     items: Option<PathBuf>,
     gather: Option<PathBuf>,
     gives: Vec<String>,
+    drop_rate: u32,
 }
 
 fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -63,6 +65,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
         items: None,
         gather: None,
         gives: Vec::new(),
+        drop_rate: 1,
     };
     let mut has_store = false;
     while let Some(flag) = raw.next() {
@@ -87,6 +90,7 @@ fn parse_args(mut raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--items" => args.items = Some(value()?.into()),
             "--gather" => args.gather = Some(value()?.into()),
             "--give" => args.gives.push(value()?),
+            "--drop-rate" => args.drop_rate = value()?.parse().map_err(|_| "--drop-rate: not a number".to_owned())?,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -240,6 +244,7 @@ fn main() {
     shared.maps = index;
     shared.levels = levels;
     shared.boost_costs = boost_costs;
+    shared.drop_rate = args.drop_rate;
     shared.start = args.start;
     println!("game-server: {} NPCs on the pack's maps ({left_out} outside the pack left out)", npcs.len());
     shared.npcs = npcs;
