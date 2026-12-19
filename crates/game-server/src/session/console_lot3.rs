@@ -1289,7 +1289,7 @@ mod tests {
     fn showmount_lists_what_the_mount_carries() {
         let (mut realm, mut admin, _other, _rx) = pair(2);
         let lines = said(&mut realm, &mut admin, "SHOWMOUNT Belle");
-        assert_eq!(lines[0], texts::admin_mount_heading());
+        assert_eq!(lines, vec![texts::admin_mount_heading(), texts::admin_store_end()]);
         assert_eq!(said(&mut realm, &mut admin, "SHOWMOUNT Nobody"), vec![texts::admin_character_not_found()]);
     }
 

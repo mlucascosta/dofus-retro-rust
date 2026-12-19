@@ -3,18 +3,29 @@
 //! `npc model:item model,item model,...`. The price of an item is its price in the item table (`itens.txt`), not in this
 //! file unless the entry says otherwise: `item model@price` sells at that price, and `item model@price@currency` takes
 //! the currency too (a positive number is an item model the buyer pays with, -1 is kamas, -2 the points of the
-//! account). An NPC model with no line sells nothing.
+//! account). Per-player prices are written as additional tiers separated by `|`:
+//! `item model@price@currency@condition|price2@currency2@condition2|...`. The first tier whose condition holds for
+//! the buyer is used; an empty condition always holds. An NPC model with no line sells nothing.
 
+use crate::conditions;
 use std::collections::HashMap;
 use std::path::Path;
 
-/// What an NPC asks for an item when it is not the price of the table or not kamas.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Offer {
-    pub model: u32,
-    /// The price of one, or none for the price of the item table.
+/// A price tier with an optional condition. The first tier whose condition holds for the buyer is used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PriceTier {
     pub price: Option<u32>,
     pub currency: Currency,
+    pub condition: String,
+}
+
+/// What an NPC asks for an item when it is not the price of the table or not kamas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub model: u32,
+    /// Price tiers for this item. The first tier is the base (unconditional) price.
+    /// Additional tiers have conditions that are evaluated per buyer.
+    pub tiers: Vec<PriceTier>,
 }
 
 /// What the buyer pays with.
@@ -27,27 +38,63 @@ pub enum Currency {
     Item(u32),
 }
 
+impl Currency {
+    fn from_str(s: &str) -> Result<Self, &'static str> {
+        if s.is_empty() {
+            return Ok(Currency::Kamas);
+        }
+        match s.parse::<i64>().map_err(|_| "currency is not a number")? {
+            -1 | 0 => Ok(Currency::Kamas),
+            -2 => Ok(Currency::Points),
+            n if n > 0 => Ok(Currency::Item(u32::try_from(n).map_err(|_| "currency is not a number")?)),
+            _ => Err("unknown currency"),
+        }
+    }
+}
+
 /// The item models each NPC model sells, in the order of the file, and what each one costs.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Shops(HashMap<u32, Vec<Offer>>, HashMap<u32, Vec<u32>>);
 
-fn read_offer(text: &str) -> Result<Offer, &'static str> {
-    let mut f = text.split('@');
-    let model = f.next().unwrap_or("").parse::<u32>().map_err(|_| "item is not a number")?;
-    let price = match f.next() {
+fn parse_currency(s: &str) -> Result<Currency, &'static str> {
+    Currency::from_str(s)
+}
+
+fn read_tier(text: &str) -> Result<PriceTier, &'static str> {
+    // Format: price@currency@condition (condition may be empty)
+    let mut parts = text.splitn(3, '@');
+    let price = match parts.next() {
         None | Some("") => None,
         Some(p) => Some(p.parse::<u32>().map_err(|_| "price is not a number")?),
     };
-    let currency = match f.next() {
-        None => Currency::Kamas,
-        Some(c) => match c.parse::<i64>().map_err(|_| "currency is not a number")? {
-            -1 | 0 => Currency::Kamas,
-            -2 => Currency::Points,
-            n if n > 0 => Currency::Item(u32::try_from(n).map_err(|_| "currency is not a number")?),
-            _ => return Err("unknown currency"),
-        },
-    };
-    Ok(Offer { model, price, currency })
+    let currency = parse_currency(parts.next().unwrap_or(""))?;
+    let condition = parts.next().unwrap_or("").to_string();
+    Ok(PriceTier { price, currency, condition })
+}
+
+fn read_offer(text: &str) -> Result<Offer, &'static str> {
+    // Format: model@tier1|tier2|... where tier = price@currency@condition
+    // The first tier is the base (may have empty condition), additional tiers have conditions.
+    let (model_str, tiers_str) = text.split_once('@').unwrap_or((text, ""));
+    let model = model_str.parse::<u32>().map_err(|_| "item is not a number")?;
+
+    let mut tiers = Vec::new();
+    if tiers_str.is_empty() {
+        // No explicit tiers: base tier with no price (uses item table) and no condition
+        tiers.push(PriceTier { price: None, currency: Currency::Kamas, condition: String::new() });
+    } else {
+        for tier_text in tiers_str.split('|') {
+            tiers.push(read_tier(tier_text)?);
+        }
+    }
+    Ok(Offer { model, tiers })
+}
+
+impl Offer {
+    /// Returns the price tier that applies to the given facts (the first whose condition holds).
+    pub fn tier_for(&self, facts: &conditions::Facts) -> &PriceTier {
+        self.tiers.iter().find(|t| conditions::holds(&t.condition, facts)).unwrap_or(&self.tiers[0])
+    }
 }
 
 impl Shops {
@@ -89,7 +136,12 @@ impl Shops {
 
     /// How the NPC model sells an item model (the first entry of the file when it is repeated); none when it does not.
     pub fn offer(&self, npc: u32, model: u32) -> Option<Offer> {
-        self.0.get(&npc)?.iter().find(|o| o.model == model).copied()
+        self.0.get(&npc)?.iter().find(|o| o.model == model).cloned()
+    }
+
+    /// The price tier for an item sold by an NPC model, evaluated for the given buyer facts.
+    pub fn tier_for(&self, npc: u32, model: u32, facts: &conditions::Facts) -> Option<PriceTier> {
+        self.offer(npc, model).map(|o| o.tier_for(facts).clone())
     }
 
     /// How many NPC models sell something.
@@ -105,6 +157,7 @@ impl Shops {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conditions::Facts;
 
     const SYNTHETIC: &str = "# comment\n\n9001:9101,9102,9101\n9002:9103\n";
 
@@ -129,12 +182,44 @@ mod tests {
     fn an_entry_may_set_its_price_and_its_currency() {
         let t = Shops::parse("9001:9101@50,9102@7@9103,9103@@-2,9101@1@-1").unwrap();
         assert_eq!(t.items(9001), &[9101, 9102, 9103, 9101]);
-        assert_eq!(t.offer(9001, 9101), Some(Offer { model: 9101, price: Some(50), currency: Currency::Kamas }));
-        assert_eq!(t.offer(9001, 9102), Some(Offer { model: 9102, price: Some(7), currency: Currency::Item(9103) }));
-        assert_eq!(t.offer(9001, 9103), Some(Offer { model: 9103, price: None, currency: Currency::Points }));
+        let offer = t.offer(9001, 9101).unwrap();
+        assert_eq!(offer.model, 9101);
+        assert_eq!(offer.tiers.len(), 1);
+        assert_eq!(offer.tiers[0].price, Some(50));
+        assert_eq!(offer.tiers[0].currency, Currency::Kamas);
+        let offer = t.offer(9001, 9102).unwrap();
+        assert_eq!(offer.tiers[0].price, Some(7));
+        assert_eq!(offer.tiers[0].currency, Currency::Item(9103));
+        let offer = t.offer(9001, 9103).unwrap();
+        assert_eq!(offer.tiers[0].price, None);
+        assert_eq!(offer.tiers[0].currency, Currency::Points);
         assert_eq!(t.offer(9001, 9999), None);
         assert!(Shops::parse("9001:9101@x").unwrap_err().contains("price"));
         assert!(Shops::parse("9001:9101@1@-9").unwrap_err().contains("currency"));
+    }
+
+    #[test]
+    fn per_player_price_tiers_are_parsed_and_evaluated() {
+        // Format: model@price@currency@cond|price2@currency2@cond2
+        // Conditions use PL for level, only < and > operators (no <= or >=)
+        let t = Shops::parse("9001:9101@50@@PL>10|30@@PL<11,9102@100").unwrap();
+        let offer = t.offer(9001, 9101).unwrap();
+        assert_eq!(offer.tiers.len(), 2);
+        assert_eq!(offer.tiers[0].price, Some(50));
+        assert_eq!(offer.tiers[0].condition, "PL>10");
+        assert_eq!(offer.tiers[1].price, Some(30));
+        assert_eq!(offer.tiers[1].condition, "PL<11");
+        // High level player gets tier 0 (50)
+        let high = Facts { level: 20, ..Facts::default() };
+        assert_eq!(offer.tier_for(&high).price, Some(50));
+        // Low level player gets tier 1 (30)
+        let low = Facts { level: 5, ..Facts::default() };
+        assert_eq!(offer.tier_for(&low).price, Some(30));
+        // Item 9102 has no tiers (uses base)
+        let offer2 = t.offer(9001, 9102).unwrap();
+        assert_eq!(offer2.tiers.len(), 1);
+        assert_eq!(offer2.tiers[0].price, Some(100));
+        assert_eq!(offer2.tiers[0].condition, "");
     }
 
     #[test]

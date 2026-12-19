@@ -669,6 +669,38 @@ pub const GRAZE_EVERY_MS: i64 = 30_000;
 pub const WALK_DIRECTIONS: [u8; 4] = [1, 3, 5, 7];
 pub const WALK_CELLS: usize = 3;
 
+/// Where one walk ends and whether an object blocks the next cell: the cell it ends on, the cell of the object just ahead
+/// (None when the walk stops for another reason) and the path of steps taken.
+fn walk_target(
+    grid: &retro_game::grid::Grid,
+    from: i32,
+    direction: u8,
+    door: i32,
+    objects: &BTreeMap<i32, ParkObject>,
+) -> (i32, Option<i32>, String) {
+    use retro_protocol::path::encode_cell;
+    let mut cell = from;
+    let mut object_ahead = None;
+    let mut path = String::new();
+    for _ in 0..WALK_CELLS {
+        let next = grid.neighbor(cell, direction, false);
+        if next < 0 {
+            break;
+        }
+        if objects.contains_key(&next) {
+            object_ahead = Some(next);
+            break;
+        }
+        if next == door || !grid.walkable(next, false) {
+            break;
+        }
+        cell = next;
+        path.push(char::from(b'a' + direction));
+        path.push_str(&encode_cell(retro_protocol::ids::CellId(cell as u16)));
+    }
+    (cell, object_ahead, path)
+}
+
 /// One walk of a mount in the pen: from `from` toward `direction`, up to [`WALK_CELLS`] cells. It stops before a cell that
 /// is off the map or not walkable, before the door of the paddock, and before a cell that holds a breeding object. The
 /// cell it ends on and the movement notice (the path starts on the cell it leaves), or None when it cannot take one step.
@@ -682,17 +714,7 @@ pub fn walk_step(
     actor: i64,
 ) -> Option<(i32, retro_protocol::ServerMessage)> {
     use retro_protocol::path::{encode_cell, MovePath};
-    let mut cell = from;
-    let mut path = String::new();
-    for _ in 0..WALK_CELLS {
-        let next = grid.neighbor(cell, direction, false);
-        if next < 0 || next == door || objects.contains_key(&next) || !grid.walkable(next, false) {
-            break;
-        }
-        cell = next;
-        path.push(char::from(b'a' + direction));
-        path.push_str(&encode_cell(retro_protocol::ids::CellId(cell as u16)));
-    }
+    let (cell, _, path) = walk_target(grid, from, direction, door, objects);
     if cell == from {
         return None;
     }
@@ -816,6 +838,7 @@ pub fn walk_pens(
     start_and_door: &dyn Fn(u32) -> Option<(i32, i32)>,
     roll: &mut dyn FnMut(i64, i64) -> i64,
 ) -> Vec<(u32, retro_protocol::ServerMessage)> {
+    use retro_protocol::path::{encode_cell, MovePath};
     let mut out = Vec::new();
     if now_ms - schedule.walked_at < GRAZE_EVERY_MS {
         return out;
@@ -825,13 +848,32 @@ pub fn walk_pens(
         let (Some(grid), Some((start, door))) = (grid_of(map), start_and_door(map)) else { continue };
         let objects = mounts.park(map).map(|p| p.objects.clone()).unwrap_or_default();
         for id in mounts.raising_ids(map) {
-            let Some(mount) = mounts.get_mut(id) else { continue };
             let direction = WALK_DIRECTIONS[usize::try_from(roll(0, 3)).unwrap_or(0).min(3)];
-            let from = mount.pen_cell.unwrap_or(start);
             let action = u32::try_from(now_ms / 1000 % 1_000_000).unwrap_or(0);
-            if let Some((cell, notice)) = walk_step(&grid, from, direction, door, &objects, action, i64::from(id)) {
-                mount.pen_cell = Some(cell);
-                out.push((map, notice));
+            let Some(from) = mounts.get(id).map(|m| m.pen_cell.unwrap_or(start)) else { continue };
+            let (cell, object_ahead, path) = walk_target(&grid, from, direction, door, &objects);
+            let notice = if cell == from {
+                None
+            } else {
+                MovePath::read(&format!("a{}{path}", encode_cell(retro_protocol::ids::CellId(from as u16))))
+                    .ok()
+                    .map(|path| retro_protocol::ServerMessage::Movement { action, actor: i64::from(id), path })
+            };
+            // The mount uses the object of the next cell from the cell before it, and the walk ends there.
+            if let Some(object_cell) = object_ahead {
+                if let Some((mount, park)) = mounts.get_mount_and_park_mut(id, map) {
+                    if let Some(object) = park.objects.get_mut(&object_cell) {
+                        let _ = mount.use_object(object);
+                    }
+                }
+            }
+            if cell != from {
+                if let Some(mount) = mounts.get_mut(id) {
+                    mount.pen_cell = Some(cell);
+                }
+                if let Some(notice) = notice {
+                    out.push((map, notice));
+                }
             }
         }
     }

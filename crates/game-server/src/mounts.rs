@@ -479,6 +479,17 @@ impl Mounts {
         self.parks.entry(map).or_default()
     }
 
+    /// Returns a mutable reference to a mount and a mutable reference to a park state at the same time.
+    pub fn get_mount_and_park_mut(
+        &mut self,
+        mount_id: u32,
+        map: u32,
+    ) -> Option<(&mut Mount, &mut crate::breeding::ParkState)> {
+        let mount = self.all.get_mut(&mount_id)?;
+        let park = self.parks.entry(map).or_default();
+        Some((mount, park))
+    }
+
     /// The mounts the paddocks hold, to give each one the hour of rest.
     pub fn all_mut(&mut self) -> impl Iterator<Item = &mut Mount> {
         self.all.values_mut()

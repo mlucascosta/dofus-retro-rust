@@ -509,3 +509,142 @@ fn the_mounts_in_the_pen_walk_on_the_beat_of_the_clock_and_keep_their_cell() {
     still.insert(other);
     assert!(walk_pens(&mut still, &mut Schedule::default(), now, &|_| None, &place, &mut rolls(&[0])).is_empty());
 }
+
+/// Walks a mount once in direction 1 from the start cell with one object two cells ahead. Returns the mounts, the cell
+/// just before the object, the object cell and the walk notices.
+fn walk_toward_object(
+    object: ParkObject,
+    prepare: impl FnOnce(&mut Mount),
+) -> (Mounts, i32, i32, Vec<(u32, retro_protocol::ServerMessage)>) {
+    let grid = open_grid();
+    let before = grid.neighbor(200, 1, false);
+    let object_cell = grid.neighbor(before, 1, false);
+    let mut mounts = Mounts::default();
+    let mut mount = grown(1, 0);
+    mount.stable = Some(7);
+    mount.raising = true;
+    prepare(&mut mount);
+    mounts.insert(mount);
+    mounts.park_mut(7).objects.insert(object_cell, object);
+    let mut schedule = Schedule::default();
+    let grid_of = |_: u32| Some(grid.clone());
+    let place = |_: u32| Some((200, -1));
+    let now = 10 * GRAZE_EVERY_MS;
+    let walked = walk_pens(&mut mounts, &mut schedule, now, &grid_of, &place, &mut rolls(&[0]));
+    (mounts, before, object_cell, walked)
+}
+
+#[test]
+fn a_mount_walking_next_to_an_object_uses_it_and_the_object_wears() {
+    let (mounts, before, cell, walked) = walk_toward_object(object(7590, 10, 1000), |m| {
+        m.maturity = 0;
+        m.size = 100;
+    });
+    assert_eq!(walked.len(), 1);
+    let mount = mounts.get(1).unwrap();
+    assert_eq!(mount.pen_cell, Some(before), "stops on the cell before the object, not on it");
+    assert_ne!(mount.pen_cell, Some(cell));
+    assert_eq!(mounts.park(7).unwrap().objects.get(&cell).unwrap().durability, 9, "one use wears one point");
+    assert_eq!(mount.maturity, 10, "the maturity object raised the maturity");
+    assert_eq!(mount.fatigue, 1, "one use adds one fatigue");
+}
+
+#[test]
+fn a_mount_next_to_a_calm_object_lowers_its_serenity_and_the_object_wears() {
+    let (mounts, before, cell, walked) = walk_toward_object(object(7755, 10, 1000), |m| m.state = 0);
+    assert_eq!(walked.len(), 1);
+    let mount = mounts.get(1).unwrap();
+    assert_eq!(mount.pen_cell, Some(before), "stops before the object");
+    assert_eq!(mount.state, -12, "10 down and the drift of a male");
+    assert_eq!(mount.fatigue, 1);
+    assert_eq!(mounts.park(7).unwrap().objects.get(&cell).unwrap().durability, 9);
+}
+
+#[test]
+fn a_mount_next_to_a_serenity_object_raises_its_serenity_and_the_object_wears() {
+    let (mounts, before, cell, walked) = walk_toward_object(object(7733, 10, 1000), |m| m.state = 0);
+    assert_eq!(walked.len(), 1);
+    let mount = mounts.get(1).unwrap();
+    assert_eq!(mount.pen_cell, Some(before), "stops before the object");
+    assert_eq!(mount.state, 8, "10 up and the drift of a male");
+    assert_eq!(mount.fatigue, 1);
+    assert_eq!(mounts.park(7).unwrap().objects.get(&cell).unwrap().durability, 9);
+}
+
+#[test]
+fn a_mount_next_to_an_endurance_object_raises_its_endurance_below_zero_serenity_and_the_object_wears() {
+    let (mounts, before, cell, walked) = walk_toward_object(object(7775, 10, 1000), |m| m.state = -100);
+    assert_eq!(walked.len(), 1);
+    let mount = mounts.get(1).unwrap();
+    assert_eq!(mount.pen_cell, Some(before), "stops before the object");
+    assert_eq!(mount.endurance, 10);
+    assert_eq!(mount.state, -102, "the drift of a male");
+    assert_eq!(mount.fatigue, 1);
+    assert_eq!(mounts.park(7).unwrap().objects.get(&cell).unwrap().durability, 9);
+}
+
+#[test]
+fn a_mount_next_to_an_energy_object_raises_its_energy_and_the_object_wears() {
+    let (mounts, before, cell, walked) = walk_toward_object(object(7607, 10, 5000), |m| {
+        m.fatigue = 100;
+        m.energy = 0;
+    });
+    assert_eq!(walked.len(), 1);
+    let mount = mounts.get(1).unwrap();
+    assert_eq!(mount.pen_cell, Some(before), "stops before the object");
+    assert_eq!(mount.energy, 10, "5000 / 500");
+    assert_eq!(mount.fatigue, 80, "the energy object takes 20 tiredness off");
+    assert_eq!(mount.state, -2, "the drift of a male");
+    assert_eq!(mounts.park(7).unwrap().objects.get(&cell).unwrap().durability, 9);
+}
+
+#[test]
+fn a_mount_next_to_a_love_object_raises_its_love_above_zero_serenity_and_the_object_wears() {
+    let (mounts, before, cell, walked) = walk_toward_object(object(7635, 10, 1000), |m| {
+        m.state = 100;
+        m.love = 0;
+    });
+    assert_eq!(walked.len(), 1);
+    let mount = mounts.get(1).unwrap();
+    assert_eq!(mount.pen_cell, Some(before), "stops before the object");
+    assert_eq!(mount.love, 10);
+    assert_eq!(mount.state, 98, "the drift of a male");
+    assert_eq!(mount.fatigue, 1);
+    assert_eq!(mounts.park(7).unwrap().objects.get(&cell).unwrap().durability, 9);
+}
+
+#[test]
+fn a_mount_at_fatigue_240_stops_before_an_object_and_does_not_use_it() {
+    let (mounts, before, cell, walked) = walk_toward_object(object(7755, 10, 1000), |m| m.fatigue = 240);
+    assert_eq!(walked.len(), 1);
+    let mount = mounts.get(1).unwrap();
+    assert_eq!(mount.pen_cell, Some(before), "stops before the object");
+    assert_eq!((mount.fatigue, mount.state), (240, 0), "no use at 240");
+    assert_eq!(mounts.park(7).unwrap().objects.get(&cell).unwrap().durability, 10, "no wear either");
+}
+
+#[test]
+fn a_mount_at_fatigue_239_uses_the_object_next_to_it() {
+    let (mounts, before, cell, walked) = walk_toward_object(object(7755, 10, 1000), |m| m.fatigue = 239);
+    assert_eq!(walked.len(), 1);
+    let mount = mounts.get(1).unwrap();
+    assert_eq!(mount.pen_cell, Some(before), "stops before the object");
+    assert_ne!(mount.state, 0, "used below 240");
+    assert_eq!(mount.fatigue, 240, "tired by one more");
+    assert_eq!(mounts.park(7).unwrap().objects.get(&cell).unwrap().durability, 9);
+}
+
+#[test]
+fn a_fecund_mount_stops_before_an_object_and_does_not_use_it() {
+    let (mounts, before, cell, walked) = walk_toward_object(object(7755, 10, 1000), |m| {
+        m.level = 6;
+        m.love = 8000;
+        m.endurance = 8000;
+    });
+    assert_eq!(mounts.get(1).unwrap().fecund(), 10);
+    assert_eq!(walked.len(), 1);
+    let mount = mounts.get(1).unwrap();
+    assert_eq!(mount.pen_cell, Some(before), "stops before the object");
+    assert_eq!((mount.fatigue, mount.state), (0, 0), "no use when fecund");
+    assert_eq!(mounts.park(7).unwrap().objects.get(&cell).unwrap().durability, 10, "no wear either");
+}
