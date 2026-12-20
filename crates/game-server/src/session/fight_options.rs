@@ -75,6 +75,36 @@ impl Session {
         Reply { messages: vec![go, notice], close: false }
     }
 
+    /// `GQ` in a fight that started: the character gives up (spec 41 §11 and §12). It leaves the fight dead, as a
+    /// character that is away for too long does, so the fight is lost for it with the energy loss of the end; when its team
+    /// has no fighter left the fight ends and the character gets its end, and when others still fight it is back on its
+    /// map and the fight goes on without it.
+    fn give_up_fight(&mut self, id: crate::fights::FightId, world: &mut World) -> Reply {
+        let me = self.hero();
+        let Some(fight) = world.fights.get_mut(id) else {
+            return Reply::default();
+        };
+        let Some(grid) = world.maps.grid(fight.map) else {
+            return Reply::default();
+        };
+        if fight.has_left(me) {
+            return Reply::default();
+        }
+        let messages = fight.leave(me, &grid, &world.spells.table);
+        let finished = fight.outcome().is_some();
+        if finished {
+            return self.after_fight(messages, world);
+        }
+        self.tell_others(&messages, world);
+        world.presence.leave_fight(me);
+        self.fight = None;
+        self.pending = None;
+        if let Some(id) = self.selected {
+            self.follow_table(id, world);
+        }
+        Reply { messages: vec![ServerMessage::FightLeft], close: false }
+    }
+
     /// `GQ[<id>]`: the character leaves its fight while it is in its placement, or (the chief) expels the teammate `id`.
     /// A character that leaves or is expelled hears `GV` and is back on the map; the others of the fight hear
     /// `GM|-<id>`. The chief leaving cancels the fight: everyone hears `GV` and a group of monsters is back on the map.
@@ -88,6 +118,9 @@ impl Session {
         };
         if fight.spectators.contains(&me) {
             return self.stop_spectating(world);
+        }
+        if fight.started && target.is_none() && fight.pvp.is_none() && fight.heroes.contains(&me) {
+            return self.give_up_fight(id, world);
         }
         let Some(departure) = fight.leave_placement(me, target) else {
             return Reply::default();

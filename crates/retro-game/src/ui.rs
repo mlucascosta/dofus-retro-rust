@@ -23,6 +23,10 @@ use retro_protocol::{cipher, ClientMessage as C, ServerMessage as S};
 pub const WIDTH: u32 = 742;
 pub const HEIGHT: u32 = 556;
 pub const MAP_HEIGHT: f32 = 432.0;
+/// Left edge of the map name line in a fight: past the row of map controls at the top left.
+const MAP_NAME_X: f32 = 150.0;
+/// Depth of the parts of the game bar that sit over the chat mold (the chat is drawn at depth 2).
+const BAR_OVER_CHAT_DEPTH: i64 = 3;
 
 /// Template name of each screen in the pack. **To be checked** against the 295 real templates.
 pub const LOGIN_TEMPLATE: &str = "Login";
@@ -1807,8 +1811,33 @@ impl Ui {
                 }
             }
         }
-        if template::draw(c, rec, name, origin, &f, 0).is_none() {
+        // the chat mold sits in the bar at its own depth: the parts of the bar that are above it (the heart, the AP and MP
+        // circle, the chrono) must be drawn over the chat, which the menus draw at depth 2
+        let above: Vec<String> = match (self.menus.draws_chat(), rec.template(name)) {
+            (true, Some(t)) => {
+                let chat = t.components.iter().find(|x| x.name.as_deref() == Some("_cChat")).map(|x| x.depth);
+                chat.map_or_else(Vec::new, |d| {
+                    t.components.iter().filter(|x| x.depth > d).map(template::segment).collect()
+                })
+            }
+            _ => Vec::new(),
+        };
+        let mut under = f.clone();
+        for path in &above {
+            under.set(path, Fill::Hidden);
+        }
+        if template::draw(c, rec, name, origin, &under, 0).is_none() {
             return false;
+        }
+        if !above.is_empty() {
+            let mut over = f.clone();
+            for x in rec.template(name).iter().flat_map(|t| t.components.iter()) {
+                let path = template::segment(x);
+                if !above.contains(&path) {
+                    over.set(&path, Fill::Hidden);
+                }
+            }
+            template::draw(c, rec, name, origin, &over, BAR_OVER_CHAT_DEPTH);
         }
         if let Some(fs) = &game.fight {
             crate::windows::timeline(c, rec, game, fs);
@@ -1821,8 +1850,9 @@ impl Ui {
                 }
             }
         }
-        // map name over the map, top left
-        if let Some(m) = &game.map {
+        // map name over the map, top left; out of a fight the `UI_MapInfos` mold already shows it, and in a fight the
+        // line starts past the row of map controls so that none of them covers its first letters
+        if let Some(m) = game.map.as_ref().filter(|_| game.fight.is_some()) {
             let place = rec
                 .lang
                 .maps
@@ -1831,7 +1861,7 @@ impl Ui {
                 .unwrap_or_else(|| texts::map_by_number(m.id));
             c.push(
                 DrawOrder { layer: layer::UI, depth: 1 },
-                Drawing::Text { x: 6.0, y: 6.0, text: place, color: [255, 255, 255, 255], scale: 1 },
+                Drawing::Text { x: MAP_NAME_X, y: 6.0, text: place, color: [255, 255, 255, 255], scale: 1 },
             );
         }
         true

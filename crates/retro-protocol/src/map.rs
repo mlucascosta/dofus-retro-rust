@@ -126,10 +126,15 @@ impl Actor {
             _ => None,
         }
     }
+    /// A character's line sent inside a fight has the level between the gender and the alignment, which moves the colors
+    /// and the accessories one field on (the line of the map has 21 fields or less, the fight one 25 or more).
+    fn fight_line_shift(&self) -> usize {
+        usize::from(matches!(self.kind(), Some(ActorKind::Character { .. })) && self.fields.len() >= 25)
+    }
     /// The three colors (hexadecimal in the protocol), when the kind has them.
     pub fn colors(&self) -> Option<[Color; 3]> {
         let i = match self.kind()? {
-            ActorKind::Character { .. } => 9,
+            ActorKind::Character { .. } => 9 + self.fight_line_shift(),
             ActorKind::Npc => 8,
             ActorKind::Merchant => 7,
             _ => return None,
@@ -141,7 +146,7 @@ impl Actor {
     /// carry `number~kind~look`: only the number is kept.
     pub fn accessories(&self) -> Vec<Option<u32>> {
         let i = match self.kind() {
-            Some(ActorKind::Character { .. }) => 12,
+            Some(ActorKind::Character { .. }) => 12 + self.fight_line_shift(),
             Some(ActorKind::Npc) => 11,
             Some(ActorKind::Merchant) => 10,
             _ => return Vec::new(),
@@ -772,5 +777,18 @@ mod fight_team_tests {
         assert_eq!(on_the_map.fight_team(), None);
         let odd = Actor::read("270;1;0;-2000;973;-2;1234^100;1;ff0000;-1;-1;0,0,0,0;17;4;3;9");
         assert_eq!(odd.fight_team(), None);
+    }
+
+    #[test]
+    fn a_character_line_of_a_fight_has_its_colors_and_accessories_one_field_after_the_map_line() {
+        use crate::ids::Color;
+        let fight = Actor::read(
+            "411;1;0;1;Hero;8;80^100;0;200;0,0,0,201;ff0000;-1;a0b0c;1f4,2a,,,;50;6;3;0;0;0;0;0;0;0;0",
+        );
+        assert_eq!(fight.colors(), Some([Color(Some(0xff0000)), Color(None), Color(Some(0xa0b0c))]));
+        assert_eq!(fight.accessories(), vec![Some(0x1f4), Some(0x2a), None, None, None]);
+        let map = Actor::read("309;1;0;1;N;8;80^100;0;0,0,0,0;ff0000;-1;a0b0c;1f4,2a,,,;0;;;;;0;;0;");
+        assert_eq!(map.colors(), Some([Color(Some(0xff0000)), Color(None), Color(Some(0xa0b0c))]));
+        assert_eq!(map.accessories(), vec![Some(0x1f4), Some(0x2a), None, None, None]);
     }
 }

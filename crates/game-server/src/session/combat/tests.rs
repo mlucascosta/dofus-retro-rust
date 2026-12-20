@@ -855,6 +855,16 @@ fn the_weapon_worn_strikes_with_ga303_and_the_fight_ends_when_the_last_foe_falls
 }
 
 #[test]
+fn gq_in_a_started_fight_against_monsters_gives_it_up_and_the_character_is_out_of_it() {
+    let (mut realm, mut s1, _) = bow_with_a_sword_in_a_started_fight(true);
+    let reply = realm.handle(&mut s1, "GQ").messages;
+    assert!(reply.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "{reply:?}");
+    assert!(s1.fight.is_none(), "the character is out of the fight");
+    assert!(realm.fights.find_by_hero(1).is_none(), "and a login does not put it back");
+    assert!(realm.fights.get(1).is_none(), "the fight is over");
+}
+
+#[test]
 fn a_model_without_a_weapon_sheet_strikes_with_the_fist_spell() {
     let (mut realm, mut s1, cell) = bow_with_a_sword_in_a_started_fight(false);
     let struck = realm.handle(&mut s1, &format!("GA303{cell}")).messages;

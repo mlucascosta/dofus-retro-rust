@@ -169,3 +169,32 @@ fn the_collapsed_chat_sits_in_the_banner_not_above_it() {
     assert!((layout.origin.1 - 432.05).abs() < 0.5, "chat origin {:?}", layout.origin);
     assert!(layout.origin.0.abs() < 0.5);
 }
+
+#[test]
+fn the_map_name_is_not_drawn_twice_or_under_the_map_controls() {
+    let Some(mut rec) = real_pack() else { return };
+    let (ui, mut game) = game_ui(&mut rec);
+    let m = retro_game::synthetic::maps().remove(0);
+    let grid = retro_game::grid::Grid::from_cells(m.plain.width, m.plain.height, &m.plain.cells);
+    game.map = Some(retro_game::state::CurrentMap { id: m.plain.id, plain: m.plain, grid });
+    let at_corner = |s: &Scene| {
+        s.items().into_iter().any(|(_, d)| matches!(d, Drawing::Text { x, y, .. } if *x < 100.0 && *y < 12.0))
+    };
+    // out of a fight the `UI_MapInfos` mold shows the name: no second line in the corner where the controls sit
+    assert!(!at_corner(&ui.scene(&game, Some(&mut rec))));
+}
+
+#[test]
+fn the_heart_and_the_circle_of_the_bar_are_drawn_over_the_chat_mold() {
+    let Some(mut rec) = real_pack() else { return };
+    let (ui, game) = game_ui(&mut rec);
+    let scene = ui.scene(&game, Some(&mut rec));
+    let items = scene.items();
+    let chat_top = items.iter().filter(|(o, _)| o.depth == 2).count();
+    // the parts of the bar above the chat come in a pass of their own, after the chat's items in the draw order
+    let over: Vec<usize> =
+        items.iter().enumerate().filter(|(_, (o, _))| o.depth == 3).map(|(i, _)| i).collect();
+    assert!(chat_top > 0 && over.len() > 5, "chat items {chat_top}, bar items over it {}", over.len());
+    let last_chat = items.iter().rposition(|(o, _)| o.depth == 2).unwrap();
+    assert!(over.iter().filter(|i| **i > last_chat).count() > 5);
+}
