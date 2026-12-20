@@ -170,9 +170,6 @@ impl Session {
     /// A current objective that asks to deliver items to this model, when the bag holds enough, takes them (`Im022`) and
     /// is marked done. `Im055;<quest>` follows, once per quest. Completing the step pays its reward, and the last step
     /// finishes the quest (`Im056`, spec 41 §26). A refused dialog marks nothing and takes nothing.
-    /// A quest the port start table names for this model, or an `auto` quest whose first step this talk or a payable
-    /// delivery would mark, also starts (`Im054`), then that same action counts (spec 46 §28). The dialog still opens
-    /// as it did.
     pub(super) fn dialog_start(&mut self, actor: i64, world: &mut World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::DialogRefused], close: false };
         let Some((map, _)) = self.place else {
@@ -217,11 +214,6 @@ impl Session {
         if let Some(id) = self.selected {
             let mut gains = Vec::new();
             if let Some(model) = model {
-                let mut starts = world.quest_books.talk_starts(model);
-                starts.extend(self.payable_starts(id, model, world));
-                starts.sort_unstable();
-                starts.dedup();
-                messages.extend(super::quests::begin_listed(world, id, &starts));
                 gains.extend(world.quest_books.talk(id, model));
                 messages.extend(self.deliver_quest_items(id, model, world, &mut gains, None));
             }
@@ -242,11 +234,7 @@ impl Session {
         world.dialogs.scripts.pick(npc, 0, |state| script_holds(world, id, state))?;
         let mut messages = vec![ServerMessage::DialogStarted(actor)];
         // The rule is chosen before the talk objective is marked, so `todo` still sees it open on the first visit.
-        // A port start (spec 46 §28) waits until after the script, so `avail` still sees the quest free, then the talk
-        // counts. A delivery is not started here: the script already chose its branch.
         messages.extend(self.script_run(npc, 0, world).messages);
-        let starts = world.quest_books.talk_starts(npc);
-        messages.extend(super::quests::begin_listed(world, id, &starts));
         let gains = world.quest_books.talk(id, npc);
         // the reference moves a step to the next one as soon as its last objective is done, paid or not, so a talk that
         // ends a step does not wait for a second one
@@ -448,21 +436,6 @@ impl Session {
         Some(messages)
     }
 
-    /// `auto` quests whose first step asks `npc` to bring or show an item the bag already holds (spec 46 §28).
-    fn payable_starts(&self, id: retro_protocol::ids::CharacterId, npc: u32, world: &World) -> Vec<u32> {
-        let Some(owner) = world.characters.get(id).map(|c| c.name.clone()) else {
-            return Vec::new();
-        };
-        let mut ids = Vec::new();
-        for (quest, model, count) in world.quest_books.delivery_openings(npc) {
-            let held: u32 = world.inventories.of(&owner).iter().filter(|i| i.model == model).map(|i| i.quantity).sum();
-            if held >= count && !ids.contains(&quest) {
-                ids.push(quest);
-            }
-        }
-        ids
-    }
-
     /// `DR<question>|<answer>`: an answer to the question on screen. What the answer does is in spec 46 §6.17: an
     /// answer that shows a question (`DQ`), learns a job, gives or takes items, adds kamas, starts a quest, or moves a
     /// completed step to the next one; then the dialog goes on with the question it leads to, or ends (`DV`); a
@@ -537,14 +510,11 @@ impl Session {
         let Some(id) = self.selected else {
             return reply;
         };
-        let starts = world.quest_books.answer_starts(answer);
-        let started = super::quests::begin_listed(world, id, &starts);
         let gains = world.quest_books.answer(id, answer);
-        if started.is_empty() && gains.is_empty() {
+        if gains.is_empty() {
             return reply;
         }
-        let mut notices = started;
-        notices.extend(settle_gains(world, id, gains));
+        let notices = settle_gains(world, id, gains);
         let at = reply.messages.iter().position(|m| *m == ServerMessage::DialogEnded).unwrap_or(reply.messages.len());
         reply.messages.splice(at..at, notices);
         reply

@@ -326,9 +326,6 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 }
             }
             own.extend(super::pet::pet_eats_souls(world, me, &killed, super::pet::now(world)));
-            // an `auto` quest whose first step this kill would mark starts first, then the kill counts (spec 46 §28)
-            let starts = world.quest_books.kill_starts(&killed);
-            own.extend(super::quests::begin_listed(world, me, &starts));
             // defeating that many of a model marks the objective for every winner, mates or not (spec 41 §26, spec 50 T208)
             let gains = world.quest_books.defeat(me, &killed);
             // the reference moves a step on as soon as its last objective is done, a win included
@@ -347,11 +344,8 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 returns.insert(hero, place);
             }
         }
-        // winning a duel marks the duel objective of the quest (spec 31 §24). An `auto` quest whose first step is a
-        // duel starts on that same win (spec 46 §28).
+        // winning a duel marks the duel objective of the quest (spec 31 §24)
         if pvp == Some(crate::pvp::PvpKind::Challenge) && !hero_lost(hero) && !fight.has_left(hero) {
-            let starts = world.quest_books.duel_starts();
-            own.extend(super::quests::begin_listed(world, me, &starts));
             let gains = world.quest_books.duel_won(me);
             let moved: Vec<u32> = gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
             own.extend(super::quests::quest_notices(world, me, gains));
@@ -662,7 +656,7 @@ fn picked_group(groups: &[(i32, i32)], end: i32, distance: impl Fn(i32, i32) -> 
 /// and the cell within it, spec 41 §27); empty on a map without placement cells, where the game never aggresses.
 pub(super) fn aggression_cells(world: &World, map: u32, grid: &Grid) -> HashSet<i32> {
     let mut cells = HashSet::new();
-    if world.fight_places(map).is_none() {
+    if world.fight_places_in_use(map).is_none() {
         return cells;
     }
     for group in visible_groups(world, map) {
@@ -691,7 +685,7 @@ impl Session {
         let groups = visible_groups(world, map);
         let cells: Vec<i32> = groups.iter().map(|g| g.cell).collect();
         // a reach above zero counts only on a map with placement cells; a group on the cell itself is met on any map
-        let places = world.fight_places(map).is_some();
+        let places = world.fight_places_in_use(map).is_some();
         let reaches: Vec<(i32, i32)> =
             groups.iter().map(|g| (g.cell, if places { world.monsters.aggression(g) } else { 0 })).collect();
         let Some(group) = picked_group(&reaches, end, |a, b| grid.distance(a, b)).map(|k| &groups[k]) else {
@@ -716,7 +710,7 @@ impl Session {
             hero,
             &group.members,
             &candidates,
-            world.fight_places(map).as_ref(),
+            world.fight_places_in_use(map).as_ref(),
         )
         .map(|f| {
             f.with_summon_sheets(world.monsters.sheets())
@@ -785,15 +779,22 @@ impl Session {
         else {
             return Vec::new();
         };
-        let Some(mut fight) =
-            Fight::new_on(grid, id.0, end, foe_cell, hero, &members, &candidates, world.fight_places(map).as_ref())
-                .map(|f| {
-                    f.with_summon_sheets(world.monsters.sheets())
-                        .with_challenges(world.fight_challenges)
-                        .with_challenge_table(world.presence.catalog.challenge_table())
-                        .with_initiative_order(world.fight_by_initiative)
-                })
-        else {
+        let Some(mut fight) = Fight::new_on(
+            grid,
+            id.0,
+            end,
+            foe_cell,
+            hero,
+            &members,
+            &candidates,
+            world.fight_places_in_use(map).as_ref(),
+        )
+        .map(|f| {
+            f.with_summon_sheets(world.monsters.sheets())
+                .with_challenges(world.fight_challenges)
+                .with_challenge_table(world.presence.catalog.challenge_table())
+                .with_initiative_order(world.fight_by_initiative)
+        }) else {
             return Vec::new();
         };
         fight.start_placement(world.clock_ms);

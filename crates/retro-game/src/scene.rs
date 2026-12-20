@@ -208,6 +208,15 @@ pub fn for_map(
         };
         let frame = match p.fixed_frame {
             Some(q) => (q as usize).min(n.saturating_sub(1)),
+            // the frames of a ground symbol are drawings of one tile, never an animation: its slopes, or (marked random)
+            // variants of the texture, of which the program picks one for the cell and keeps it
+            None if p.layer == MapLayer::Ground => {
+                if random && n > 1 {
+                    crate::animation::random_frame(seed, p.cell, p.number, n)
+                } else {
+                    0
+                }
+            }
             None if n > 1 => {
                 let start = if random { crate::animation::random_frame(seed, p.cell, p.number, n) } else { 0 };
                 let fps = if fps > 0.0 { fps } else { 12.0 };

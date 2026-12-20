@@ -138,6 +138,19 @@ impl MapActor {
         self.animator = Animator::new(now_ms, emote == 0);
     }
 
+    /// Plays a one-shot action of the sprite (a cast, a hit) once, turned towards `facing` when given; the actor stands
+    /// again when it ends (see [`MapActor::advance`]). Nothing while it walks.
+    pub fn play(&mut self, action: &str, facing: Option<u8>, now_ms: u64) {
+        if self.movement.is_some() {
+            return;
+        }
+        if let Some(d) = facing {
+            self.direction = d;
+        }
+        self.action = action.to_owned();
+        self.animator = Animator::new(now_ms, false);
+    }
+
     /// Starts walking along the cells (the first one is the start).
     pub fn walk(&mut self, grid: &Grid, cells: Vec<i32>, now_ms: u64, action: u32) {
         let m = ActiveMove::new(grid, cells, now_ms, action);
@@ -172,6 +185,10 @@ impl MapActor {
             let emote = self.action.strip_prefix("emote").and_then(|n| n.parse::<u32>().ok());
             let over =
                 events.contains(&Trigger::End) || select(rec.sheet(f), &self.action, self.direction, "").is_none();
+            if emote.is_none() && over && Self::is_one_shot(&self.action) {
+                self.action = "static".into();
+                self.animator = Animator::new(now_ms, true);
+            }
             if let (Some(n), true) = (emote, over) {
                 let held = format!("emoteStatic{n}");
                 let has_pose = select(rec.sheet(f), &held, self.direction, "").is_some();
@@ -180,6 +197,11 @@ impl MapActor {
             }
         }
         (events, finished)
+    }
+
+    /// The actions that play once and then give way to standing (`play`).
+    fn is_one_shot(action: &str) -> bool {
+        action == "hit" || action.strip_prefix("anim").is_some_and(|n| n.parse::<u32>().is_ok())
     }
 
     /// Logical place now.

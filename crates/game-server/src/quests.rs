@@ -4,9 +4,7 @@
 //! A quest keeps whether it belongs to the account, whether it can be done again, and its place in the list (empty when
 //! the table does not set one). A step keeps its objectives, the neighbouring steps, the dialogue question when it has
 //! one, and the reward. `QL` and `QS` read the progress kept here. That progress is written on the character record
-//! (spec 49). A dialogue answer starts a quest on its first step (spec 41 §26). Quests the reference never starts begin
-//! from `missoes-inicio.txt`, a rule of this port (spec 46 §28): talking to the named NPC, or doing what the first step
-//! counts, starts the quest and that same action then counts. Opening the dialog with the NPC of a
+//! (spec 49). A dialogue answer starts a quest on its first step (spec 41 §26). Opening the dialog with the NPC of a
 //! type-1 objective marks that objective done. Opening it with the NPC of a deliver-item objective, when the bag holds
 //! enough, marks that objective too. Winning a fight, with or without mates, against enough monsters of a model marks that objective
 //! too. Arriving on the map an objective asks to discover marks that objective too. Completing every objective of the
@@ -228,12 +226,6 @@ pub struct QuestBooks {
     subareas: BTreeMap<u32, u32>,
     /// Quest id -> minimum character level to start it (spec 41 §26). A quest not listed has none.
     min_levels: BTreeMap<u32, u32>,
-    /// How a quest with no start in the reference begins (`missoes-inicio.txt`). A rule of this port, not of the
-    /// reference (spec 46 §28). Empty means no quest starts that way.
-    openings: QuestOpenings,
-    /// The condition text of each `Q` line of `missoes.txt`. Empty, or a quest with no line, allows a port start.
-    /// A text the condition reader cannot read does not (spec 48 §3). The dialogue answer `M` does not read this.
-    conditions: BTreeMap<u32, String>,
 }
 
 impl QuestBooks {
@@ -264,16 +256,6 @@ impl QuestBooks {
     /// Gives the minimum level to start each listed quest (see `min_levels`).
     pub fn set_min_levels(&mut self, levels: BTreeMap<u32, u32>) {
         self.min_levels = levels;
-    }
-
-    /// Replaces the port start table (`missoes-inicio.txt`, spec 46 §28).
-    pub fn set_openings(&mut self, openings: QuestOpenings) {
-        self.openings = openings;
-    }
-
-    /// Replaces the condition text of each quest, from the `Q` lines of `missoes.txt`.
-    pub fn set_conditions(&mut self, conditions: BTreeMap<u32, String>) {
-        self.conditions = conditions;
     }
 
     /// True when a character of `level` may start `quest`: the quest has no minimum level or `level` reaches it.
@@ -342,120 +324,6 @@ impl QuestBooks {
         }
         book.insert(quest_id, QuestProgress { step, done: BTreeSet::new(), finished: false });
         Some(step)
-    }
-
-    /// Starts each quest of `quests`, in that order, when this character may take it from the port start table
-    /// (spec 46 §28). Skips a quest below its minimum level, one whose `Q` condition does not hold, and one [`Self::begin`]
-    /// refuses (unknown, already in the book, finished, or waiting on another quest). Returns the ones that started.
-    pub fn open_from_table(
-        &self,
-        character: CharacterId,
-        level: u32,
-        facts: &crate::conditions::Facts,
-        quests: impl IntoIterator<Item = u32>,
-    ) -> Vec<u32> {
-        let mut started = Vec::new();
-        for quest in quests {
-            if !self.level_ok(quest, level) || !self.condition_allows(quest, facts) {
-                continue;
-            }
-            if self.begin(character, quest).is_some() {
-                started.push(quest);
-            }
-        }
-        started
-    }
-
-    /// Quests the port table starts on opening the dialog with `npc`, plus the `auto` ones whose first step a talk
-    /// with `npc` would mark. Quest id order.
-    pub fn talk_starts(&self, npc: u32) -> Vec<u32> {
-        let mut ids = self.openings.for_npc(npc);
-        ids.extend(self.autos_where(|kind| talk_meets(kind, npc)));
-        ids.sort_unstable();
-        ids.dedup();
-        ids
-    }
-
-    /// `auto` quests whose first step a won fight that killed `killed` would mark, including a souls objective of
-    /// that monster (the kill starts the quest; only a defeat objective is then marked by [`Self::defeat`]).
-    pub fn kill_starts(&self, killed: &[(u32, u32)]) -> Vec<u32> {
-        self.autos_where(|kind| kill_meets(kind, killed))
-    }
-
-    /// `auto` quests whose first step arriving on `map` from `from` would mark.
-    pub fn arrival_starts(&self, map: u32, from: Option<u32>) -> Vec<u32> {
-        self.autos_where(|kind| self.arrival_meets(kind, map, from))
-    }
-
-    /// `auto` quests whose first step a won duel would mark.
-    pub fn duel_starts(&self) -> Vec<u32> {
-        self.autos_where(|kind| kind == ObjectiveKind::Duel)
-    }
-
-    /// `auto` quests whose first step choosing dialog answer `answer` would mark.
-    pub fn answer_starts(&self, answer: u32) -> Vec<u32> {
-        self.autos_where(|kind| matches!(kind, ObjectiveKind::OnAnswer(a) if a == answer))
-    }
-
-    /// Item, and how many, of each bring or show objective on the first step of an `auto` quest that asks `npc`.
-    /// One row per objective, in quest id order: `(quest, model, count)`.
-    pub fn delivery_openings(&self, npc: u32) -> Vec<(u32, u32, u32)> {
-        let mut out = Vec::new();
-        for id in self.auto_ids() {
-            let Some(step) = self.first_step(id) else { continue };
-            for objective in &step.objectives {
-                if let ObjectiveKind::Bring { npc: wanted, model, count }
-                | ObjectiveKind::Show { npc: wanted, model, count } = objective.kind
-                {
-                    if wanted == npc && count > 0 {
-                        out.push((id, model, count));
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    fn condition_allows(&self, quest: u32, facts: &crate::conditions::Facts) -> bool {
-        self.conditions.get(&quest).is_none_or(|text| crate::conditions::holds(text, facts))
-    }
-
-    fn auto_ids(&self) -> Vec<u32> {
-        self.openings
-            .by_quest
-            .iter()
-            .filter(|(_, opening)| matches!(opening, QuestOpening::Auto))
-            .map(|(id, _)| *id)
-            .collect()
-    }
-
-    fn autos_where(&self, mut pred: impl FnMut(ObjectiveKind) -> bool) -> Vec<u32> {
-        self.auto_ids()
-            .into_iter()
-            .filter(|id| self.first_step(*id).is_some_and(|step| step.objectives.iter().any(|o| pred(o.kind))))
-            .collect()
-    }
-
-    fn first_step(&self, quest: u32) -> Option<&Step> {
-        self.table.get(quest)?.steps.iter().find(|step| step.previous.is_none())
-    }
-
-    fn arrival_meets(&self, kind: ObjectiveKind, map: u32, from: Option<u32>) -> bool {
-        match kind {
-            ObjectiveKind::Discover(m) => m == map,
-            ObjectiveKind::DiscoverAny(maps) => maps.contains(&map),
-            ObjectiveKind::DiscoverArea(area) => self.areas.get(&map) == Some(&area),
-            ObjectiveKind::DiscoverSub(sub) => self.subareas.get(&map) == Some(&sub),
-            ObjectiveKind::DiscoverAnyMap => true,
-            ObjectiveKind::DiscoverAt { x, y } | ObjectiveKind::Escort { x, y } => match self.positions.get(&map) {
-                Some(&(mx, my, sa)) => {
-                    let from_sa = from.and_then(|f| self.positions.get(&f)).map_or(0, |p| p.2);
-                    (mx, my) == (x, y) && (sa == 0 || from_sa == 0 || sa == from_sa)
-                }
-                None => false,
-            },
-            _ => false,
-        }
     }
 
     /// Moves `character` from the current step of `quest` to the next one, when every objective of the current step is
@@ -675,7 +543,24 @@ impl QuestBooks {
             };
             let mut gained = false;
             for objective in &step.objectives {
-                if self.arrival_meets(objective.kind, map, from) && prog.done.insert(objective.id) {
+                let met = match objective.kind {
+                    ObjectiveKind::Discover(m) => m == map,
+                    ObjectiveKind::DiscoverAny(maps) => maps.contains(&map),
+                    ObjectiveKind::DiscoverArea(area) => self.areas.get(&map) == Some(&area),
+                    ObjectiveKind::DiscoverSub(sub) => self.subareas.get(&map) == Some(&sub),
+                    ObjectiveKind::DiscoverAnyMap => true,
+                    ObjectiveKind::DiscoverAt { x, y } | ObjectiveKind::Escort { x, y } => {
+                        match self.positions.get(&map) {
+                            Some(&(mx, my, sa)) => {
+                                let from_sa = from.and_then(|f| self.positions.get(&f)).map_or(0, |p| p.2);
+                                (mx, my) == (x, y) && (sa == 0 || from_sa == 0 || sa == from_sa)
+                            }
+                            None => false,
+                        }
+                    }
+                    _ => false,
+                };
+                if met && prog.done.insert(objective.id) {
                     gained = true;
                 }
             }
@@ -1665,132 +1550,6 @@ fn area_stand_in(objective: u32) -> Option<ObjectiveKind> {
         284 => Some(ObjectiveKind::DiscoverArea(3)),
         _ => None,
     }
-}
-
-/// How a quest with no start in the reference begins. A rule of this port, not of the reference (spec 46 §28).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QuestOpening {
-    /// Opening the dialog with an NPC of this model.
-    Npc(u32),
-    /// Doing something that counts for an objective of the first step.
-    Auto,
-}
-
-/// `missoes-inicio.txt`: one way to begin each listed quest (spec 46 §28). A missing file is an empty table.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct QuestOpenings {
-    by_quest: BTreeMap<u32, QuestOpening>,
-}
-
-impl QuestOpenings {
-    /// Reads the table. A blank line or one starting with `#` is skipped. Anything else is `<quest>:auto` or
-    /// `<quest>:npc:<model>`. A line that does not read, or a quest listed twice, is an error with its number.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let mut by_quest = BTreeMap::new();
-        for (number, line) in text.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let at = |msg: &str| format!("quest starts line {}: {msg}", number + 1);
-            let fields: Vec<&str> = line.split(':').collect();
-            let (id, opening) = match fields.as_slice() {
-                [id, "auto"] => {
-                    let id: u32 = id.parse().map_err(|_| at("quest is not a number"))?;
-                    (id, QuestOpening::Auto)
-                }
-                [id, "npc", model] => {
-                    let id: u32 = id.parse().map_err(|_| at("quest is not a number"))?;
-                    let model: u32 = model.parse().map_err(|_| at("npc model is not a number"))?;
-                    (id, QuestOpening::Npc(model))
-                }
-                _ => return Err(at("expected <quest>:auto or <quest>:npc:<model>")),
-            };
-            if by_quest.contains_key(&id) {
-                return Err(at("quest is listed twice"));
-            }
-            by_quest.insert(id, opening);
-        }
-        Ok(Self { by_quest })
-    }
-
-    /// Reads the file of `path`. No path or no file means no starts.
-    pub fn load(path: Option<&std::path::Path>) -> Result<Self, String> {
-        let Some(path) = path.filter(|p| p.exists()) else {
-            return Ok(Self::default());
-        };
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
-    }
-
-    pub fn get(&self, quest: u32) -> Option<QuestOpening> {
-        self.by_quest.get(&quest).copied()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.by_quest.is_empty()
-    }
-
-    /// `(quest, opening)` in quest id order.
-    pub fn iter(&self) -> impl Iterator<Item = (u32, QuestOpening)> + '_ {
-        self.by_quest.iter().map(|(id, opening)| (*id, *opening))
-    }
-
-    fn for_npc(&self, model: u32) -> Vec<u32> {
-        self.by_quest
-            .iter()
-            .filter(|(_, opening)| matches!(opening, QuestOpening::Npc(m) if *m == model))
-            .map(|(id, _)| *id)
-            .collect()
-    }
-}
-
-/// True when a talk with `npc` would mark an objective of this kind (the same kinds [`QuestBooks::talk`] marks).
-fn talk_meets(kind: ObjectiveKind, npc: u32) -> bool {
-    kind == ObjectiveKind::OnAnyOpen || matches!(kind, ObjectiveKind::Talk(m) | ObjectiveKind::OnOpen(m) if m == npc)
-}
-
-/// True when a won fight that killed `killed` would mark an objective of this kind. A souls objective of that monster
-/// starts the quest; [`QuestBooks::defeat`] still marks only a defeat objective.
-fn kill_meets(kind: ObjectiveKind, killed: &[(u32, u32)]) -> bool {
-    let has = |model: u32, count: u32| {
-        count > 0 && killed.iter().any(|&(killed_model, n)| killed_model == model && n >= count)
-    };
-    match kind {
-        ObjectiveKind::Defeat { model, count } => has(model, count),
-        ObjectiveKind::DefeatAll(pairs) => !pairs.is_empty() && pairs.iter().all(|&(m, n)| has(m, n)),
-        ObjectiveKind::BringSouls { monster, count, .. } => has(monster, count),
-        _ => false,
-    }
-}
-
-/// The condition text of each `Q` line of `missoes.txt` (`Q<quest>:<npc>:<condition>`). The condition is the last
-/// field and may contain `:`. A line that is not a `Q` line is skipped. A `Q` line that does not read is an error.
-pub fn parse_conditions(text: &str) -> Result<BTreeMap<u32, String>, String> {
-    let mut out = BTreeMap::new();
-    for (number, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') || !line.starts_with('Q') {
-            continue;
-        }
-        let at = |msg: &str| format!("quest conditions line {}: {msg}", number + 1);
-        let fields: Vec<&str> = line[1..].splitn(3, ':').collect();
-        let [id, _, condition] = fields.as_slice() else {
-            return Err(at("a quest has three fields: Q<quest>:<npc>:<condition>"));
-        };
-        let id: u32 = id.parse().map_err(|_| at("quest is not a number"))?;
-        out.insert(id, (*condition).to_owned());
-    }
-    Ok(out)
-}
-
-/// Reads the condition text of each quest from `missoes.txt`. No path or no file means none.
-pub fn load_conditions(path: Option<&std::path::Path>) -> Result<BTreeMap<u32, String>, String> {
-    let Some(path) = path.filter(|p| p.exists()) else {
-        return Ok(BTreeMap::new());
-    };
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    parse_conditions(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Reads `missoes.txt` of the data pack (spec 46 §28): `Q<quest>:<npc>:<condition>` opens a quest, `S<step>:<xp>:
@@ -3091,139 +2850,6 @@ mod tests {
             assert!(parse_table(bad).is_err(), "{bad}");
         }
         assert_eq!(load_table(None), Ok(Vec::new()));
-    }
-
-    /// `missoes-inicio.txt` (spec 46 §28): comments and blank lines are skipped, `npc` and `auto` are read, and a bad
-    /// line or a repeated quest is refused with its number. No file is an empty table.
-    #[test]
-    fn the_start_table_reads_npc_and_auto_and_skips_comments() {
-        let text = "# a port rule\n\n2:npc:7001\n3:auto\n";
-        let openings = QuestOpenings::parse(text).expect("table");
-        assert_eq!(openings.get(2), Some(QuestOpening::Npc(7001)));
-        assert_eq!(openings.get(3), Some(QuestOpening::Auto));
-        assert_eq!(openings.iter().map(|(id, _)| id).collect::<Vec<_>>(), vec![2, 3]);
-        assert!(QuestOpenings::load(None).expect("no file").is_empty());
-        for bad in ["x:auto", "1:npc", "1:npc:a", "1:later", "1:auto:2", "2:npc:1\n2:auto"] {
-            assert!(QuestOpenings::parse(bad).is_err(), "{bad}");
-        }
-        let conditions = parse_conditions("#\nQ2:0:\nQ3:0:1:80\nS1:0:0::\n").expect("conditions");
-        assert_eq!(conditions.get(&2).map(String::as_str), Some(""));
-        assert_eq!(conditions.get(&3).map(String::as_str), Some("1:80"));
-        assert_eq!(load_conditions(None).expect("no file"), BTreeMap::new());
-    }
-
-    fn one_step(id: u32, step: u32, objective: u32, kind: ObjectiveKind) -> Quest {
-        Quest {
-            id,
-            account: false,
-            repeatable: false,
-            order: None,
-            requires: None,
-            steps: vec![Step {
-                id: step,
-                objectives: vec![Objective { id: objective, kind }],
-                previous: None,
-                next: None,
-                question: None,
-                reward: Reward::default(),
-            }],
-        }
-    }
-
-    /// A port start (spec 46 §28) does not start a quest twice, does not restart a finished one, refuses a condition
-    /// the reader cannot read, and respects the minimum level. Killing the monster of a souls objective starts that
-    /// quest and does not mark the objective. Arriving on a discover map starts the quest and then marks it.
-    #[test]
-    fn a_port_start_does_not_repeat_a_started_or_finished_quest_or_ignore_its_condition() {
-        let mut books = QuestBooks::default();
-        let who = CharacterId(1);
-        let facts = crate::conditions::Facts::default();
-        for quest in [
-            one_step(2, 10, 20, ObjectiveKind::Defeat { model: 10, count: 1 }),
-            one_step(3, 11, 30, ObjectiveKind::BringSouls { npc: 1, monster: 10, count: 1 }),
-            one_step(4, 12, 40, ObjectiveKind::Discover(50)),
-            one_step(5, 13, 50, ObjectiveKind::Later),
-            one_step(6, 14, 60, ObjectiveKind::Later),
-            one_step(7, 15, 70, ObjectiveKind::Defeat { model: 99, count: 1 }),
-        ] {
-            books.table_mut().insert(quest).expect("quest");
-        }
-        books.set_openings(QuestOpenings::parse("2:auto\n5:npc:7001\n6:npc:7002\n7:auto\n").expect("starts"));
-        books.set_conditions(BTreeMap::from([(2, "1:80".to_owned())]));
-        let killed = [(10, 1)];
-        assert!(
-            books.open_from_table(who, 10, &facts, books.kill_starts(&killed)).is_empty(),
-            "a condition the reader cannot read does not allow the start"
-        );
-        books.set_conditions(BTreeMap::from([(2, String::new())]));
-        assert_eq!(books.open_from_table(who, 10, &facts, books.kill_starts(&killed)), vec![2]);
-        assert!(books.open_from_table(who, 10, &facts, books.kill_starts(&killed)).is_empty(), "no second start");
-        assert_eq!(books.defeat(who, &killed).len(), 1, "the same kill then marks the defeat objective");
-
-        books.set_openings(
-            QuestOpenings::parse("2:auto\n3:auto\n4:auto\n5:npc:7001\n6:npc:7002\n7:auto\n").expect("starts"),
-        );
-        assert_eq!(books.open_from_table(who, 10, &facts, books.kill_starts(&killed)), vec![3]);
-        assert!(books.defeat(who, &killed).is_empty(), "a souls objective is not marked by the kill");
-        assert_eq!(books.status(who, 3).expect("started").objectives, vec![(30, false)]);
-        assert!(!books.kill_starts(&killed).contains(&7), "another monster does not start quest 7");
-
-        books.set(who, 5, QuestProgress { step: 13, done: BTreeSet::new(), finished: true });
-        assert!(books.open_from_table(who, 10, &facts, books.talk_starts(7001)).is_empty(), "a finished quest stays");
-
-        let mut levels = BTreeMap::new();
-        levels.insert(6, 20);
-        books.set_min_levels(levels);
-        assert!(books.open_from_table(who, 5, &facts, books.talk_starts(7002)).is_empty(), "below the minimum level");
-        assert_eq!(books.open_from_table(who, 20, &facts, books.talk_starts(7002)), vec![6]);
-
-        assert!(books.arrival_starts(51, None).is_empty(), "another map");
-        assert_eq!(books.open_from_table(who, 1, &facts, books.arrival_starts(50, None)), vec![4]);
-        let gained = books.arrive(who, 50, None);
-        assert_eq!(gained.len(), 1);
-        assert!(gained[0].finished, "the only step ends when the arrival counts");
-    }
-
-    /// With the real pack: every line of `missoes-inicio.txt` names a quest of `missoes.txt`, and every `npc` model
-    /// is a model in `npcs.txt`. Returns when the pack is not there.
-    #[test]
-    fn the_real_pack_start_table_names_quests_and_npc_models() {
-        let Some(pack) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
-        let root = std::path::Path::new(&pack).join("servidor");
-        let starts_path = root.join("missoes-inicio.txt");
-        let quests_path = root.join("missoes.txt");
-        let npcs_path = root.join("npcs.txt");
-        if !starts_path.exists() || !quests_path.exists() || !npcs_path.exists() {
-            eprintln!("missing {}, {} or {}", starts_path.display(), quests_path.display(), npcs_path.display());
-            return;
-        }
-        let openings = QuestOpenings::load(Some(&starts_path)).expect("every start line reads");
-        assert!(!openings.is_empty(), "the start table has quests");
-        let mut quest_ids = BTreeSet::new();
-        for line in std::fs::read_to_string(&quests_path).expect("read").lines() {
-            let line = line.trim();
-            let Some(rest) = line.strip_prefix('Q') else { continue };
-            let Some((id, _)) = rest.split_once(':') else { continue };
-            if let Ok(id) = id.parse::<u32>() {
-                quest_ids.insert(id);
-            }
-        }
-        let mut models = BTreeSet::new();
-        for line in std::fs::read_to_string(&npcs_path).expect("read").lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if let Some(model) = line.split(':').nth(3).and_then(|m| m.parse::<u32>().ok()) {
-                models.insert(model);
-            }
-        }
-        for (id, opening) in openings.iter() {
-            assert!(quest_ids.contains(&id), "quest {id} is not a Q line of missoes.txt");
-            if let QuestOpening::Npc(model) = opening {
-                assert!(models.contains(&model), "npc {model} of quest {id} is not in npcs.txt");
-            }
-        }
     }
 
     /// With the real pack (`DOFUS_RETRO_DADOS/servidor/missoes.txt`): every line reads, and the Incarnam quests of the

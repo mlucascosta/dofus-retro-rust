@@ -1259,7 +1259,7 @@ O<objetivo>:escort:<x>:<y>
 O<objetivo>:later:<tipo>
 ```
 
-`npc` é o NPC de início (0 = nenhum) e `condição` o texto de condição da tabela de origem, guardado como veio (pode ter `:`, por isso é o último campo). O começo pela tabela do porte lê essa condição (ver §28.1). A resposta de diálogo `M` não a lê. `pergunta` é a pergunta de diálogo da ação `1|<pergunta>` da etapa, vazia se não há. `talk` (tipo 1), `bring` (tipo 3) e `defeat` (tipo 6, sozinho) são os tipos que o servidor cumpre. `discover` (tipo 4) não traz número de mapa na tabela, só as coordenadas do mundo quando o objetivo as tem. Com coordenadas, o servidor lê `DiscoverAt { x, y }`: o objetivo se cumpre ao chegar, por troca de mapa, a qualquer mapa nessas coordenadas, e, quando se sabe a superárea dos dois mapas, na mesma superárea do mapa de onde o personagem veio (1,5 existe em Incarnam e em Amakna). As posições dos mapas (x, y, superárea) vêm do idioma `maps` (`maps_pt.json`) via `--map-positions FILE` (`quests::load_positions`); sem o arquivo, nenhum `DiscoverAt` se cumpre. `discover` sem campos continua `later`. `later` guarda o tipo da origem e não é cumprido ainda. O tipo 9 (voltar a falar com um NPC) traz o NPC na mesma coluna do tipo 1 (objetivo 784: NPC 878), então o gerador o escreve como `talk:<npc>` e o servidor o cumpre ao falar com esse NPC, como qualquer `talk` (a missão 190 abre e fecha). Só um tipo 9 sem NPC sairia `later:9`; na tabela atual nenhum. Missão sem etapa conhecida não é escrita.
+`npc` é o NPC de início (0 = nenhum) e `condição` o texto de condição da tabela de origem, guardado como veio (pode ter `:`, por isso é o último campo; o servidor ainda não o lê). `pergunta` é a pergunta de diálogo da ação `1|<pergunta>` da etapa, vazia se não há. `talk` (tipo 1), `bring` (tipo 3) e `defeat` (tipo 6, sozinho) são os tipos que o servidor cumpre. `discover` (tipo 4) não traz número de mapa na tabela, só as coordenadas do mundo quando o objetivo as tem. Com coordenadas, o servidor lê `DiscoverAt { x, y }`: o objetivo se cumpre ao chegar, por troca de mapa, a qualquer mapa nessas coordenadas, e, quando se sabe a superárea dos dois mapas, na mesma superárea do mapa de onde o personagem veio (1,5 existe em Incarnam e em Amakna). As posições dos mapas (x, y, superárea) vêm do idioma `maps` (`maps_pt.json`) via `--map-positions FILE` (`quests::load_positions`); sem o arquivo, nenhum `DiscoverAt` se cumpre. `discover` sem campos continua `later`. `later` guarda o tipo da origem e não é cumprido ainda. O tipo 9 (voltar a falar com um NPC) traz o NPC na mesma coluna do tipo 1 (objetivo 784: NPC 878), então o gerador o escreve como `talk:<npc>` e o servidor o cumpre ao falar com esse NPC, como qualquer `talk` (a missão 190 abre e fecha). Só um tipo 9 sem NPC sairia `later:9`; na tabela atual nenhum. Missão sem etapa conhecida não é escrita.
 
 Exemplo (missão 173):
 
@@ -1272,17 +1272,6 @@ O750:discover:5:1
 ```
 
 O gerador é `ferramentas/servidor/gerar_missoes.py` (sala suja). Diferenças já vistas contra o catálogo à mão: ele usa o número da missão como número da etapa e números de objetivo próprios, e põe `Discover(10307)` onde o arquivo tem `discover` sem mapa.
-
-### 28.1. Começo das missões sem começo (`missoes-inicio.txt`, volta T349)
-
-Regra do porte, não da referência (autor, 20/12/2026): a maior parte das missões do pacote não tem como começar na referência. O arquivo opcional `servidor/missoes-inicio.txt` diz como cada uma começa. Sem o arquivo, nenhuma começa por aqui. Linha vazia ou iniciada por `#` é ignorada. Linha que não lê: o servidor sai com o número da linha. Uma missão não se repete.
-
-```
-<missão>:npc:<modelo>
-<missão>:auto
-```
-
-`npc`: a missão começa ao abrir o diálogo com um NPC desse modelo, se ainda não começou e não está feita, e se a condição da linha `Q` de `missoes.txt` permite. O diálogo abre como antes; o começo é a mais, com `Im054`, como uma resposta `M`. `auto`: a missão começa quando o personagem faz algo que conta para um objetivo da primeira etapa (derrotar o monstro de um objetivo de derrota ou de almas, entrar no mapa de um objetivo de descobrir, falar com o NPC de um objetivo de falar, ...), e essa mesma ação conta como contaria numa missão já começada. Missão já começada ou já feita não começa de novo. Condição vazia permite; uma condição que a spec 48 §3 lê tem de valer; um texto que ela não lê não permite. O começo por `M` não lê essa condição. O nível mínimo (spec 41 §26) vale para os dois começos.
 
 ## 29. Documentos e placas (volta T171)
 

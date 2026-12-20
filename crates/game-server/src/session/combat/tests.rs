@@ -865,6 +865,19 @@ fn gq_in_a_started_fight_against_monsters_gives_it_up_and_the_character_is_out_o
 }
 
 #[test]
+fn placement_cells_the_map_does_not_let_a_fighter_stand_on_are_dropped_and_a_team_left_empty_falls_back() {
+    let (mut realm, grid, from, group) = group_realm();
+    let map = realm.start.0;
+    let blocked = (0..grid.count() as i32).find(|&c| !grid.walkable(c, true)).expect("a cell nobody can stand on");
+    // the table lists a team on cells of the map that are not walkable (a source that does not match the map file)
+    realm.presence.edits.set_places(map, Some([vec![blocked, from], vec![blocked]]));
+    assert_eq!(world_of(&mut realm).fight_places_in_use(map), None, "a team with no walkable cell: no placement cells");
+    realm.presence.edits.set_places(map, Some([vec![blocked, from], vec![group, blocked]]));
+    assert_eq!(world_of(&mut realm).fight_places_in_use(map), Some([vec![from], vec![group]]));
+    assert_eq!(world_of(&mut realm).fight_places(map), Some([vec![blocked, from], vec![group, blocked]]));
+}
+
+#[test]
 fn a_model_without_a_weapon_sheet_strikes_with_the_fist_spell() {
     let (mut realm, mut s1, cell) = bow_with_a_sword_in_a_started_fight(false);
     let struck = realm.handle(&mut s1, &format!("GA303{cell}")).messages;

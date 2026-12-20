@@ -314,9 +314,6 @@ impl Session {
             data: MapDate(entry.date.clone()),
             key: MapKey(entry.key.clone()),
         }];
-        // an `auto` quest whose first step this arrival would mark starts first, then the arrival counts (spec 46 §28)
-        let starts = world.quest_books.arrival_starts(map, from);
-        messages.extend(super::quests::begin_listed(world, id, &starts));
         // arriving on the map a current objective asks for marks it (spec 41 §26)
         let gains = world.quest_books.arrive(id, map, from);
         // the reference moves a step on as soon as its last objective is done, an arrival included

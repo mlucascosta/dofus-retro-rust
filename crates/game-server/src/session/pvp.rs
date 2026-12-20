@@ -223,7 +223,7 @@ impl Session {
             (first, first_cell, first_hero),
             (second, second_cell, second_hero),
             &candidates,
-            world.fight_places(map).as_ref(),
+            world.fight_places_in_use(map).as_ref(),
         )
         .map(|f| f.with_summon_sheets(world.monsters.sheets())) else {
             return Reply { messages: preface, close: false };

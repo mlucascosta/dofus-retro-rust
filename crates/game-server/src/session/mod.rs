@@ -351,6 +351,19 @@ impl World<'_> {
         }
     }
 
+    /// The placement cells a fight of `map` uses: [`World::fight_places`] without the cells the map does not let a
+    /// fighter stand on (inactive, or not walkable in a fight), as the table can come from a source that does not match
+    /// the map file. A team left with no cell leaves the map without placement cells, and the fight then takes its
+    /// cells from the walkable ones.
+    pub fn fight_places_in_use(&self, map: u32) -> Option<[Vec<i32>; 2]> {
+        let places = self.fight_places(map)?;
+        let Some(grid) = self.maps.grid(map) else {
+            return Some(places);
+        };
+        let kept = places.map(|team| team.into_iter().filter(|&c| grid.walkable(c, true)).collect::<Vec<i32>>());
+        kept.iter().all(|team| !team.is_empty()).then_some(kept)
+    }
+
     /// The place a character without one starts at, and the save point it has before it sets one: where its class is
     /// born when `birth_by_breed` is on, else `start`.
     pub fn start_of(&self, id: CharacterId) -> (u32, i32) {

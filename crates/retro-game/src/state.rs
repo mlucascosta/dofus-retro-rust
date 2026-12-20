@@ -373,6 +373,9 @@ impl GameState {
                 }
             }
         }
+        if let S::GameAction { kind, fields, .. } = m {
+            self.fight_animations(*kind, fields);
+        }
         if let S::GameAction { action, kind, fields } = m {
             if let Some(u) = retro_protocol::map::SkillUse::read(*kind, fields).filter(|u| Some(u.actor) == self.me) {
                 self.gathering = Some(crate::dialog::Gathering {
@@ -865,6 +868,31 @@ impl GameState {
         let mut out = vec![Output::Send(C::RequestMapContent)];
         out.extend(self.sound.map_loaded(rec, track, self.now_ms).into_iter().map(Output::Sound));
         out
+    }
+
+    /// The figures of a fight act what the server tells: the caster of a spell plays its cast (`anim1`, and `anim2` for
+    /// a critical hit, the animations that carry the cast sounds), turned towards the target cell, and a fighter that
+    /// loses life plays `hit`. A figure without the animation stays as it is.
+    fn fight_animations(&mut self, kind: i32, fields: &[String]) {
+        use retro_protocol::fight::FightAction as A;
+        let now = self.now_ms;
+        match A::read(kind, fields) {
+            Some(A::SpellCast { caster, cell, critical, .. }) => {
+                let facing = self.map.as_ref().and_then(|m| {
+                    let from = self.actors.get(&caster)?.cell;
+                    (from != i32::from(cell.0)).then(|| m.grid.facing(from, i32::from(cell.0)))
+                });
+                if let Some(a) = self.actors.get_mut(&caster) {
+                    a.play(if critical { "anim2" } else { "anim1" }, facing, now);
+                }
+            }
+            Some(A::Life { target, delta, .. }) if delta < 0 => {
+                if let Some(a) = self.actors.get_mut(&target) {
+                    a.play("hit", None, now);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Advances the clock to `now_ms`: movements, animations, sound events and the end notice of my movement.
