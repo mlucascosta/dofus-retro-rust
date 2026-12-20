@@ -1306,6 +1306,36 @@ pub fn fight_script(spec: &str) -> Result<Vec<Goal>, String> {
     }
 }
 
+/// `steps:` and parts joined by `+`, played in this order: `console:TEXT` (one administrator console line),
+/// `level200` (console level 200 and the points spent, as in the Incarnam run), `talk:NPC_MODEL`,
+/// `answer:QUESTION:ANSWER`, `closed` (no dialog open), `walk:MAP:CELL`, `exit:MAP:CELL:DESTINATION` and
+/// `fight:MODEL` (the `--script` of a dungeon run written from the data pack: key, keeper, then room by room).
+pub fn steps_script(spec: &str) -> Result<Vec<Goal>, String> {
+    let bad = |part: &str| {
+        format!(
+            "steps script: use steps: then console:TEXT, level200, talk:NPC, answer:QUESTION:ANSWER, closed, walk:MAP:CELL, exit:MAP:CELL:TO or fight:MODEL joined with + ({part})"
+        )
+    };
+    let body = spec.strip_prefix("steps:").ok_or_else(|| bad(spec))?;
+    let mut goals = Vec::new();
+    for part in body.split('+') {
+        let n = |v: &str| v.parse::<u32>().map_err(|_| bad(part));
+        let cell = |v: &str| v.parse::<i32>().ok().filter(|c| *c >= 0).ok_or_else(|| bad(part));
+        match part.split(':').collect::<Vec<_>>().as_slice() {
+            ["console", text] if !text.is_empty() => goals.push(Goal::Console((*text).to_owned())),
+            ["level200"] => goals.extend(level_200()),
+            ["talk", npc] => goals.push(Goal::Talk { npc: n(npc)? }),
+            ["answer", question, answer] => goals.push(Goal::Answer { question: n(question)?, answer: n(answer)? }),
+            ["closed"] => goals.push(Goal::DialogClosed),
+            ["walk", map, c] => goals.push(Goal::Walk { map: n(map)?, cell: cell(c)? }),
+            ["exit", map, c, to] => goals.push(Goal::Exit { map: n(map)?, cell: cell(c)?, to: n(to)? }),
+            ["fight", monster] => goals.push(Goal::Fight { monster: n(monster)? }),
+            _ => return Err(bad(part)),
+        }
+    }
+    Ok(goals)
+}
+
 /// `inventory`, `wear:MODEL:POSITION`, `shop:NPC_MODEL`, `buy:ITEM_MODEL`, `sell:ITEM_MODEL` and `close`,
 /// and the trade with another player `trade:NAME`, `accept`, `offer:MODEL:QTY`, `kamas:QTY` and `ready`,
 /// joined by `+` to run in this order (the `--script` of a run that proves the inventory: open the window, then wear
@@ -1423,4 +1453,22 @@ mod tests {
         assert!(exit_script("exit:1001:-1:1002").is_err());
         assert!(exit_script("exit:x:434:1002").is_err());
     }
+    #[test]
+    fn steps_script_reads_each_part_in_order() {
+        let goals = steps_script("steps:level200+console:ITEM 8545 1+talk:886+answer:3828:3358+closed+walk:10352:299+exit:10352:84:10359+fight:978").unwrap();
+        assert!(matches!(goals[0], Goal::Console(ref t) if t == "LEVEL 200"));
+        assert!(matches!(goals[1], Goal::Boost { .. }));
+        assert!(matches!(goals[2], Goal::Console(ref t) if t == "ITEM 8545 1"));
+        assert!(matches!(goals[3], Goal::Talk { npc: 886 }));
+        assert!(matches!(goals[4], Goal::Answer { question: 3828, answer: 3358 }));
+        assert!(matches!(goals[5], Goal::DialogClosed));
+        assert!(matches!(goals[6], Goal::Walk { map: 10352, cell: 299 }));
+        assert!(matches!(goals[7], Goal::Exit { map: 10352, cell: 84, to: 10359 }));
+        assert!(matches!(goals[8], Goal::Fight { monster: 978 }));
+        assert_eq!(goals.len(), 9);
+        assert!(steps_script("steps:fight:x").is_err());
+        assert!(steps_script("steps:walk:1:-3").is_err());
+        assert!(steps_script("steps:dance").is_err());
+    }
+
 }

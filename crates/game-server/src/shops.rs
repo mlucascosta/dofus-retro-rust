@@ -3,15 +3,17 @@
 //! `npc model:item model,item model,...`. The price of an item is its price in the item table (`itens.txt`), not in this
 //! file unless the entry says otherwise: `item model@price` sells at that price, and `item model@price@currency` takes
 //! the currency too (a positive number is an item model the buyer pays with, -1 is kamas, -2 the points of the
-//! account). Per-player prices are written as additional tiers separated by `|`:
+//! account). An offer may be gated by the buyer through additional tiers separated by `|`:
 //! `item model@price@currency@condition|price2@currency2@condition2|...`. The first tier whose condition holds for
-//! the buyer is used; an empty condition always holds. An NPC model with no line sells nothing.
+//! the buyer is used; an empty condition always holds, and an offer whose tiers all fail is hidden. An NPC model with
+//! no line sells nothing.
 
 use crate::conditions;
 use std::collections::HashMap;
 use std::path::Path;
 
-/// A price tier with an optional condition. The first tier whose condition holds for the buyer is used.
+/// A price tier with an optional condition. The first tier whose condition holds for the buyer is used; when none
+/// holds, the offer is hidden.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PriceTier {
     pub price: Option<u32>,
@@ -23,8 +25,7 @@ pub struct PriceTier {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
     pub model: u32,
-    /// Price tiers for this item. The first tier is the base (unconditional) price.
-    /// Additional tiers have conditions that are evaluated per buyer.
+    /// Price tiers for this item. The first tier whose condition holds for the buyer is used.
     pub tiers: Vec<PriceTier>,
 }
 
@@ -91,9 +92,9 @@ fn read_offer(text: &str) -> Result<Offer, &'static str> {
 }
 
 impl Offer {
-    /// Returns the price tier that applies to the given facts (the first whose condition holds).
-    pub fn tier_for(&self, facts: &conditions::Facts) -> &PriceTier {
-        self.tiers.iter().find(|t| conditions::holds(&t.condition, facts)).unwrap_or(&self.tiers[0])
+    /// The price tier that applies to the given facts (the first whose condition holds); none hides the offer.
+    pub fn tier_for(&self, facts: &conditions::Facts) -> Option<&PriceTier> {
+        self.tiers.iter().find(|t| conditions::holds(&t.condition, facts))
     }
 }
 
@@ -139,9 +140,10 @@ impl Shops {
         self.0.get(&npc)?.iter().find(|o| o.model == model).cloned()
     }
 
-    /// The price tier for an item sold by an NPC model, evaluated for the given buyer facts.
+    /// The price tier for an item sold by an NPC model, evaluated for the given buyer facts; none when the item is
+    /// not sold or every tier fails.
     pub fn tier_for(&self, npc: u32, model: u32, facts: &conditions::Facts) -> Option<PriceTier> {
-        self.offer(npc, model).map(|o| o.tier_for(facts).clone())
+        self.offer(npc, model)?.tier_for(facts).cloned()
     }
 
     /// How many NPC models sell something.
@@ -199,9 +201,9 @@ mod tests {
     }
 
     #[test]
-    fn per_player_price_tiers_are_parsed_and_evaluated() {
+    fn conditional_tiers_are_parsed_and_evaluated_and_a_failed_condition_hides_the_offer() {
         // Format: model@price@currency@cond|price2@currency2@cond2
-        // Conditions use PL for level, only < and > operators (no <= or >=)
+        // Conditions use PL for level and JL<job> for job level, only < and > operators (no <= or >=)
         let t = Shops::parse("9001:9101@50@@PL>10|30@@PL<11,9102@100").unwrap();
         let offer = t.offer(9001, 9101).unwrap();
         assert_eq!(offer.tiers.len(), 2);
@@ -211,15 +213,23 @@ mod tests {
         assert_eq!(offer.tiers[1].condition, "PL<11");
         // High level player gets tier 0 (50)
         let high = Facts { level: 20, ..Facts::default() };
-        assert_eq!(offer.tier_for(&high).price, Some(50));
+        assert_eq!(offer.tier_for(&high).map(|t| t.price), Some(Some(50)));
         // Low level player gets tier 1 (30)
         let low = Facts { level: 5, ..Facts::default() };
-        assert_eq!(offer.tier_for(&low).price, Some(30));
+        assert_eq!(offer.tier_for(&low).map(|t| t.price), Some(Some(30)));
         // Item 9102 has no tiers (uses base)
         let offer2 = t.offer(9001, 9102).unwrap();
         assert_eq!(offer2.tiers.len(), 1);
         assert_eq!(offer2.tiers[0].price, Some(100));
         assert_eq!(offer2.tiers[0].condition, "");
+
+        // A single conditional tier is hidden when its condition fails.
+        let gated = Shops::parse("9001:9103@@@JL41>29").unwrap();
+        let level_30 = Facts { job_levels: vec![(41, 30)], ..Facts::default() };
+        let level_29 = Facts { job_levels: vec![(41, 29)], ..Facts::default() };
+        assert_eq!(gated.tier_for(9001, 9103, &level_30).map(|t| t.price), Some(None));
+        assert_eq!(gated.tier_for(9001, 9103, &level_29), None);
+        assert_eq!(gated.tier_for(9001, 9999, &level_30), None, "not sold");
     }
 
     #[test]

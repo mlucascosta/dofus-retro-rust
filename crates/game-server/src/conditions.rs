@@ -11,6 +11,8 @@ pub struct Facts {
     /// Total characteristics (base plus worn objects): strength, vitality, wisdom, chance, agility, intelligence.
     pub total: [i64; 6],
     pub jobs: Vec<u32>,
+    /// The level of each job the character knows, as (job, level); a job that is not here has level 0.
+    pub job_levels: Vec<(u32, u32)>,
     /// Every model the character has, in the bag or worn.
     pub owned: Vec<u32>,
     /// Quests the character has and has not finished (spec 41 §26).
@@ -237,6 +239,14 @@ impl Parser<'_> {
                 });
                 Some(Value::Number(if has { n } else { 0 }))
             }
+            "JL" => {
+                // Written `JL41>0`: the number after the letters is the job, and the value is its level (0 when unknown).
+                let Some(Token::Number(job)) = self.tokens.get(self.at) else { return None };
+                let job = u32::try_from(*job).ok()?;
+                self.at += 1;
+                let level = f.job_levels.iter().find(|(j, _)| *j == job).map_or(0, |(_, level)| *level);
+                Some(Value::Number(i64::from(level)))
+            }
             _ => None,
         }
     }
@@ -284,6 +294,7 @@ mod tests {
             gender: 1,
             total: [150, 10, 0, 20, 114, 40],
             jobs: vec![43],
+            job_levels: vec![(41, 30)],
             owned: vec![12805],
             quests_open: vec![179],
             quests_done: vec![174],
@@ -326,6 +337,19 @@ mod tests {
         assert!(holds("PO!1", &f));
         assert!(holds("Pj=43|Pj=44", &f));
         assert!(!holds("Pj=44", &f));
+    }
+
+    #[test]
+    fn job_level_is_read_from_the_facts_and_unknown_jobs_are_level_zero() {
+        let f = facts();
+        assert!(holds("JL41>0", &f));
+        assert!(holds("JL41>29", &f));
+        assert!(!holds("JL41>30", &f));
+        assert!(holds("JL41<31", &f));
+        assert!(!holds("JL24>0", &f), "a job the character does not know has level 0");
+        assert!(!holds("JL", &f), "the job number is required");
+        assert!(!holds("JLx>0", &f), "the job number is required");
+        assert!(!holds("JL41>0", &Facts::default()));
     }
 
     #[test]

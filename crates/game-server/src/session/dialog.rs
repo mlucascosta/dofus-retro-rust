@@ -14,7 +14,13 @@ pub(super) fn question_message(dialogs: &Dialogs, question: u32) -> Option<Serve
 /// fails and the other question is used.
 fn shown_question(session: &Session, question: u32, world: &World) -> Option<u32> {
     let facts = match session.selected.and_then(|id| world.characters.get(id)) {
-        Some(c) => facts_of(c, &worn_bonus(c, world.inventories, world.items), world.inventories, world.quest_books),
+        Some(c) => facts_of(
+            c,
+            &worn_bonus(c, world.inventories, world.items),
+            world.inventories,
+            world.quest_books,
+            &world.gathering.jobs,
+        ),
         None => conditions::Facts::default(),
     };
     world.dialogs.shown(question, &facts)
@@ -446,6 +452,27 @@ impl Session {
             self.talk = None;
             if !offered {
                 return self.dialog_next(None, vec![], world);
+            }
+            // The "dica" of a room NPC inside a dungeon that has a roaming boss (dungeon 774 / Lord Crow):
+            // answering 2809 does not end the conversation; instead it asks the question whose number is the
+            // dialog of the room where the boss currently stands (`Presence::boss.active()`), with the closing
+            // answer 7655.
+            if npc == 774 && answer == 2809 {
+                if let Some(boss_map) = world.presence.boss.active() {
+                    if let Some(dialog) = crate::dungeons::lord_crow_room_dialog(boss_map) {
+                        let reply = Reply {
+                            messages: vec![ServerMessage::DialogQuestion {
+                                question: dialog,
+                                params: vec![],
+                                answers: vec![7655],
+                            }],
+                            close: false,
+                        };
+                        self.talk = Some(dialog);
+                        self.script = Some((774, vec![7655]));
+                        return self.with_answer_marks(answer, reply, world);
+                    }
+                }
             }
             let reply = self.script_run(npc, answer, world);
             return self.with_answer_marks(answer, reply, world);
@@ -1263,5 +1290,16 @@ mod tests {
         let [ServerMessage::MapActors(changes), _, _] = &entered[..] else { panic!("{entered:?}") };
         let [ActorChange::Enter(actor)] = &changes[..] else { panic!("{changes:?}") };
         assert_eq!(actor.cell(), Some(CellId(40)));
+    }
+
+    /// Tests that NPC 774's "dica" hint inside a dungeon room asks the dialog of the
+    /// room where the boss currently stands (`Presence::boss.active()`), instead of just ending.
+    #[test]
+    fn test_774_dica_hint_depends_on_boss_room() {
+        use crate::dungeons::lord_crow_room_dialog;
+        assert!(lord_crow_room_dialog(9592).is_some(), "room 9592 has dialog 3187");
+        assert!(lord_crow_room_dialog(9595).is_some(), "room 9595 has dialog 3193");
+        assert!(lord_crow_room_dialog(9724).is_some(), "room 9724 has dialog 3194");
+        assert!(lord_crow_room_dialog(1).is_none(), "unknown map returns None");
     }
 }

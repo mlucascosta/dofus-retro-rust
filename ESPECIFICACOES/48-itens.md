@@ -72,6 +72,7 @@ Variáveis que um item usa (as que esta rodada conhece):
 | `Cs Cv Cw Cc Ca Ci` | característica de base (o servidor não guarda a base: 0) |
 | `PO` | `PO=<modelo>`: o personagem tem o modelo na bolsa ou vestido; `PO!<modelo>`: não tem |
 | `Pj` | `Pj=<ofício>`: o personagem tem o ofício |
+| `JL` | `JL<ofício>` comparado com `<` ou `>`: nível do ofício no personagem; 0 quando não conhece |
 | `Qa`, `QE`, `QT` | `==<missão>` ou `!=<missão>`; estado da missão (nunca teve, em andamento, concluída), tabela exata na spec 41 §26 |
 
 Uma variável que o servidor não conhece deixa a condição não satisfeita. Pendências: `PB` (subárea), `SI` (mapa), `PJ`,

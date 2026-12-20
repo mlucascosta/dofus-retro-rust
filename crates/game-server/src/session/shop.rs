@@ -44,37 +44,37 @@ fn pay_with_item(world: &mut World, owner: &str, currency: u32, count: u64) -> O
     Some(messages)
 }
 
-/// How the NPC model sells `item`: the table's offer, or the plain one (the price of the item table, in kamas) for an
-/// item a command put on sale; none for an item taken off sale.
-fn shop_offer(world: &World, npc: u32, item: u32) -> Option<crate::shops::Offer> {
+/// The price tier that applies when the NPC model sells `item` to this buyer: the table's tier when its condition
+/// holds, or the plain one (the price of the item table, in kamas) for an item a command put on sale; none for an item
+/// taken off sale or whose condition does not hold (the offer is hidden).
+fn shop_tier(world: &World, npc: u32, item: u32, facts: &conditions::Facts) -> Option<crate::shops::PriceTier> {
     let edits = &world.presence.edits;
-    if edits.shop_items(npc, world.shops.items(npc)).contains(&item) {
-        return world.shops.offer(npc, item).or_else(|| {
-            edits.shop_has_added(npc, item).then_some(crate::shops::Offer {
-                model: item,
-                tiers: vec![crate::shops::PriceTier {
-                    price: None,
-                    currency: crate::shops::Currency::Kamas,
-                    condition: String::new(),
-                }],
-            })
-        });
+    if !edits.shop_items(npc, world.shops.items(npc)).contains(&item) {
+        return None;
     }
-    None
+    match world.shops.offer(npc, item) {
+        Some(offer) => offer.tier_for(facts).cloned(),
+        None => edits.shop_has_added(npc, item).then_some(crate::shops::PriceTier {
+            price: None,
+            currency: Currency::Kamas,
+            condition: String::new(),
+        }),
+    }
 }
 
-/// Builds the condition facts for the currently selected character.
-fn buyer_facts(world: &World, session: &Session) -> conditions::Facts {
-    let id = session.selected.expect("shop requires selected character");
-    let c = world.characters.get(id).expect("character exists");
+/// Builds the condition facts for the currently selected character; none when there is no selected character known.
+fn buyer_facts(world: &World, session: &Session) -> Option<conditions::Facts> {
+    let id = session.selected?;
+    let c = world.characters.get(id)?;
     let worn = worn_bonus(c, world.inventories, world.items);
-    crate::session::login::facts_of(c, &worn, world.inventories, world.quest_books)
+    Some(crate::session::login::facts_of(c, &worn, world.inventories, world.quest_books, &world.gathering.jobs))
 }
 
 impl Session {
     /// `ER0|<actor>`: opens the shop of the NPC with this actor number. The NPC must be on the map of the character, its
     /// model must sell an item the item table prices, and no dialog or fight may be on; otherwise refused (`ERE`).
-    /// Opened: `ECK0|<actor>`, then the offers (`EL`), each one at the price for this buyer.
+    /// Opened: `ECK0|<actor>`, then the offers (`EL`) whose condition holds for the buyer (possibly none), each one at
+    /// the price of its tier or, when the tier has none, of the item table.
     pub(super) fn shop_open(&mut self, actor: i64, world: &World) -> Reply {
         let refused = Reply { messages: vec![ServerMessage::ExchangeRefused("E".into())], close: false };
         let Some((map, _)) = self.place else {
@@ -97,16 +97,18 @@ impl Session {
         let Some(model) = model else {
             return refused;
         };
-        let facts = buyer_facts(world, self);
-        let offers: Vec<ShopOffer> = world
-            .presence
-            .edits
-            .shop_items(model, world.shops.items(model))
+        let Some(facts) = buyer_facts(world, self) else {
+            return refused;
+        };
+        let sellable = world.presence.edits.shop_items(model, world.shops.items(model));
+        if !sellable.iter().any(|item| world.items.get(*item).is_some()) {
+            return refused;
+        }
+        let offers: Vec<ShopOffer> = sellable
             .iter()
             .filter_map(|&item| {
                 let table = world.items.get(item)?.price;
-                let _offer = shop_offer(world, model, item)?;
-                let tier = world.shops.tier_for(model, item, &facts)?;
+                let tier = shop_tier(world, model, item, &facts)?;
                 let price = tier.price.unwrap_or(table);
                 Some(ShopOffer {
                     model: item,
@@ -120,9 +122,6 @@ impl Session {
                 })
             })
             .collect();
-        if offers.is_empty() {
-            return refused;
-        }
         self.shop = Some(model);
         Reply {
             messages: vec![
@@ -133,8 +132,9 @@ impl Session {
         }
     }
 
-    /// `EB<model>|<quantity>`: buys from the open shop an item it sells, at the price for this buyer times the quantity.
-    /// The kamas must cover it; otherwise refused (`EBE`). Bought: the object goes to the bag (`OAKO`), the sheet, `EBK`.
+    /// `EB<model>|<quantity>`: buys from the open shop an item it sells to this buyer, at the price of its tier (or of
+    /// the item table) times the quantity. The kamas must cover it; otherwise refused (`EBE`). Bought: the object goes
+    /// to the bag (`OAKO`), the sheet, `EBK`.
     pub(super) fn shop_buy(&mut self, model: u32, quantity: u32, world: &mut World) -> Reply {
         let Some(npc) = self.shop else {
             return Reply::default();
@@ -153,16 +153,14 @@ impl Session {
                 close: false,
             };
         }
-        let facts = buyer_facts(world, self);
-        let table = world.items.get(model).map(|m| m.price);
-        let tier = world.shops.tier_for(npc, model, &facts);
-        let _offer = shop_offer(world, npc, model);
-        let unit = table.zip(tier.clone()).map(|(t, tier)| u64::from(tier.price.unwrap_or(t)));
-        let total = unit.map(|u| u.saturating_mul(u64::from(quantity)));
-        let Some(total) = total else {
+        let Some(facts) = buyer_facts(world, self) else {
             return refused;
         };
-        let Some(tier) = tier else {
+        let table = world.items.get(model).map(|m| m.price);
+        let tier = shop_tier(world, npc, model, &facts);
+        let unit = table.zip(tier.as_ref()).map(|(t, tier)| u64::from(tier.price.unwrap_or(t)));
+        let total = unit.map(|u| u.saturating_mul(u64::from(quantity)));
+        let (Some(total), Some(tier)) = (total, tier) else {
             return refused;
         };
         if quantity == 0 {
@@ -402,37 +400,45 @@ mod tests {
         assert_eq!(bag_of_bow(&realm), vec![(9101, 1)]);
     }
 
-    /// Two players with different levels see different prices for the same item from the same NPC.
-    /// The shop data has a conditional tier: high level (PL>10) pays 50, low level (PL<11) pays 30.
+    /// NPC 564's offers grow with the hunter job level of the buyer: item 1934 from level 1, 1936 from 10,
+    /// 1938/1941/1942/1943 from 30, 1939 from 50 and 1940 from 70, all at the price of the item table (no price tier).
     #[test]
-    fn per_player_price_different_for_high_and_low_level() {
-        // High level character (level 20)
-        let (mut realm_high, mut s_high) = shop_realm(200);
-        realm_high.shops = Shops::parse("7001:9101@50@@PL>10|30@@PL<11").unwrap();
-        realm_high.items = ItemTable::parse("9101:10:1:1:40::\n").unwrap();
-        let high_id = realm_high.characters.named("Bow").unwrap().id;
-        realm_high.characters.get_mut(high_id).unwrap().level = 20;
-
-        // Low level character (level 5)
-        let (mut realm_low, mut s_low) = shop_realm(200);
-        realm_low.shops = Shops::parse("7001:9101@50@@PL>10|30@@PL<11").unwrap();
-        realm_low.items = ItemTable::parse("9101:10:1:1:40::\n").unwrap();
-        let low_id = realm_low.characters.named("Bow").unwrap().id;
-        realm_low.characters.get_mut(low_id).unwrap().level = 5;
-
-        // Both open the shop of NPC -1 (model 7001)
-        let opened_high = realm_high.handle(&mut s_high, "ER0|-1");
-        let offers_high = match &opened_high.messages[1] {
-            ServerMessage::ShopOffers(o) => o,
-            _ => panic!("expected ShopOffers"),
-        };
-        let opened_low = realm_low.handle(&mut s_low, "ER0|-1");
-        let offers_low = match &opened_low.messages[1] {
-            ServerMessage::ShopOffers(o) => o,
-            _ => panic!("expected ShopOffers"),
-        };
-        // High level sees price 50, low level sees price 30
-        assert_eq!(offers_high[0].price, 50, "high level player sees high price");
-        assert_eq!(offers_low[0].price, 30, "low level player sees low price");
+    fn npc_564_offers_grow_with_hunter_job_level() {
+        const LINE: &str = "564:1934@@@JL41>0,1936@@@JL41>9,1938@@@JL41>29,1941@@@JL41>29,1942@@@JL41>29,\
+             1943@@@JL41>29,1939@@@JL41>49,1940@@@JL41>69";
+        const ITEMS: &str = "1934:10:1:1:10::\n1936:10:1:1:20::\n1938:10:1:1:30::\n1941:10:1:1:40::\n\
+             1942:10:1:1:50::\n1943:10:1:1:60::\n1939:10:1:1:70::\n1940:10:1:1:80::\n";
+        let cases: [(u32, Vec<(u32, i64)>); 4] = [
+            (0, vec![]),
+            (10, vec![(1934, 10), (1936, 20)]),
+            (30, vec![(1934, 10), (1936, 20), (1938, 30), (1941, 40), (1942, 50), (1943, 60)]),
+            (70, vec![(1934, 10), (1936, 20), (1938, 30), (1941, 40), (1942, 50), (1943, 60), (1939, 70), (1940, 80)]),
+        ];
+        for (level, expected) in cases {
+            let (mut realm, mut s) = shop_realm(200);
+            realm.npcs = crate::Npcs::parse("1001:250:2:564:7101:100:1:-1:-1:-1:,,,,:-1").unwrap();
+            realm.shops = Shops::parse(LINE).unwrap();
+            realm.items = ItemTable::parse(ITEMS).unwrap();
+            let id = realm.characters.named("Bow").unwrap().id;
+            if level > 0 {
+                realm.gathering.jobs.learn(id.0, 41, level, 0);
+            }
+            let opened = realm.handle(&mut s, "ER0|-1");
+            let offers = match &opened.messages[..] {
+                [ServerMessage::ExchangeStarted { kind: 0, target: Some(-1) }, ServerMessage::ShopOffers(offers)] => {
+                    offers.clone()
+                }
+                other => panic!("hunter job level {level}: expected an open shop, got {other:?}"),
+            };
+            let got: Vec<(u32, i64)> = offers.iter().map(|o| (o.model, o.price)).collect();
+            assert_eq!(got, expected, "hunter job level {level}: offers at the table price");
+            if level == 0 {
+                assert_eq!(
+                    realm.handle(&mut s, "EB1934|1").messages,
+                    vec![ServerMessage::BuyRefused],
+                    "an offer hidden by its condition cannot be bought"
+                );
+            }
+        }
     }
 }

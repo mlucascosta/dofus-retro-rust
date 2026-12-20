@@ -28,6 +28,8 @@ struct Options {
     character: Option<String>,
     from: usize,
     every_ms: u64,
+    /// `--volume N`: master sound volume, 0 to 100.
+    volume: u8,
     shot: Option<PathBuf>,
     /// `--only NAME[,NAME]`: with `--shot`, writes only the frames whose file name has one of these words.
     only: Vec<String>,
@@ -51,6 +53,7 @@ fn read_options() -> Result<Options, String> {
         character: None,
         from: 1,
         every_ms: 1000,
+        volume: 100,
         shot: None,
         only: Vec::new(),
         shot_options: retro_game::shot::ShotOptions {
@@ -80,6 +83,7 @@ fn read_options() -> Result<Options, String> {
             "--character" => o.character = Some(value()?),
             "--from" => o.from = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
             "--record" => o.record = Some(value()?.into()),
+            "--volume" => o.volume = value()?.parse::<u8>().ok().filter(|v| *v <= 100).ok_or(texts::INVALID_NUMBER)?,
             "--every" => o.every_ms = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
             "--shot" => o.shot = Some(value()?.into()),
             "--only" => o.only = value()?.split(',').map(str::to_owned).filter(|w| !w.is_empty()).collect(),
@@ -116,6 +120,13 @@ fn build_script(o: &Options) -> Result<Option<client::script::Script>, ExitCode>
             Some(s)
         }
         Some(other) if other.starts_with("fight:") => match client::script::fight_script(other) {
+            Ok(goals) => Some(client::script::Script::new(goals)),
+            Err(message) => {
+                eprintln!("{message}");
+                return Err(ExitCode::from(2));
+            }
+        },
+        Some(other) if other.starts_with("steps:") => match client::script::steps_script(other) {
             Ok(goals) => Some(client::script::Script::new(goals)),
             Err(message) => {
                 eprintln!("{message}");
@@ -160,10 +171,10 @@ fn build_script(o: &Options) -> Result<Option<client::script::Script>, ExitCode>
     Ok(script)
 }
 
-fn player() -> Box<dyn SoundPlayer> {
+fn player(volume: u8) -> Box<dyn SoundPlayer> {
     #[cfg(feature = "sound")]
     {
-        match client::audio::RodioPlayer::new() {
+        match client::audio::RodioPlayer::new(f32::from(volume) / 100.0) {
             Ok(t) => return Box::new(t),
             Err(e) => eprintln!("{}", texts::no_sound(&e)),
         }
@@ -260,7 +271,7 @@ fn main() -> ExitCode {
             None
         }
     };
-    let mut app = App::new(resources, o.login.clone(), player());
+    let mut app = App::new(resources, o.login.clone(), player(o.volume));
     app.client_dir = o.client.clone();
     // what the client keeps for itself (equipment sets, custom keys): next to the other settings of the user
     if let Some(home) = std::env::var_os("HOME") {

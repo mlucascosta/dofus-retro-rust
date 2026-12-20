@@ -216,6 +216,7 @@ pub(super) fn facts_of(
     worn: &Bonus,
     inventories: &Inventories,
     quests: &crate::quests::QuestBooks,
+    jobs: &crate::gather::JobBook,
 ) -> conditions::Facts {
     let owned = inventories.of(&c.name);
     let (quests_open, quests_done) = quests.states(c.id);
@@ -227,6 +228,7 @@ pub(super) fn facts_of(
         gender: i64::from(c.gender),
         total: worn.traits,
         jobs: c.jobs.iter().map(|(job, _)| *job).collect(),
+        job_levels: jobs.levels(c.id.0),
         owned: owned.iter().map(|i| i.model).collect(),
         quests_open,
         quests_done,
@@ -579,7 +581,13 @@ impl Session {
             return Reply::default();
         };
         let (owner, level) = (c.name.clone(), c.level);
-        let facts = facts_of(c, &worn_bonus(c, world.inventories, world.items), world.inventories, world.quest_books);
+        let facts = facts_of(
+            c,
+            &worn_bonus(c, world.inventories, world.items),
+            world.inventories,
+            world.quest_books,
+            &world.gathering.jobs,
+        );
         let Some(current) = world.inventories.of(&owner).into_iter().find(|i| i.id == id) else {
             return Reply::default();
         };

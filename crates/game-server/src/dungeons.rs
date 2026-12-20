@@ -22,6 +22,30 @@ pub const DUNGEONS_FILE: &str = "masmorras.txt";
 pub const KEYCHAIN_MODEL: u32 = 10207;
 const KEYCHAIN_EFFECT: &str = "32e";
 
+/// The "dica" hint of the room NPC of dungeon 774 (Lord Crow; spec 50 §9): the dialog number of a room map, when the
+/// boss currently stands on it. Each room map holds a dialog question.
+pub fn lord_crow_room_dialog(map: u32) -> Option<u32> {
+    const ROOMS: &[(u32, u32)] = &[
+        (9590, 3185),
+        (9591, 3185),
+        (9594, 3185),
+        (9596, 3185),
+        (9592, 3187),
+        (9593, 3187),
+        (9597, 3187),
+        (9598, 3187),
+        (9595, 3193),
+        (9599, 3193),
+        (9600, 3193),
+        (9603, 3193),
+        (9601, 3194),
+        (9602, 3194),
+        (9723, 3194),
+        (9724, 3194),
+    ];
+    ROOMS.iter().find(|(m, _)| *m == map).map(|(_, d)| *d)
+}
+
 /// A door keeper: what it asks, the key it takes, the two answers that use it, and where they lead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entrance {

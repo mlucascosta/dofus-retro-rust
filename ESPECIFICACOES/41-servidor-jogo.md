@@ -744,16 +744,21 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
 ### 4t. Loja de NPC: comprar e vender (volta 115)
 
 - Tabela `lojas.txt` (`--shops`, na pasta de dados, fora do repositório; um gerador fora do repositório a grava
-  do dump, coluna `ventes` do `npc_template`). Uma linha por modelo de NPC que vende:
+  do dump, coluna `ventes` do `npc_template`, mais as listas de venda condicionais dos scripts de NPC, das quais só o
+  NPC 564 depende do comprador). Uma linha por modelo de NPC que vende:
   `modelo_npc:modelo_item,modelo_item,...`, na ordem do arquivo; repetido sai uma vez. Modelo sem linha não vende.
   Duas linhas com o mesmo NPC são recusadas. Código: `shops::Shops`.
 - Preço: o preço do modelo em `itens.txt` (`items::ItemTable`). Item sem linha na tabela de itens não entra na loja
-  (nem preço, nem oferta).
+  (nem preço, nem oferta). A oferta pode ter condições por comprador (spec 48 §3), em blocos separados por `|`:
+  `modelo@preço@moeda@condição|...`; vale o primeiro bloco cuja condição é satisfeita, e a oferta cuja condição falha
+  fica oculta. O NPC 564 tem ofertas liberadas pelo nível do ofício 41 (itens 1934, 1936, 1938/1941/1942/1943, 1939 e
+  1940, nos níveis 1, 10, 30, 50 e 70), todas pelo preço da tabela; na referência não existe preço por jogador.
 - `ER0|<ator>` (tipo 0 é a loja): abre a loja do NPC do mapa do personagem. Recusado (`ERE`) se: não há personagem
   escolhido ou mapa, há luta, diálogo ou outra loja aberta, o ator não é NPC do mapa, o modelo não vende nada com preço.
-  Aberto: `ECK0|<ator>`, depois as ofertas (`EL`, preço da tabela, moeda kamas).
-- `EB<modelo>|<quantidade>` (compra): quantidade maior que zero, modelo na loja, preço conhecido; total = preço vezes
-  quantidade; kamas do personagem têm de cobrir. Comprado: kamas descontadas, objeto no saco (`OAKO` com o objeto,
+  Aberto: `ECK0|<ator>`, depois as ofertas (`EL`) visíveis para o comprador (pode ser nenhuma), com o preço e a moeda do
+  bloco aplicável.
+- `EB<modelo>|<quantidade>` (compra): quantidade maior que zero, modelo na loja e oferta visível para o comprador, preço
+  conhecido; total = preço vezes quantidade; kamas do personagem têm de cobrir. Comprado: kamas descontadas, objeto no saco (`OAKO` com o objeto,
   `inventories.add`, empilha quando o modelo não tem efeito), ficha (`As`) e `EBK`. Sem kamas ou fora da loja: `EBE`, e
   nada muda. Sem loja aberta: nada é respondido.
 - `ES<objeto>|<quantidade>` (venda): objeto do saco (não vestido) e quantidade maior que zero; cada unidade dá o preço
@@ -767,12 +772,12 @@ personagem; feitiço que mata o último monstro dá `GE` seguido de `GDM` e a lu
   preço, outro NPC e segunda loja recusados, comprar com kamas (cobra e põe no saco), sem kamas ou sem preço (recusa e nada
   muda), vender (preço/10 por unidade, objeto some ou perde unidades), vestido e quantidade zero recusados, fechar.
 - Não feito: prova real com o cliente. O roteiro do cliente headless (`--script`) só tem passos de item
-  (`inventario`, `vestir`); falta um passo de loja para a prova. Também não feito: preço que muda com a hora ou com o
-  personagem, vender só o que a loja aceita, moeda em pontos de conta (T270, abaixo).
+  (`inventario`, `vestir`); falta um passo de loja para a prova. Também não feito: vender só o que a loja aceita, moeda
+  em pontos de conta (T270, abaixo).
 - **Preço e moeda por oferta (T270).** Uma entrada de `lojas.txt` pode ser `modelo@preço` ou `modelo@preço@moeda`
   (moeda positiva = modelo de item pago da bolsa, nunca o vestido; -1 kamas; -2 pontos da conta; preço vazio = o da tabela).
   O `EL` mostra o preço e a moeda de item da oferta; `EB` cobra do mesmo jeito. Item como moeda sem quantidade bastante na
-  bolsa: `EBE` e nada sai. Pontos (T294): os pontos ficam na conta do banco (formato 14, spec 49 §16); `EB` cobra deles na hora e recusa (`EBE`, nada sai) quando faltam. O preço que muda por jogador é escrito em roteiro Lua na referência e fica de fora.
+  bolsa: `EBE` e nada sai. Pontos (T294): os pontos ficam na conta do banco (formato 14, spec 49 §16); `EB` cobra deles na hora e recusa (`EBE`, nada sai) quando faltam. Ofertas condicionais pelo comprador (T333): o bloco pode ter condição no fim (`item@@@JL41>29`); condição falsa oculta a oferta (`EL` e `EB`), e a referência não tem preço por jogador, só as ofertas do NPC 564 pelo nível do ofício 41 (tabela `lojas.txt` regenerada `gerar_tabelas_servidor.py --saida <pasta>`).
   Quantidade acima de 100000: sem resposta (como o jogo). Mascote (tipo 18) em quantidade maior que 1: aviso
   `texts::PET_ONE_ONLY` e nada muda. Testes em `session/shop.rs` e `shops.rs`.
 

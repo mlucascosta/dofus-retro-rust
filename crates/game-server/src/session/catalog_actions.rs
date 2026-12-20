@@ -299,7 +299,13 @@ pub(crate) fn fight_kind(fight: &Fight) -> i64 {
 /// condition does not hold for the character is left out.
 pub(crate) fn end_of_fight(world: &mut World, map: u32, kind: i64, hero: CharacterId) -> Done {
     let Some(c) = world.characters.get(hero) else { return Done::default() };
-    let facts = facts_of(c, &worn_bonus(c, world.inventories, world.items), world.inventories, world.quest_books);
+    let facts = facts_of(
+        c,
+        &worn_bonus(c, world.inventories, world.items),
+        world.inventories,
+        world.quest_books,
+        &world.gathering.jobs,
+    );
     let steps: Vec<Step> = world
         .presence
         .catalog

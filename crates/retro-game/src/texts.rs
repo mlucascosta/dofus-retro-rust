@@ -156,6 +156,8 @@ pub const CLIENT_HELP: &str = "Uso: client [opções]
   --capture ARQ.png     com --headless, grava o último quadro
   --enter              com --headless, confirma sozinho a entrada, o servidor e o personagem
   --script tutorial     com --headless, joga o começo do tutorial (saídas até o primeiro NPC, diálogo e missão)
+  --volume N            volume do som de 0 a 100 (padrão 100)
+  --script steps:...    passos ligados por +: console:TEXTO, level200, talk:NPC, answer:P:R, closed, walk:M:C, exit:M:C:D, fight:MONSTRO
   --character NOME      personagem escolhido na lista (padrão: o primeiro)
   --from N              com --script, começa no passo N (o personagem já fez os anteriores)
   --record PASTA        com --headless, grava em PASTA um quadro PNG a cada passo (tela, mapa, diálogo, luta)

@@ -90,6 +90,17 @@ impl JobBook {
         self.jobs.get(&character).and_then(|j| j.get(&job)).map_or(0, |j| j.level)
     }
 
+    /// The jobs the character knows and their levels.
+    pub fn levels(&self, character: i64) -> Vec<(u32, u32)> {
+        self.jobs
+            .get(&character)
+            .into_iter()
+            .flatten()
+            .filter(|(_, j)| j.level > 0)
+            .map(|(job, j)| (*job, j.level))
+            .collect()
+    }
+
     /// Adds experience to a known job. The level goes up while the experience reaches the next level of the table,
     /// and stops at the end of the table. A job at the top level (spec 45 §13.2) takes no experience. None for a job
     /// the character does not know.
