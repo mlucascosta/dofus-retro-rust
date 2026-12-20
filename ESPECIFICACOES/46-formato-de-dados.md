@@ -1423,3 +1423,13 @@ com o motivo. Resultado do `--check` depois da volta: nenhuma tabela perde linha
 `feiticos-alvos.txt`, `feiticos-nivel.txt` (10.805 → 10.915), `monstros.txt`, `monstros-fichas.txt` e `monstros-recompensas.txt` (6.825 graus), `drops.txt`
 (23.403 → 22.822) e `grupos-mapas.txt` (4.742 → 5.031). O `feiticos-classe.txt` sai vazio na Rust (P-S2) e o `masmorras.txt` do pacote tem edições
 de voltas seguintes: não se substituem. `mercados.txt`, `experiencia.txt` e `feiticos-tipos.txt` têm os mesmos dados e só perdem o cabeçalho.
+
+## Feitiços regenerados pelo importador em Rust (20/12/2026)
+
+As tabelas `feiticos.txt`, `feiticos-criticos.txt`, `feiticos-alvos.txt` e `feiticos-nivel.txt` do pacote vinham do
+gerador antigo em Python, que só guardava duração, chance e dados quando o efeito do dump tinha os sete campos, e nunca
+guardava o terceiro valor. Efeito com seis campos (sem dados) perdia a duração: 1.735 níveis tinham alguma diferença
+real, e os 305 efeitos 950/951 perdiam o número do estado. As quatro tabelas agora saem de
+`retro-importer --only spells --dump 04-game.sql ... --dump 09-...sql --out <pasta à parte>` (efeito
+`id,min,max,terceiro,turnos,chance,dados`); `feiticos-classe.txt` continua vindo do pacote antigo (o importador o grava
+vazio). Prova: os testes de `game-server` e `server` passaram com as tabelas novas antes da troca (2.050, nenhuma falha).

@@ -116,7 +116,7 @@ pub enum Goal {
     /// Done when no dialog is open.
     DialogClosed,
     /// Clicks a monster group with this monster model, plays the fight (ready, cast at the nearest enemy, walk
-    /// toward it, pass) and is done when the fight is over; the log says whether it was won.
+    /// toward it, pass) and is done when the fight is over; the log says whether it was won. Model 0 fights any group.
     Fight { monster: u32 },
     /// Clicks the close mark of the dialog bubble; done when no dialog is open.
     Leave,
@@ -196,6 +196,8 @@ pub struct Script {
     at: usize,
     started_ms: Option<u64>,
     last_try_ms: Option<u64>,
+    /// Whether the current goal itself was tried (a move of a fight in the way does not count as its try).
+    goal_tried: bool,
     /// How many lines of the application traffic are already in the log.
     traffic_seen: usize,
     /// Where the roam of a [`Goal::Collect`] goes on from.
@@ -593,6 +595,7 @@ impl Script {
             at: 0,
             started_ms: None,
             last_try_ms: None,
+            goal_tried: false,
             traffic_seen: 0,
             roam_next: 0,
             roam_misses: 0,
@@ -944,7 +947,9 @@ impl Script {
                     return None;
                 }
                 let groups = || app.game.actors.values().filter(|a| a.kind == Some(ActorKind::MonsterGroup));
-                let wanted = groups().find(|a| a.name.split(',').any(|m| m.trim() == monster.to_string()));
+                // model 0: any group of the map (a dungeon room, whose group is drawn from a list)
+                let wanted =
+                    groups().find(|a| *monster == 0 || a.name.split(',').any(|m| m.trim() == monster.to_string()));
                 // collecting with no group of that monster here: the smallest group (two monsters at most) of another
                 // kind, so that the map brings new groups (one may be the wanted one)
                 let size = |a: &&retro_game::actors::MapActor| a.name.split(',').count();
@@ -1209,6 +1214,7 @@ impl Script {
                 self.fight_seen = false;
                 self.fight_won = None;
                 self.last_try_ms = None;
+                self.goal_tried = false;
                 if !won {
                     // the character died and will respawn: a level 1 character loses the first fight against the
                     // two-monster group, so the script tries again, but only a few times in a row (spec 41, death and
@@ -1237,12 +1243,13 @@ impl Script {
         }
         // an answer counts only once it was clicked (no dialog at all is not an answer given)
         let answered = !matches!(goal, Goal::Answer { .. } | Goal::Console(_) | Goal::Friend(_) | Goal::Buy { .. })
-            || self.last_try_ms.is_some();
+            || self.goal_tried;
         if answered && self.reached(&goal, app) {
             self.log.push(format!("ok   {goal:?} in {} ms", now_ms - started));
             self.at += 1;
             self.started_ms = None;
             self.last_try_ms = None;
+            self.goal_tried = false;
             return if self.at == self.goals.len() { Outcome::Finished } else { Outcome::Running };
         }
         // a trip that does not start where the character is (a start further on, or a roam that ended elsewhere)
@@ -1251,6 +1258,7 @@ impl Script {
         if self.at != before {
             self.started_ms = None;
             self.last_try_ms = None;
+            self.goal_tried = false;
             return Outcome::Running;
         }
         let limit = match goal {
@@ -1272,6 +1280,7 @@ impl Script {
             if let Some(what) = tried {
                 self.log.push(format!("     {what}"));
                 self.last_try_ms = Some(now_ms);
+                self.goal_tried |= !in_fight;
             }
         }
         Outcome::Running
@@ -1309,11 +1318,11 @@ pub fn fight_script(spec: &str) -> Result<Vec<Goal>, String> {
 /// `steps:` and parts joined by `+`, played in this order: `console:TEXT` (one administrator console line),
 /// `level200` (console level 200 and the points spent, as in the Incarnam run), `talk:NPC_MODEL`,
 /// `answer:QUESTION:ANSWER`, `closed` (no dialog open), `walk:MAP:CELL`, `exit:MAP:CELL:DESTINATION` and
-/// `fight:MODEL` (the `--script` of a dungeon run written from the data pack: key, keeper, then room by room).
+/// `fight:MODEL`, `hunt:MODEL` and `collect:MONSTER:ITEM:COUNT` (the `--script` of a dungeon or quest run written from the data pack: key, keeper, then room by room).
 pub fn steps_script(spec: &str) -> Result<Vec<Goal>, String> {
     let bad = |part: &str| {
         format!(
-            "steps script: use steps: then console:TEXT, level200, talk:NPC, answer:QUESTION:ANSWER, closed, walk:MAP:CELL, exit:MAP:CELL:TO or fight:MODEL joined with + ({part})"
+            "steps script: use steps: then console:TEXT, level200, talk:NPC, answer:QUESTION:ANSWER, closed, walk:MAP:CELL, exit:MAP:CELL:TO fight:MODEL, hunt:MODEL or collect:MONSTER:ITEM:COUNT joined with + ({part})"
         )
     };
     let body = spec.strip_prefix("steps:").ok_or_else(|| bad(spec))?;
@@ -1330,6 +1339,10 @@ pub fn steps_script(spec: &str) -> Result<Vec<Goal>, String> {
             ["walk", map, c] => goals.push(Goal::Walk { map: n(map)?, cell: cell(c)? }),
             ["exit", map, c, to] => goals.push(Goal::Exit { map: n(map)?, cell: cell(c)?, to: n(to)? }),
             ["fight", monster] => goals.push(Goal::Fight { monster: n(monster)? }),
+            ["hunt", monster] => goals.push(Goal::Hunt { monster: n(monster)?, roam: Vec::new() }),
+            ["collect", monster, item, count] => {
+                goals.push(Goal::Collect { monster: n(monster)?, item: n(item)?, count: n(count)?, roam: Vec::new() })
+            }
             _ => return Err(bad(part)),
         }
     }
@@ -1469,6 +1482,8 @@ mod tests {
         assert!(steps_script("steps:fight:x").is_err());
         assert!(steps_script("steps:walk:1:-3").is_err());
         assert!(steps_script("steps:dance").is_err());
+        let more = steps_script("steps:hunt:101+collect:101:8545:3").unwrap();
+        assert!(matches!(more[0], Goal::Hunt { monster: 101, ref roam } if roam.is_empty()));
+        assert!(matches!(more[1], Goal::Collect { monster: 101, item: 8545, count: 3, ref roam } if roam.is_empty()));
     }
-
 }
