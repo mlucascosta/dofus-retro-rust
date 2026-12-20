@@ -100,6 +100,8 @@ pub const ISLAND_EXITS: &[(u32, &[i32])] = &[
 ];
 
 /// Where the walks of a turn are kept in the tries of the turn (the spells use their own numbers).
+/// My idle turns in a row after which a fight counts as a stalemate and is given up.
+const STALEMATE_TURNS: u32 = 10;
 const WALK_KEY: u32 = 1_000_000;
 
 /// One goal of the script.
@@ -214,6 +216,8 @@ pub struct Script {
     losses: u32,
     /// My turn being played (its number in the fight) and the spells tried in it.
     turn_seen: u32,
+    /// My turns in a row in which nothing could be done (no spell, no step): a stalemate after enough of them.
+    idle_turns: u32,
     turn_tries: std::collections::BTreeMap<u32, u32>,
     /// The fight going on was started on a group with the hunted monster.
     on_target: bool,
@@ -605,6 +609,7 @@ impl Script {
             fight_won: None,
             losses: 0,
             turn_seen: 0,
+            idle_turns: 0,
             turn_tries: std::collections::BTreeMap::new(),
             on_target: false,
             bought_base: None,
@@ -1111,8 +1116,17 @@ impl Script {
                     .map(|x| x.cell)?;
                 // a new turn of mine: nothing tried yet
                 if self.turn_seen != f.my_turns {
+                    // the turn before did nothing at all: one more idle turn (a stalemate counts them)
+                    self.idle_turns = if self.turn_tries.is_empty() { self.idle_turns + 1 } else { 0 };
                     self.turn_seen = f.my_turns;
                     self.turn_tries.clear();
+                }
+                // nothing to cast and nowhere to walk for turn after turn (foes that never come): the fight would
+                // never end, and the character would stay in it at the next login; giving up ends it as a loss
+                if self.idle_turns >= STALEMATE_TURNS {
+                    self.idle_turns = 0;
+                    app.send(vec![retro_protocol::ClientMessage::LeaveFight(None)]);
+                    return Some(format!("gives up a stalemate of {STALEMATE_TURNS} idle turns"));
                 }
                 let actions: u32 = self.turn_tries.values().sum();
                 // damage first (effects 91 to 100 take life), then any other spell; each one twice a turn at most,
@@ -1316,13 +1330,14 @@ pub fn fight_script(spec: &str) -> Result<Vec<Goal>, String> {
 }
 
 /// `steps:` and parts joined by `+`, played in this order: `console:TEXT` (one administrator console line),
-/// `level200` (console level 200 and the points spent, as in the Incarnam run), `talk:NPC_MODEL`,
+/// `level200` (console level 200 and the points spent, as in the Incarnam run), `boost:STAT` (the capital spent on
+/// strength, vitality, wisdom, chance, agility or intelligence), `talk:NPC_MODEL`,
 /// `answer:QUESTION:ANSWER`, `closed` (no dialog open), `walk:MAP:CELL`, `exit:MAP:CELL:DESTINATION` and
 /// `fight:MODEL`, `hunt:MODEL` and `collect:MONSTER:ITEM:COUNT` (the `--script` of a dungeon or quest run written from the data pack: key, keeper, then room by room).
 pub fn steps_script(spec: &str) -> Result<Vec<Goal>, String> {
     let bad = |part: &str| {
         format!(
-            "steps script: use steps: then console:TEXT, level200, talk:NPC, answer:QUESTION:ANSWER, closed, walk:MAP:CELL, exit:MAP:CELL:TO fight:MODEL, hunt:MODEL or collect:MONSTER:ITEM:COUNT joined with + ({part})"
+            "steps script: use steps: then console:TEXT, level200, boost:STAT, talk:NPC, answer:QUESTION:ANSWER, closed, walk:MAP:CELL, exit:MAP:CELL:TO fight:MODEL, hunt:MODEL or collect:MONSTER:ITEM:COUNT joined with + ({part})"
         )
     };
     let body = spec.strip_prefix("steps:").ok_or_else(|| bad(spec))?;
@@ -1333,6 +1348,19 @@ pub fn steps_script(spec: &str) -> Result<Vec<Goal>, String> {
         match part.split(':').collect::<Vec<_>>().as_slice() {
             ["console", text] if !text.is_empty() => goals.push(Goal::Console((*text).to_owned())),
             ["level200"] => goals.extend(level_200()),
+            ["boost", stat] => {
+                use retro_protocol::inventory::BaseStat;
+                let stat = match *stat {
+                    "strength" => BaseStat::Strength,
+                    "vitality" => BaseStat::Vitality,
+                    "wisdom" => BaseStat::Wisdom,
+                    "chance" => BaseStat::Chance,
+                    "agility" => BaseStat::Agility,
+                    "intelligence" => BaseStat::Intelligence,
+                    _ => return Err(bad(part)),
+                };
+                goals.push(Goal::Boost { stat, spells: Vec::new() })
+            }
             ["talk", npc] => goals.push(Goal::Talk { npc: n(npc)? }),
             ["answer", question, answer] => goals.push(Goal::Answer { question: n(question)?, answer: n(answer)? }),
             ["closed"] => goals.push(Goal::DialogClosed),
@@ -1482,7 +1510,11 @@ mod tests {
         assert!(steps_script("steps:fight:x").is_err());
         assert!(steps_script("steps:walk:1:-3").is_err());
         assert!(steps_script("steps:dance").is_err());
-        let more = steps_script("steps:hunt:101+collect:101:8545:3").unwrap();
+        let more = steps_script("steps:hunt:101+collect:101:8545:3+boost:vitality").unwrap();
+        assert!(
+            matches!(more[2], Goal::Boost { stat: retro_protocol::inventory::BaseStat::Vitality, ref spells } if spells.is_empty())
+        );
+        assert!(steps_script("steps:boost:luck").is_err());
         assert!(matches!(more[0], Goal::Hunt { monster: 101, ref roam } if roam.is_empty()));
         assert!(matches!(more[1], Goal::Collect { monster: 101, item: 8545, count: 3, ref roam } if roam.is_empty()));
     }

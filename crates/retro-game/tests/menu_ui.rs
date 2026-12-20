@@ -159,3 +159,13 @@ fn each_screen_is_a_mold_that_draws_into_the_scene() {
     ui.menus.chat.smileys_open = true;
     assert!(ui.scene(&game, Some(&mut rec)).count() > base, "the smiley panel draws");
 }
+
+#[test]
+fn the_collapsed_chat_sits_in_the_banner_not_above_it() {
+    let Some(mut rec) = real_pack() else { return };
+    let (ui, _) = game_ui(&mut rec);
+    let layout = ui.menus.layout(Kind::Chat).expect("chat layout");
+    // the banner places the chat mold at y 432; the smiley panel that sticks out above must not move it up
+    assert!((layout.origin.1 - 432.05).abs() < 0.5, "chat origin {:?}", layout.origin);
+    assert!(layout.origin.0.abs() < 0.5);
+}

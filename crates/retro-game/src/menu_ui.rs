@@ -57,13 +57,12 @@ impl MenuUi {
     pub fn from_pack(rec: &mut Resources) -> Self {
         let mut me = MenuUi { shortcut_lang: rec.lang.shortcuts.clone(), ..MenuUi::default() };
         let banner = &ui_roles::GAME;
-        me.chat_origin = template::resolve(rec, banner.template, "_cChat")
-            .and_then(|path| {
-                template::measure(rec, banner.template, banner.origin, &Fills::default())?
-                    .into_iter()
-                    .find(|p| p.path == path)
-            })
-            .map(|p| (p.rect.0, p.rect.1));
+        // the mold sits at the instance's own position: the box of the placed component also holds the smiley panel
+        // that sticks out above it, so its top left is not the origin
+        me.chat_origin = rec.template(banner.template).and_then(|t| {
+            let c = t.components.iter().find(|c| c.name.as_deref() == Some("_cChat"))?;
+            Some((banner.origin.0 + c.x as f32, banner.origin.1 + c.y as f32))
+        });
         let (w, h) = (WIDTH as f32, HEIGHT as f32);
         for screen in menus::SCREENS {
             let origin = match screen.kind {

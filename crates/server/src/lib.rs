@@ -208,6 +208,10 @@ pub fn build_game(
     for refused in game.quest_books.table_mut().merge_missing(more) {
         eprintln!("server: --quests: {refused}");
     }
+    // `missoes-inicio.txt` is a rule of this port, not of the reference (spec 46 §28). A missing file starts nothing.
+    let starts = tables.quests.as_ref().map(|p| p.with_file_name("missoes-inicio.txt"));
+    game.quest_books.set_openings(game_server::quests::QuestOpenings::load(starts.as_deref())?);
+    game.quest_books.set_conditions(game_server::quests::load_conditions(tables.quests.as_deref())?);
     game.quest_books.set_positions(game_server::quests::load_positions(tables.map_positions.as_deref())?);
     game.quest_books.set_areas(game_server::quests::load_areas(tables.map_positions.as_deref())?);
     game.quest_books.set_subareas(game_server::quests::load_subareas(tables.map_positions.as_deref())?);
