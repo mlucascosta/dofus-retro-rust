@@ -1,12 +1,12 @@
 # 01 — Network protocol (login and game)
 
-Specification in our own words, put together by observing the traffic (the author's fake Python client,
-movement probe) and by directed reading of the emulator server. No code excerpt was copied.
+Specification in our own words, written from observed traffic (a fake client and a movement probe) and from
+reading the behavior of an emulator server. No code excerpt is copied.
 Implementation: `crates/retro-protocol`.
 
 ## 1. Transport
 
-- TCP, text. Login on port 450, game on 5555 (the ones of the construction site).
+- TCP, text. Login on port 450, game on 5555 (the default ports).
 - **Server → client:** each packet is a UTF-8 text terminated by the zero byte.
 - **Client → server:** each packet ends with the zero byte and contains one or more lines, each one terminated
   by `\n`. Each line is a message. The original client sends account and password together, in two lines of the same packet.
@@ -57,8 +57,8 @@ Between step 7 and 8 the original client waits a little: the login tells the gam
 - **Character list (`ALK`)**: `ALK<assinatura em ms>|<quantidade>` and, for each character,
   `|id;nome;nível;figura;cor1;cor2;cor3;equipamento;vendedor;servidor;morto[;mortes]`. Colors in **hexadecimal**
   lowercase, `-1` = none. Equipment is a list separated by commas (appearance).
-- **Creation (`AA`)**: colors in **decimal**, `-1` = none. Sex 0 or 1. The Dofus server accepts class 1 to 12
-  (the author's construction site extended it to 20).
+- **Creation (`AA`)**: colors in **decimal**, `-1` = none. Sex 0 or 1. The reference server accepts class 1 to 12;
+  this project accepts class 1 to 20.
 - **Chosen (`ASK`)**: `ASK|id|nome|nível|classe|sexo|figura|cor1|cor2|cor3|inventário` (colors in hexadecimal;
   class -1 when transformed; inventory is a list separated by `;`).
 - **Server states (`AH`)**: items `id;estado;completude;pode_entrar` separated by `|`.
@@ -84,7 +84,7 @@ Between step 7 and 8 the original client waits a little: the login tells the gam
 Every message that is not here is kept whole, as text, and does not interrupt the conversation. A message with a known prefix
 and content outside the format is a read error, which whoever reads it may turn into raw text.
 
-## 8. What remains to be specified (suggested order)
+## 8. Not yet specified
 
 Content of `GM` (actors on the map), `GDF` (object states), `As` (attributes), `Ow`, `SL` (spells), `BN`/`Im`
 (information), chat (`cM`/`BM`), entire fight (`GJ`, `GP`, `Gt`, `GTS`/`GTF`, `GA` of spell), trades (`E...`),
