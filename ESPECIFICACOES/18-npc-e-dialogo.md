@@ -7,18 +7,18 @@ balloon and the texts are in `retro_game::dialog`.
 ## 1. Who the NPC is
 
 The NPC arrives in the map's actor list (`GM`, type −4, see `11-mensagens-de-mapa.md`) with its actor number (negative),
-the cell, the figure and, in place of the name, the **NPC number**. The name is in the `npc` language (`N.d.<número>.n`),
-together with the actions it offers (`N.d.<número>.a`, with the action names in `N.a`).
+the cell, the figure and, in place of the name, the **NPC number**. The name is in the `npc` language (`N.d.<number>.n`),
+together with the actions it offers (`N.d.<number>.a`, with the action names in `N.a`).
 
 ## 2. Conversation
 
 | Message | Direction | What it says |
 |---|---|---|
-| `DC<ator>` | client | start talking to the NPC with this actor number |
-| `DCK<ator>` | server | the dialogue started |
+| `DC<actor>` | client | start talking to the NPC with this actor number |
+| `DCK<actor>` | server | the dialogue started |
 | `DCE` | server | the dialogue did not start |
-| `DQ<pergunta>[;<valor>,...]\|<resposta>;...` | server | the NPC's speech and the answers offered |
-| `DR<pergunta>\|<resposta>` | client | the chosen answer |
+| `DQ<question>[;<value>,...]\|<answer>;...` | server | the NPC's speech and the answers offered |
+| `DR<question>\|<answer>` | client | the chosen answer |
 | `DV` | client | leave the dialogue |
 | `DV` | server | the dialogue ended |
 
@@ -45,14 +45,14 @@ Each answer of the dialogue can perform a game action besides showing another qu
 
 | Action | What the game does | Status |
 |---|---|---|
-| `P<pergunta>` | shows the next question | done |
+| `P<question>` | shows the next question | done |
 | `F`, `X` | closes the dialogue (`X` is a complex action, not yet done) | done |
-| `J<ofício>[,<sucesso>[,<falha>]]` | learns the profession (§16 of `45-coleta.md`) | done |
-| `G<item>,<quantidade>` | gives (quantity above zero) or takes (below zero) items from the bag | done |
-| `K<quantia>` | adds kamas (negative takes); without enough kamas, refuses | done |
-| `T<mapa>,<célula>` | map change, like an exit (§7) | done |
-| `M<missão>` | starts the quest at the first stage, and sends `Im054;<missão>` (spec 41 §26) | done |
-| `A<missão>` | moves to the next stage when the current stage's objectives are done (spec 41 §26) | done |
+| `J<profession>[,<success>[,<failure>]]` | learns the profession (§16 of `45-coleta.md`) | done |
+| `G<item>,<quantity>` | gives (quantity above zero) or takes (below zero) items from the bag | done |
+| `K<amount>` | adds kamas (negative takes); without enough kamas, refuses | done |
+| `T<map>,<cell>` | map change, like an exit (§7) | done |
+| `M<quest>` | starts the quest at the first stage, and sends `Im054;<quest>` (spec 41 §26) | done |
+| `A<quest>` | moves to the next stage when the current stage's objectives are done (spec 41 §26) | done |
 
 Common rules:
 
@@ -84,19 +84,19 @@ actions not yet done (exchange, pets, mount) appear grayed out.
 
 | Message | Direction | What it says |
 |---|---|---|
-| `ER0\|<ator>` | client | open the NPC's shop for this actor number (exchange type 0) |
-| `ECK0\|<ator>` | server | the shop opened |
-| `ERE<motivo>` | server | did not open |
-| `EL<oferta>\|...` | server | what the NPC sells |
-| `EB<modelo>\|<quantidade>` | client | buy |
+| `ER0\|<actor>` | client | open the NPC's shop for this actor number (exchange type 0) |
+| `ECK0\|<actor>` | server | the shop opened |
+| `ERE<reason>` | server | did not open |
+| `EL<offer>\|...` | server | what the NPC sells |
+| `EB<model>\|<quantity>` | client | buy |
 | `EBK` / `EBE` | server | bought / did not buy |
-| `ES<item>\|<quantidade>` | client | sell an item from the bag |
+| `ES<item>\|<quantity>` | client | sell an item from the bag |
 | `ESK` / `ESE` | server | sold / did not sell |
 | `EV` | client and server | leave the shop / the shop closed |
 
 ### 5.3 Offers, buying and selling
 
-- An offer is `modelo;efeitos;moeda;preço;;`: the item model, the effects it comes with, the item that serves as currency
+- An offer is `model;effects;currency;price;;`: the item model, the effects it comes with, the item that serves as currency
   (empty = kamas), and the price of one.
 - Buying: the server checks the money and the load. If accepted, it sends the item (`OAKO` or `OQ`), the new sheet (`As`),
   and `EBK`.
@@ -108,7 +108,7 @@ actions not yet done (exchange, pets, mount) appear grayed out.
 ### 5.4 Shop window
 
 - With the real package, the shop is drawn by the `UI_NpcShop` template. Without the template, the reserve panel is drawn
-  instead: first the offers ("nome: preço", column "Comprar"), then the bag (column "Vender"), one unit per click.
+  instead: first the offers ("name: price", column "Comprar"), then the bag (column "Vender"), one unit per click.
 - Template layout: on the left what the NPC sells, on the right the bag. Each side is an item list viewer. The rows are
   drawn inside the viewer's box: icon, name and, on the right, the price (shop) or the quantity (bag). Row of 20 points.
 - Clicking a row chooses the item (the row is highlighted). Only one item is chosen, on one side or the other.
@@ -132,7 +132,7 @@ actions not yet done (exchange, pets, mount) appear grayed out.
 
 ## 7. Teleport by answer
 
-The action `T<mapa>,<célula>` takes the character to another map (§4).
+The action `T<map>,<cell>` takes the character to another map (§4).
 
 ### 7.1 What happens
 
