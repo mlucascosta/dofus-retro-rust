@@ -65,7 +65,7 @@ The total is the mean of the server (26 areas) and the client (36 areas).
 | World and social (friends, group, emotes, world map, guild) | partial | ignored players tab; world map zoom; the guild window covers the bar buttons |
 | Sound | done | listening check by the author |
 | Effects and particles | partial | 23 particle effects without animation |
-| Bevy shell | partial | sound and keyboard |
+| Bevy shell | partial | sound and a local map (it opens the entry screen only) |
 | Tutorial and quests through the client | partial | frames per step |
 
 Interface measures from real-pack tests: all 295 interface molds of the data pack are in use; one test clicks 313
@@ -98,4 +98,4 @@ When the lab was paused (21/12/2026), these were open, on purpose:
 ## Where the rules are written
 
 The specifications in [ESPECIFICACOES/](ESPECIFICACOES/) describe each format, message and game rule in plain words;
-the code follows them. The history of the rounds lives in the git log.
+the code follows them. The history of the increments lives in the git log.
