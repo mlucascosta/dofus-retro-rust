@@ -1,4 +1,4 @@
-# 19 — Quests (C20, third part)
+# 19 — Quests
 
 The character's quest book. Written from the behaviour of the real server and from the `quests` language file.
 Messages in `retro-protocol` (`inventory`: `QuestEntry`, `QuestStatus`), state in `retro_game::state` (`quests`,
@@ -33,9 +33,10 @@ The language does not say which objectives belong to which step: the server says
 
 ## 3. On screen
 
-The quest window opens from the bar button and asks for the list on each opening. For now it is the reserve panel: one
-line per quest (the completed ones marked); clicking a quest asks for its status and, when it arrives, the step's name, the description broken into lines and the objectives appear below
-the list, each one marked as done or to do.
+The quest window opens from the bar button and asks for the list on each opening. Without the package's template it is
+the reserve panel: one line per quest (the completed ones marked); clicking a quest asks for its status and, when it
+arrives, the step's name, the description broken into lines and the objectives appear below the list, each one marked
+as done or to do.
 
 
 ## Quest book through the package's template
@@ -53,9 +54,8 @@ With the real package the book is drawn by the template `UI_Quests` (the reserve
   letter is capitalised: "missão{~ps}" becomes "Missão".
 - There is a quest with an empty name in the language itself (the 6th); the line comes out without a name, as in the data.
 
-## 4. To check and to do
+## 4. Not checked and not done
 
-- (done) The window through the `UI_Quests` template (quest list, step list, objectives, rewards, locate button).
 - Step rewards and names of items, monsters and maps in the objectives.
 - Notices of a new quest, completed step and completed quest (information messages `Im`).
-- Proven against the fake server (two quests, one step with two objectives); against the real server, not.
+- Checked against the fake server (two quests, one step with two objectives). Not checked against the real server.
