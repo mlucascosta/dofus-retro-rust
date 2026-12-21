@@ -10,18 +10,18 @@ The server sends the professions together with the sheet, on entering the game, 
 
 | Message | What it says |
 |---|---|
-| `JS\|<ofício>;<habilidade>~a~b~c~d,...\|...` | the skills of each profession |
-| `JX\|<ofício>;<nível>;<piso>;<experiência>;<teto>;\|...` | level and experience of each profession |
-| `JN<ofício>\|<nível>` | the profession went up to this level |
-| `JO<posição>\|<opções>\|...` | options of the public workshop (not read yet) |
-| `JR<ofício>` | the profession was forgotten (not read yet) |
+| `JS\|<profession>;<skill>~a~b~c~d,...\|...` | the skills of each profession |
+| `JX\|<profession>;<level>;<floor>;<experience>;<ceiling>;\|...` | level and experience of each profession |
+| `JN<profession>\|<level>` | the profession went up to this level |
+| `JO<position>\|<options>\|...` | options of the public workshop (not read yet) |
+| `JR<profession>` | the profession was forgotten (not read yet) |
 
 The four numbers of a skill:
 
 - **Gathering**: `a` and `b` are the minimum and maximum it yields; `d`, the time it takes, in milliseconds.
 - **Crafting**: `a` is the number of ingredient slots; `b` is 0; `d`, the success chance as a percentage.
 
-`piso` and `teto` are the experience at which the level starts and at which the next one starts.
+`floor` and `ceiling` are the experience at which the level starts and at which the next one starts.
 
 ## 2. Texts
 
