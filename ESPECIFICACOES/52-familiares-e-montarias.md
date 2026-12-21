@@ -14,30 +14,30 @@ Community guide descriptions say the familiar has an interval between meals, wit
 hours; that feeding it before the minimum makes it obese, and staying beyond the maximum makes it thin; that a badly fed familiar
 loses life points and, at zero, dies; that each meal gives a fixed amount of a characteristic, up to a cap; and
 that the familiar that eats souls (those that feed on dead monsters) has no interval and does not die of hunger. This matches
-what the game does (below). The community does not describe the exact count of meals and life points; for that the
-game applies.
+what the game does (below). The community does not describe the exact count of meals and life points; for those, the
+game's own counts apply.
 
 ### 1.2 The table `familiares.txt`
 
 The importer writes `familiares.txt` (one record per line; empty lines and those beginning with `#` are skipped; a
 line that does not read refuses the whole file, with the line number). Eight fields separated by `:`:
 
-`<modelo>:<tipo>:<min>,<max>:<ganhos>:<teto>:<ganho>:<modelo morto>:<modelo da poção>`
+`<model>:<type>:<min>,<max>:<gains>:<cap>:<gain>:<dead model>:<potion model>`
 
 The importer reads the familiar table from the dump (columns `TemplateID`, `Type`, `Gap`, `StatsUp`, `Max`, `Gain`,
 `DeadTemplate`, `Epo`); a line whose type or gains do not read is left out, with a warning, and a repeated model keeps the
 first one.
 
-- `modelo`: the model of the living familiar's item.
-- `tipo`: 0 does not eat; 1 eats souls of monsters; 2 eats items of given models; 3 eats items of given types (categories).
+- `model`: the model of the living familiar's item.
+- `type`: 0 does not eat; 1 eats souls of monsters; 2 eats items of given models; 3 eats items of given types (categories).
 - `min,max`: hours of the interval between meals (only types 2 and 3 use it). If it does not read, 0 and 0 apply.
-- `ganhos`: `<efeito em hexa>|<lista>;<efeito em hexa>|<lista>...`. Types 2 and 3: the list is of decimal numbers separated
-  by `#` (item models in type 2, item types in type 3). Type 1: the list is of `<monstro>,<quantidade>` separated
+- `gains`: `<efeito em hexa>|<list>;<efeito em hexa>|<list>...`. Types 2 and 3: the list is of decimal numbers separated
+  by `#` (item models in type 2, item types in type 3). Type 1: the list is of `<monster>,<quantity>` separated
   by `#` (the number of souls of that monster that is worth one gain). Type 0: empty.
-- `teto`: the maximum value **of each characteristic** of the familiar (and, in total, the maximum weight, see 1.5).
-- `ganho`: how much one meal adds to the characteristic.
-- `modelo morto`: the item model the familiar turns into when it dies (the ghost); 0 = the item disappears.
-- `modelo da poção`: the potion item that gives the familiar the increase of 10 percent on the cap (Eupeoh); 0 = none.
+- `cap`: the maximum value **of each characteristic** of the familiar (and, in total, the maximum weight, see 1.5).
+- `gain`: how much one meal adds to the characteristic.
+- `dead model`: the item model the familiar turns into when it dies (the ghost); 0 = the item disappears.
+- `potion model`: the potion item that gives the familiar the increase of 10 percent on the cap (Eupeoh); 0 = none.
 
 The server reads `familiares.txt` from the folder of the gathering texts (`--gather`). Without the folder or without the file, there are no
 familiars (nothing changes).
@@ -55,11 +55,11 @@ in hexadecimal.
 
 ### 1.4 Feeding
 
-The client feeds by moving the food to the familiar's position (`OM<comida>|8`) with a familiar worn. The food cannot
+The client feeds by moving the food to the familiar's position (`OM<food>|8`) with a familiar worn. The food cannot
 be of type 18. Order of the game:
 
 1. The living model of the worn familiar is not in the table: nothing happens.
-2. The food is the familiar's potion item (`modelo da poção`): the familiar gets the potion (1.7); nothing is spent.
+2. The food is the familiar's potion item (`potion model`): the familiar gets the potion (1.7); nothing is spent.
 3. The food is not item 2239 and the familiar does not eat it (1.2): `Im153`.
 4. The familiar of type 2 or 3, or the food 2239: one of the food is spent (`OQ` or `OR`) and then, if it is 2239, the
    familiar recovers life (1.6); otherwise it eats (1.5). Then the client receives the updated item (`OCO`), the pods, and the sheet.
@@ -81,12 +81,12 @@ meal (the game sets 1).
 - If the last meal was exactly `min` hours ago (in milliseconds) and `c` ≥ 1, none of this applies and the familiar does not
   eat (the food was already spent).
 
-**The gain**: the characteristic of the food gets `ganho` points added, but only if the familiar's weight is still less than the cap (the
+**The gain**: the characteristic of the food gets `gain` points added, but only if the familiar's weight is still less than the cap (the
 cap, or 110 percent of it when the familiar has the potion). The weight is the sum of the values of all the item's characteristics,
 each times a factor: 2 for effect 138 (`8a`), 3 for 124 (`7c`, wisdom), 4 for 210 to 214 (`d2` to `d6`), 8
 for 178 (`b2`) and 112 (`70`), 1 for the others; the familiar's state effects (800, 806, 807, 808, 940 and the souls,
-717) do not count. If the item already has the characteristic, the new value is the old one plus `ganho`, at most the `teto`; if it does not have it,
-the characteristic is born with `ganho` (without the cut of the cap).
+717) do not count. If the item already has the characteristic, the new value is the old one plus `gain`, at most the `cap`; if it does not have it,
+the characteristic is born with `gain` (without the cut of the cap).
 
 After eating: if the life points reached 0 or less, the familiar dies (1.8). The last-food effect holds
 the food's model (hex).
@@ -107,20 +107,20 @@ set when the familiar is born from an item with the effect, so giving the potion
 - **Losing a fight** (the character loses the fight or abandons it in the fights where energy is lost) with a familiar worn: the
   familiar loses 1 life point (there is no `Im`; only the item changes). At 0, it dies.
 - **Entering the game**: for each familiar of type 2 or 3 that the character carries (worn or in the bag), that is not dead: if
-  the last meal was more than `max` hours ago, the familiar loses `floor(tempo / max)` of corpulence (the game only shows the
+  the last meal was more than `max` hours ago, the familiar loses `floor(time / max)` of corpulence (the game only shows the
   new number when `floor` is different from 0), loses 1 life point, and the time of the last meal goes to now;
   otherwise, and if it has life, `Im025`. Familiars of types 0 and 1 do not age.
-- **Dying**: life 0; if the `modelo morto` is 0 the item disappears (`OR`); otherwise the item becomes of the dead model and, if it was
+- **Dying**: life 0; if the `dead model` is 0 the item disappears (`OR`); otherwise the item becomes of the dead model and, if it was
   worn, goes to the bag (`OM`). `Im154`. The ghost is not in the table, so it does not eat nor suffer anything.
 - **Reviving**: the item goes back to the living model, life 1, corpulence 0, meals 0, last meal now.
 
 ### 1.9 Souls (type 1)
 
 On winning a fight against monsters, the type 1 familiar worn eats the souls: each defeated monster (of any
-characteristic of the list) adds 1 to the soul counter of that monster on the item (effect 717, `2cd#<monstro em hexa>#0#<contador
-em hexa>`). Then, for each characteristic `e` of the table and each pair `(monstro, quantidade)` of it with quantity ≠ 0, the
-points are `sum over all the item's souls of floor(counter / q) * ganho`, where `q` is the quantity of the monster's pair
-of that soul in characteristic `e` (0 counts as 1). The points have the cut of the `teto`. If the item already has characteristic `e`
+characteristic of the list) adds 1 to the soul counter of that monster on the item (effect 717, `2cd#<monster in hex>#0#<counter
+em hexa>`). Then, for each characteristic `e` of the table and each pair `(monster, quantity)` of it with quantity ≠ 0, the
+points are `sum over all the item's souls of floor(counter / q) * gain`, where `q` is the quantity of the monster's pair
+of that soul in characteristic `e` (0 counts as 1). The points have the cut of the `cap`. If the item already has characteristic `e`
 with a value greater than the points, it keeps the value. The characteristic now is worth the points.
 
 ### 1.10 Pending items
@@ -157,18 +157,18 @@ new starts at level 1, with 0 experience, tiredness, energy, maturity and state,
 75 and 88 are born with -1: they do not reproduce).
 
 The **generation** comes from the color (table `mount_colors`: 1 to 10; unknown color = 1). From it come:
-- maximum pods: `(100 + 50·g - 1) + (5 + 5·(g/2))·nível` (integer division in `g/2`);
+- maximum pods: `(100 + 50·g - 1) + (5 + 5·(g/2))·level` (integer division in `g/2`);
 - maximum energy: `(1000 + 100·g - 1) + (10 + 5·(g/2))`;
 - maximum maturity: `g · 1000`.
 
-**Rideable** (the `montável` field of the package): 0 if the maturity is less than the maximum, or the tiredness is 240, or it is wild;
+**Rideable** (the `rideable` field of the package): 0 if the maturity is less than the maximum, or the tiredness is 240, or it is wild;
 otherwise 1 (and a young one of size 50 becomes 100 when it is consulted). **Fertile** (field of the package): 10 if reproduction ≠ -1,
 love ≥ 7500, resistance ≥ 7500, maturity = maximum and (wild, or not wild and level ≥ 5); otherwise 0.
 
 **Characteristics** (mounting bonuses): each color gives a list of effects, each one with a rule of the level `n` (table
 `mount_colors`: integer product `n·k`, integer division `n/k`, or the product/division by a number with a comma cut to
 an integer). A color that is not in the table gives nothing. The package only shows the effects with a value greater than zero, in ascending
-order of the effect number, as `<efeito hexa>#<valor hexa>#0#0`.
+order of the effect number, as `<efeito hexa>#<value hexa>#0#0`.
 
 **Experience and level**: the mount experience table has 100 entries `T`: `T[0] = 0` and `T[k] = 125·(k+1)·(k+2) + 250`
 for `k` from 1 to 99. The floor of level `L` is `T[L-1]` and the cap is `T[L]` (that of level 100 is `T[99]` itself). When adding
@@ -176,7 +176,7 @@ experience, while it is greater than or equal to the level's cap and the level i
 
 ### 2.3 The mount package (`Re+`, `Rd`)
 
-`<número>:<cor>:<ancestrais>:,,<capacidades>:<nome>:<sexo>:<exp>,<piso>,<teto>:<nível>:<montável>:<pods máximos>:<selvagem 0/1>:<resistência>,10000:<maturidade>,<máxima>:<energia>,<máxima>:<estado>,-10000,10000:<amor>,10000:<horas de gestação>:<fecunda>:<características>:<cansaço>,240:<reprodução>,20:`
+`<number>:<color>:<ancestors>:,,<capabilities>:<name>:<sex>:<exp>,<floor>,<cap>:<level>:<rideable>:<max pods>:<wild 0/1>:<resistance>,10000:<maturity>,<maximum>:<energy>,<maximum>:<state>,-10000,10000:<love>,10000:<gestation hours>:<fertile>:<characteristics>:<tiredness>,240:<reproduction>,20:`
 
 - the capabilities are the numbers separated by `,`, or `0` when there are none;
 - the gestation hours are -1 without gestation, or the hours passed since the date plus 1.
@@ -187,12 +187,12 @@ experience, while it is greater than or equal to the level's cap and the level i
 |---|---|
 | `Rr` | mounts or dismounts (2.5) |
 | `Rx<n>` | the percentage of experience that goes to the mount: `n` stays between 0 and 90; the server answers `Rx<n>` |
-| `Rn<nome>` | renames the equipped mount; answers `Rn<nome>`; without an equipped mount nothing happens |
-| `Rd<número>` | describes mount `número` (`Rd<pacote>`); number 0 or unknown: nothing |
+| `Rn<name>` | renames the equipped mount; answers `Rn<name>`; without an equipped mount nothing happens |
+| `Rd<number>` | describes mount `number` (`Rd<package>`); number 0 or unknown: nothing |
 | `Rf` | releases (kills) the equipped mount (2.7) |
-| `Rc` | neuters the equipped mount: reproduction -1 and `Re+<pacote>`; without a mount: `ReEr` |
+| `Rc` | neuters the equipped mount: reproduction -1 and `Re+<package>`; without a mount: `ReEr` |
 
-Server: `Re+<pacote>` (equipped mount), `Re-` (none), `ReEr` (error), `Rr+`/`Rr-` (mounted or on foot).
+Server: `Re+<package>` (equipped mount), `Re-` (none), `ReEr` (error), `Rr+`/`Rr-` (mounted or on foot).
 
 ### 2.5 Mounting and dismounting
 
@@ -203,7 +203,7 @@ In the order the game checks (the first one that fails ends it, with no further 
 4. when mounting, the energy loses the cost;
 5. the mounted state inverts; if it became mounted and there is a familiar worn, the familiar goes to the bag (`OM`);
 6. if the energy ended at 0 or less: energy 0 and `Im1114`, and nothing else is sent (the state has already inverted);
-7. otherwise: `Re+<pacote>`, `Rr+` or `Rr-`, and the sheet (`As`).
+7. otherwise: `Re+<package>`, `Rr+` or `Rr-`, and the sheet (`As`).
 
 Cost by the tiredness `c`: up to 170: 4; 171 to 179: 5; 180 to 199: 6; 200 to 209: 7; 210 to 219: 8; 220 to 229: 10; 230 to 240: 12;
 above 240: 10.
@@ -217,7 +217,7 @@ If the character wins a fight while mounted, the mount receives experience. `p =
 - mount's level|`; the coefficient `k` is 0.1 for `d` from 0 to 9; 0.08 from 10 to 19; 0.06 from 20 to 29; 0.04 from 30 to 39; 0.03 from
 40 to 49; 0.02 from 50 to 59; 0.015 from 60 to 69; 0.01 from 70 onward. The mount gains `round(xp · p · k)`. If `p > 0.2`, the
 character keeps `xp - xp·(p - 0.2)` (truncated); with the percentage 0, `p = 0.2` and the character keeps all the experience.
-After the addition the client receives `Re+<pacote>`.
+After the addition the client receives `Re+<package>`.
 
 ### 2.7 Releasing the mount
 
@@ -255,9 +255,9 @@ The importer writes `cercados.txt` from the paddock table of the dump (`world_ba
 `size`, `priceBase`, `cellMount`, `cellporte`, `cellEnclos`, `sizeObj`). One line per paddock; empty lines and those
 beginning with `#` are skipped; a line that does not read refuses the whole file, with the line number:
 
-`<mapa>:<célula>:<tamanho>:<preço base>:<célula da montaria>:<porta>:<células dos objetos>:<máximo de objetos>`
+`<map>:<cell>:<size>:<base price>:<mount cell>:<door>:<object cells>:<max objects>`
 
-- `células dos objetos`: numbers separated by `;`; those that are not greater than zero are ignored;
+- `object cells`: numbers separated by `;`; those that are not greater than zero are ignored;
 - a map appears only once.
 
 The server reads `cercados.txt` from the gathering folder (`--gather`); without the file, there are no paddocks (nothing changes).
@@ -265,19 +265,18 @@ The server reads `cercados.txt` from the gathering folder (`--gather`); without 
 ### 3.3 The paddock notice (`Rp`)
 
 When the character requests the content of a map that has a paddock, the server sends, after the character's state:
-`Rp<dono>;<preço>;<tamanho>;<máximo de objetos>;;`. With no owner stored, the owner is `0` and the price is the base price. (The game
+`Rp<owner>;<price>;<size>;<max objects>;;`. With no owner stored, the owner is `0` and the price is the base price. (The game
 adds the name and the emblem of the owning guild; the guild does not exist here, so the field stays empty.)
 
 ### 3.4 What the game does and is not here (pending items)
 
-- Stable (section 5): the client opens the stable by a dialogue action, receives `ECK16|<montarias do estábulo>~<montarias
-  criando>` and works it by `Er<letra><número>`: `C` certificate to stable (the mount of the certificate, read from the effect
+- Stable (section 5): the client opens the stable by a dialogue action, receives `ECK16|<mounts in the stable>~<mounts
+  breeding>` and works it by `Er<letter><number>`: `C` certificate to stable (the mount of the certificate, read from the effect
   995, becomes the player's and the certificate disappears; full stable: `Im1105`), `c` stable to certificate (an
   item of the color's certificate is born, with the effects 995, 996 and 997 of the mount's number, owner and name), `g` stable to
   equipped (only with no equipped mount; a mount in gestation refuses; `Im1104` if it is not in the stable; answer `Re+`, `Ee-`
   and `Rx`), `p` equipped to stable (only if the mount does not carry objects: `Im1106`; dismounts first). The stable keeps up to
-  100 mounts per player (paddock without owner) or 100 in total (paddock with owner). When the exchange closes, the certificates without a
-  mount that the player takes are removed from them. The table of certificates by color is in `mount_colors`. Without the stable
+  100 mounts per player (paddock without owner) or 100 in total (paddock with owner). When the exchange closes, the certificates whose mount is missing are removed from the bag (5.4). The table of certificates by color is in `mount_colors`. Without the stable
   there is no way for the server to give an equipped mount to a player (only by code).
 - Breeding (`Ep`): putting the mount to breed, taking it out, the breeding objects (durability, maximum of objects, the
   effect of each one on love, maturity and resistance), the tiredness that rises with movement, the young one (gestation, the
@@ -294,11 +293,11 @@ adds the name and the emblem of the owning guild; the guild does not exist here,
 In the game the percentage that the character gives the mount (0 to 90) is a field of the **character**, not of the mount.
 Therefore:
 
-- the character has the field `porcentagem da montaria`, from 0 to 90, which starts at 0 and applies with or without an equipped mount;
+- the character has the field `mount percentage`, from 0 to 90, which starts at 0 and applies with or without an equipped mount;
 - `Rx<n>` records `n` (limited to 0..90) on the character, even without a mount, and answers `Rx<n>`;
 - the fight experience (2.6) uses the character's percentage; switching mounts does not change it;
 - releasing the mount (`Rf`) does not zero the percentage; only the loss of the mount by a character reset zeroes it, which does not exist here;
-- on choosing the character the game sends, before the selection sheet, `Re+<pacote>` if there is an equipped mount and then always
+- on choosing the character the game sends, before the selection sheet, `Re+<package>` if there is an equipped mount and then always
   `Rx<n>`; the server does the same;
 - storage (format 7): the character's record gains the percentage (version 3) and the mount's record no longer has it (version 2).
   In the migration from format 6, each character receives the percentage of its equipped mount, or 0 if it has none; the
@@ -311,7 +310,7 @@ Breeding (`Ep`, objects, young ones) and the purchase of the paddock are in sect
 ### 5.1 Where a mount is
 
 A mount is in one of four places: **equipped** (the character takes it), **in the stable** of a paddock, **breeding**
-(section 7) or **in the certificate** (an item of the player). The server keeps the place: equipped (`equipada`), or the
+(section 7) or **in the certificate** (an item of the player). The server keeps the place: equipped (`equipped`), or the
 paddock's map where it is in the stable; without either of these it is one of a certificate. Storage (format 8; see also section 4): the mount's record
 goes to version 3 and gains the stable's map (empty = none); version 2 is read without a stable.
 
@@ -319,35 +318,35 @@ goes to version 3 and gains the stable's map (empty = none); version 2 is read w
 
 It is an item of type 97 (the model comes from the color, table `mount_colors`). It carries three effects: `3e3` (995) with the mount's number,
 `3e4` (996) with the owner's name and `3e5` (997) with the mount's name. The item's text is, in this order,
-`3e4####<dono>,3e5####<nome>,3e3#<número em hexa>###0d0+<número>`. The mount of a certificate is the one with the number equal to the
+`3e4####<owner>,3e5####<name>,3e3#<number in hex>###0d0+<number>`. The mount of a certificate is the one with the number equal to the
 effect 995. A color without a certificate in the table: nothing happens.
 
-**Certificate won in a fight.** The certificate item that drops from a fight (`combat.rs`) brings a new mount of the model's color, at the maximum (level 100, love and resistance 10,000, energy and maturity full; `Mount::to_max`), of the player who won, and the three effects above; each certificate is its own object (`stable::win_certificate`). The other creation paths (shop, dialogue action, console) stay as in the reference: the certificate is born only with the model's text, and leaving the stable takes it out of the bag (§5, leaving the stable). The NPC exchange that creates the mount in the reference does not exist here.
+**Certificate won in a fight.** The certificate item that drops from a fight (`combat.rs`) brings a new mount of the model's color, at the maximum (level 100, love and resistance 10,000, energy and maturity full; `Mount::to_max`), of the player who won, and the three effects above; each certificate is its own object (`stable::win_certificate`). The other creation paths (shop, dialogue action, console) stay as in the reference: the certificate is born only with the model's text, and leaving the stable takes it out of the bag (§5.4, when the exchange closes). The NPC exchange that creates the mount in the reference does not exist here.
 
 ### 5.3 Opening the stable
 
 A dialogue answer with the action `S` (in the game, action 70) opens the stable. The paddock is the one on map 8743, or the one on map 8848
 when the character is on map 10332; if that paddock does not exist, nothing opens. The server answers
-`ECK16|<montarias do estábulo do jogador, sem os filhotes de tamanho 50, separadas por ;>~<montarias criando>` (the breeding list
-stays empty) and, for each young one of size 50 of the player in the stable, `Ee~<pacote>`. The exchange stays open until `EV`.
+`ECK16|<mounts of the player in the stable, without the size-50 young ones, separated by ;>~<mounts breeding>` (the breeding list
+stays empty) and, for each young one of size 50 of the player in the stable, `Ee~<package>`. The exchange stays open until `EV`.
 The game also refuses (`Im183`) whoever has 5 or more of dishonor, and checks the right to use the guild's paddock: with no honor
 or guild here, this is not implemented. The game sends the young ones half a second after the `ECK`; the server sends them right after.
 
-### 5.4 The `Er<letra><número>` packets (only with the stable open)
+### 5.4 The `Er<letter><number>` packets (only with the stable open)
 
 The paddock that counts is the one of the map the character is on, or the fixed one of section 5.3 if the map has no paddock. The stable
 is full when the player has 100 mounts in it (paddock without owner, the only case here).
 
 - `C` (certificate to stable, number = item): the item must be in the bag. Stable full: `Im1105`. The mount is the one of
   effect 995; if it does not exist, nothing. Otherwise it becomes the player's, the item disappears (`OR<item>`), the mount enters the stable
-  and `Ee+<pacote>` comes (or `Ee~` if it is a young one of size 50).
+  and `Ee+<package>` comes (or `Ee~` if it is a young one of size 50).
 - `c` (stable to certificate, number = mount): it must be in the stable; otherwise nothing. It leaves the stable, the color's
-  certificate is born (with the effects of 5.2, owner = the character) and the item comes (`OAKO`), then `Ee-<número>`.
+  certificate is born (with the effects of 5.2, owner = the character) and the item comes (`OAKO`), then `Ee-<number>`.
 - `g` (stable to equipped): mount not in the stable: `Im1104`. With an equipped mount, or a mount in gestation
-  (never happens here): `BN`. Otherwise it becomes the player's, equipped, and `Re+<pacote>`, `Ee-<número>` and `Rx<n>` come.
+  (never happens here): `BN`. Otherwise it becomes the player's, equipped, and `Re+<package>`, `Ee-<number>` and `Rx<n>` come.
 - `p` (equipped to stable, number = the equipped mount): stable full: `Im1105`. Mount with objects: `Im1106` (there are no mount objects
   here, so it never occurs). Mounted, it dismounts first (as `Rr`). Then the mount goes to the stable and
-  `Ee+<pacote>` (or `Ee~`), `Re-` and `Rx<n>` come.
+  `Ee+<package>` (or `Ee~`), `Re-` and `Rx<n>` come.
 
 On leaving the exchange (`EV`) the game answers `EV` and takes out of the bag, with `OR`, every certificate (type 97) whose mount of effect 995
 does not exist.
@@ -398,15 +397,15 @@ The 11 `R` packets are implemented: `Rd`, `Rp`, `Rf`, `Rn`, `Rr`, `Rx`, `Rc`, `R
   the leader), waiting notice (guild with up to one hour of life), `Im1103` (paddock limit: guild level ÷ 10), `Im182`
   (kamas). If it works: takes the kamas, pays the old owner into their account's bank, passes owner and guild, the price goes back to 0 (out
   of sale) and the new `Rp` notice goes to everyone on the map.
-- `Rs<preço>` (put up for sale or take down): only by the owner and only with the paddock without mounts (its own notice); `Im194` without owner, `Im195` whoever
+- `Rs<price>` (put up for sale or take down): only by the owner and only with the paddock without mounts (its own notice); `Im194` without owner, `Im195` whoever
   is not the owner. The new `Rp` notice goes to the map.
 - `Rv`: the server answers `Rv` and the sale panel closes.
-- `Ro<célula>` (take out the breeding object): without a guild the answer is empty; without the paddock right `Im193`. The object returns to
+- `Ro<cell>` (take out the breeding object): without a guild the answer is empty; without the paddock right `Im193`. The object returns to
   the inventory with the durability effect (`32c####` + durability in hexadecimal) and the server sends `GDO+` removing it from the
   cell.
-- `Rp<número>` (from the client, with `|…` tail ignored): describes a mount of the paddock like `Rd`.
-- `Ef`: with the stable open, `Efp<número>` takes the stable's mount to the paddock and `Efg<número>` brings it back; the answer
-  is `Ef+<pacote>` or `Ef-<número>`. A full paddock gives `Im1107` (the limit is the paddock's size; the stable has its own).
+- `Rp<number>` (from the client, with `|…` tail ignored): describes a mount of the paddock like `Rd`.
+- `Ef`: with the stable open, `Efp<number>` takes the stable's mount to the paddock and `Efg<number>` brings it back; the answer
+  is `Ef+<package>` or `Ef-<number>`. A full paddock gives `Im1107` (the limit is the paddock's size; the stable has its own).
 
 ### 7.2 Breeding objects
 
@@ -437,12 +436,12 @@ female disappears after the birth. The young ones are counted when opening the s
 ### 7.5 Persistence
 
 The mount keeps in the bank (mount format version 4) whether it is breeding, the date of the gestation and the partner. The state of the
-paddock (owner, guild, price, objects) has been recorded (spec 49 §13).
+paddock (owner, guild, price, objects) is kept as described in spec 49 §13.
 
 ### 7.6 Familiar resurrection
 
 `pets::resurrect_ghost` spends a resurrection item (model 8012) from the bag, brings back the living model, 1 of life, corpulence 0 and a new meal,
-and returns the object with the effects. The exchange with the NPC (P-F2) calls the rule (7.9).
+and returns the object with the effects. The exchange with the NPC (7.9) calls the rule.
 
 ### 7.7 Client
 
@@ -456,20 +455,20 @@ stable and of the paddock (`ECK16`, `Ee`, `Ef`, `Rd`, `Rv`) in `GameState::mount
 
 ### 7.9 Objects placed, mount on the map and the ghost exchange
 
-- **`OU<objeto>|<alvo>|<célula>`** (`UseItemAt`): puts a breeding object (model from the bands of `kind_of`) on the cell of the paddock of the
+- **`OU<object>|<target>|<cell>`** (`UseItemAt`): puts a breeding object (model from the bands of `kind_of`) on the cell of the paddock of the
   map. Refusals, in this order: no guild and a cell that does not take an object or is already occupied, answer `BN`; without the paddock right
-  `Im193`; paddock with all the objects `Im1107`. If it works: one object leaves the bag, `Im022;1~<modelo>`, `GDO+<célula>;<modelo>;1;<dur>;<máx>`
-  to the map. The durability comes from the object's effect `32c#<máx>#<agora>#<máx>` (in hexadecimal); the form `32c####<agora>` (the one that `Ro`
+  `Im193`; paddock with all the objects `Im1107`. If it works: one object leaves the bag, `Im022;1~<model>`, `GDO+<cell>;<model>;1;<dur>;<max>`
+  to the map. The durability comes from the object's effect `32c#<max>#<now>#<max>` (in hexadecimal); the form `32c####<now>` (the one that `Ro`
   writes) has only the now and the maximum comes from the model; without an effect the object is new and has the model's durability. Any other
   object with `OU` and a target follows the earlier use.
-- **Mount in the paddock as a map actor**: `GM|+<célula>;1;0;<número>;<nome>;-9;<7002 ou 7005 (cor 88)>^<tamanho>;<dono>;<nível>;<cor>`
-  (`breeding::pen_actor`; an empty owner shows "Sem dono"). Whoever enters the map receives them together with the other actors; `Efp` sends the
+- **Mount in the paddock as a map actor**: `GM|+<cell>;1;0;<number>;<name>;-9;<7002 or 7005 (color 88)>^<size>;<owner>;<level>;<color>`
+  (`breeding::pen_actor`; an empty owner shows "Sem owner"). Whoever enters the map receives them together with the other actors; `Efp` sends the
   `GM|+` to the paddock's map and `Efg` the `GM|-`. The cell is the paddock's starting one (`mount_cell`).
 - **Mounted mount**: the mount field of the character's actor (`Actor::set_mount`) carries the mount's color and, if it has the
   capability 9, the three colors of the character in decimal (`10,-1,-1,-1`). Mounting and dismounting sends `GM|~` to the map (whoever mounts
   too), and whoever enters mounted appears this way. Nothing is sent when the energy runs out in the exchange (`Im1114`).
 - **`Im0111;~x,y`**: the wild male that crosses and leaves the paddock (`Schedule::left`, consumed by the clock) disappears from the map (`GM|-`)
-  and the owner, if in the game, receives the notice with the map's coordinates, `Ee-<número>` and `Ef-<número>`.
+  and the owner, if in the game, receives the notice with the map's coordinates, `Ee-<number>` and `Ef-<number>`.
 - **Ghost exchange (`session/ghost.rs`)**: `ER17|<npc>` opens the window (`ECK9|<npc>`) if the NPC is on the map; `EMO+`/`EMO-` put and
   take out objects (the quantity fits what the bag has); with the ghost and a resurrection item, one of each, the NPC shows the familiar
   alive; `EK` with both in place calls `resurrect_ghost`, sends the object again (`OCO`) and closes with `EVa`; `EV` closes without changing the bag.
