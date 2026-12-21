@@ -189,7 +189,7 @@ Counting method (one line each):
 |---|---|---|---|---|---|---|
 | S1 | Login | partial | login packet handlers | 10 / 10 | 100 | no gap written down (T294, spec 40 §8c): account already connected (`AlEd`, by the ticket repository), `SERVERSTATE`, character count per server, authorised addresses that skip the password; `AlEc`, regional version, ticket expiry and blocking by address have no handler in the reference |
 | S2 | Game network and sessions | partial | packets `A` and `H` | 16 / 16 | 100 | revives only the dead by energy (the reference revives anyone in heroic mode); what the character wears goes to the map (`GM` on entry, `Oa` when wearing and removing the appearance of the object-worn mimibiote, T297, spec 41 §40); secret answer when deleting a level 20 done in T294 (format 14, spec 49 §16); gifts and eaten objects saved on 18/12 (T281, spec 49 §13) |
-| S3 | World: maps, cells, exits | done | decoded maps + exits | 32,824 / 32,975 | 99 | 101 maps without key; 50 exits without destination in the package |
+| S3 | World: maps, cells, exits | done | decoded maps + exits | 32,824 / 32,975 | 99 | T351 (21/12): every map reads and every exit lands (real-pack test); a map with no key is sent with an empty key and works, since the package is already decrypted |
 | S4 | Movement and game actions | done | packets `G` (with `GA` opened in 16 types) | 27 / 27 | 100 | prism: done (T287; `GA912` starts the type 2 fight, `CFJ`, capture); marriage: done (T285; priest's action `W`, spouses held, divorce `D`; the reference game has no wedding ring); cell actions: no table in the package (the rules come in through `CellActions`, spec 41 §35) |
 | S5 | Characters, classes, XP | done | line capabilities | 5 / 5 | 100 | initiative in the fight (T297, spec 41 §40): the turn order comes from each fighter's initiative, with the teams alternating; base life 50 against 55 in the sheet load, we keep 50 (spec 41 §36) |
 | S5b | Chat | done | packets `B` and `c` | 8 / 8 | 100 | channels saved since T282; subscription, prison and map channel plan without channel (no data); repeated text (the game does not block it); Incarnam channel area by table (today a map range) |
@@ -246,7 +246,7 @@ Same method as the 17/12 measurement (one line each, done ÷ reference unit, sim
 |---|---|---|---|---|
 | S1 | Login | 100 | 100 | 10 of 10 (T294: account already connected `AlEd`, `SERVERSTATE`, character count per server and authorised addresses without password, spec 40 §8c; before, 7 of 10 at T282) |
 | S2 | Network and sessions | 100 | 94 | 15 of 16 (T294: secret answer when deleting level 20, format 14; T297: worn accessories on the map, `Oa`): missing reviving beyond the dead by energy (the reference revives anyone in heroic mode) |
-| S3 | World | 99 | 99 | 101 maps without key, 50 exits without destination |
+| S3 | World | 99 | 99 | no gap left in maps and exits (T351, 21/12) |
 | S4 | Movement and actions | 100 | 96 | 26 of 27: `GA912` starts the fight against the prism (T287), whole marriage (T281, T285), cell actions without table in the package |
 | S5 | Character | 100 | 96 | T297: initiative decides the turn order (spec 41 §40); base life 50 against 55 left over |
 | S5b | Chat | 100 | 94 | channels saved (T282); missing the channel area by map range (no table) |
@@ -318,7 +318,7 @@ Same strict rule as T274 (one line each, simple average; **does not count** subs
 |---|---|---|---|---|
 | S1 | Login | 100 | 100 | 10 of 10 (T294) |
 | S2 | Network and sessions | 94 | 100 | 16 of 16 (T299): `AR` revives any character of the account that is not playing, as the reference does |
-| S3 | World | 99 | 99 | 101 maps without key and 50 exits without destination in the package |
+| S3 | World | 99 | 99 | no gap left in maps and exits (T351, 21/12) |
 | S4 | Movement and actions | 96 | 96 | 26 of 27: cell actions without table in the package |
 | S5 | Character | 96 | 97 | base life 50 against 55; full morph done (T301, spell list and characteristics) but only in memory and without the dungeon fight-end rule |
 | S5b | Chat | 94 | 94 | channel area by map range (no table) |

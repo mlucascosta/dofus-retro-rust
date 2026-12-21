@@ -591,4 +591,20 @@ mod tests {
         assert!(MapIndex::from_pack(&dir, &keys).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn the_real_pack_opens_every_map_and_keeps_every_exit() {
+        // Every map of the pack reads into a grid, and every exit lands on a map and a cell that exist (spec 41).
+        let Some(pack) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+        let pack = Path::new(&pack);
+        let exits = pack.join("servidor").join("saidas.txt");
+        if !exits.exists() {
+            return;
+        }
+        let index = load_with_exits(Some(pack), None, Some(&exits), (7411, 311)).expect("the world loads");
+        assert!(index.len() > 9000, "the pack has its maps");
+        assert_eq!(index.discarded_exits(), 0, "no exit lands on a missing cell");
+        let unreadable: Vec<u32> = index.maps.keys().copied().filter(|&m| index.grid(m).is_none()).collect();
+        assert!(unreadable.is_empty(), "maps with no grid: {unreadable:?}");
+    }
 }
