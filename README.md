@@ -67,20 +67,20 @@ The lab is paused as a working study, not a finished game (21/12/2026). Left ope
 
 ### How the lab works
 
-The port goes in small rounds, one feature at a time:
+The port goes in small increments, one feature at a time:
 
-1. **Read the reference.** Each round starts from the behaviour of the original client and server, written down
+1. **Read the reference.** Each increment starts from the behaviour of the original client and server, written down
    first as a specification in plain words.
 2. **Write the code and its test.** An AI coding agent writes the Rust code and a test that proves the behaviour,
-   each round in its own git worktree and branch.
-3. **Check before it enters.** A script builds the round, runs the tests and the lints of the crates it touched,
+   each increment in its own git worktree and branch.
+3. **Check before it enters.** A script builds the increment, runs the tests and the lints of the crates it touched,
    and a name guard refuses any proper name of the game in code, comments or tests. The author (with a reviewing
-   agent) reads the test changes of every round: a test may not be loosened, deleted or renamed to pass.
+   agent) reads the test changes of every increment: a test may not be loosened, deleted or renamed to pass.
 4. **Test against real data.** Tests that need game data read the author's own data pack from outside the
    repository and skip when it is absent, so the repository stays free of game files.
 5. **Play it.** Unattended runs drive the real client with scripts (walking every region, dungeons, quests) and
-   record frames; the author plays and reports what looks or sounds wrong, and those reports become rounds.
-6. **Count honestly.** After each round, [PORTE.md](PORTE.md) is updated by the strict counting above.
+   record frames; the author plays and reports what looks or sounds wrong, and those reports become increments.
+6. **Count honestly.** After each increment, [PORTE.md](PORTE.md) is updated by the strict counting above.
 
 ## Crates
 
@@ -96,6 +96,8 @@ The port goes in small rounds, one feature at a time:
 | `crates/login-server` | Login server: accounts, server list, queue |
 | `crates/game-server` | Game server: characters, maps, NPCs, shops, trades, parties, fights (spells, effects, formulas, monster AI), jobs |
 | `crates/server` | Both servers in one binary, with end-to-end tests |
+| `crates/importer` | Reads the game database dump and writes the server tables into the embedded database |
+| `crates/store` | Embedded database used by the servers (accounts, characters, bans, friends, items; spec 49) |
 | `shells/bevy` | First step of a Bevy shell (outside the default workspace members) |
 
 ## Build and test
@@ -160,7 +162,7 @@ retro-converter completeness <pack>
 The core (`retro-game`) knows nothing about windows; the scene is the only contract with whoever draws it
 (`ESPECIFICACOES/13-cena-e-desenho.md`). The light shell (`crates/client`) draws with the core's software
 compositor. The Bevy shell (`shells/bevy`, `ESPECIFICACOES/33-casca-bevy.md`) shows the core's frame as a
-full-screen sprite; it has no input or sound yet.
+full-screen sprite; it takes keyboard and mouse input but plays no sound yet.
 
 ## License
 
