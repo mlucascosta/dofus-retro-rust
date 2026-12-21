@@ -305,3 +305,16 @@ next object number.
 
 **Checked by tests:** the certificate date (year, month from 0, day, hour), only for type 24, and the order of the
 incarnation weapon text.
+
+## 12b. Mimibiote: one object's look on another
+
+- **The mimibiote (model 4)** puts the look of one piece of equipment on another of the same kind. Only hats (type 16),
+  capes (17), backpacks (81), shields (82) and weapons (a model with a weapon sheet) take a look.
+- **Where the look is kept.** The host carries effect `969` with the text `<number>;<model>` in hexadecimal: `model` is
+  the model the host now looks like, `number` names the object that gave its look.
+- **The eaten object** is kept by the server under that number, with its model and its own effect text, so it can be
+  given back once, unchanged. Numbers start at `0x40000000`, far from the numbers of real objects; after a restart the
+  next number goes past the highest one written. A number the table does not know gives back a new object of the model.
+- **Taking the look off** removes effect `969` from the host and gives the eaten object back.
+- **Saving.** The eaten objects are written to the `eaten` table of the store (spec 49 §13), only the rows that changed.
+
