@@ -8,11 +8,11 @@ language file and from the figures' animations. Messages in `retro-protocol`, st
 
 | Message | Direction | What it says |
 |---|---|---|
-| `eL<máscara>\|<resto>` | server | the emotes the character knows: emote *n* is bit *n − 1* of the mask |
+| `eL<mask>\|<rest>` | server | the emotes the character knows: emote *n* is bit *n − 1* of the mask |
 | `eU<emote>` | client | performs the emote |
-| `eUK<ator>\|<emote>` | server | this actor performs the emote (everyone on the map receives it); 0 = undoes the pose it was holding |
-| `eD<direção>` | client | turns the character (0 to 7) |
-| `eD<ator>\|<direção>` | server | this actor turned |
+| `eUK<actor>\|<emote>` | server | this actor performs the emote (everyone on the map receives it); 0 = undoes the pose it was holding |
+| `eD<direction>` | client | turns the character (0 to 7) |
+| `eD<actor>\|<direction>` | server | this actor turned |
 
 - Outside a fight only; the server ignores the request in a fight and an emote the character does not know.
 - Sitting and lying down are held poses: asking again gets up (the server sends `eUK` with 0).
