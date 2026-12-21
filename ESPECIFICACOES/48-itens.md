@@ -58,7 +58,7 @@ condition as not satisfied.
 Shortcuts that apply to the whole text, checked in this order by the presence of the letters: `BI` (the item is not equippable):
 never true; `Sc` (the item only works by script): always true; `Pg` (alignment gifts): never true.
 
-Variables an item uses (the ones this iteration knows):
+Variables an item uses (the ones this step knows):
 
 | Letters | Value |
 |---|---|
@@ -101,9 +101,9 @@ repository only keeps the format.
 1. Conditions that need state that does not exist yet (§3).
 2. Whether removing an item whose condition has stopped being true should be refused: the game does it, but it is a side effect; it stays as in the game.
 3. The set text in the object list (the `OS` window is in §7).
-4. Class items (sets 81 to 92: spell bonus) and those of the obvijevans, pets and mounts: outside this iteration.
+4. Class items (sets 81 to 92: spell bonus) and those of the obvijevans, pets and mounts: outside this step.
 5. Forgemagic (runes): in §8; pending items at its end.
-6. Divergence with the community: no source was found to check the order of the rules of §2.
+6. Divergence with the community: no source was found not yet checked the order of the rules of §2.
 
 ## 7. Set window (`OS`)
 
@@ -162,7 +162,7 @@ wrap-around; negative becomes 0). For the rune of weight `P` and bonus `B` (the 
 **Results.** Critical success (0): 1 rune comes out of the window; the object gains `B` in the characteristic (creates it if it did not have it); XP
 `xpfm(nível do objeto, floor(P))` times the trade rate; the well does not change; the new object has a new number. Neutral (1):
 same XP; if the object only has this characteristic (or none) it "cancels" (it neither loses nor gains), otherwise it loses points of
-other characteristics (loop below) and gains `B`; message `Im0194`. Failure (2): loses points by the same loop, without gaining
+other characteristics and gains `B`; message `Im0194`. Failure (2): loses points by the same loop, without gaining
 nor XP; message `Im0117`.
 - Well: `puit` of the object; `perda = P`; if `puit > 0`: `puit = round(puit - perda)`; if `puit < 0`: `perda = -puit`, `puit = 0`;
   if `puit > 0` still: `puit = round(puit - perda)` again (the game subtracts twice). Attention: when the well covers
@@ -229,7 +229,7 @@ A model without effects gives an empty text.
 **Stacking.** The new object enters the bag and joins an object in the bag (not worn) with the same model and the same
 effects text; otherwise it stays as a new object. The game compares the drawn characteristics, which gives the same result.
 
-**Out of this iteration (pending items).** The types that the game treats separately keep the model's base text, without a draw:
+**Out of this step (pending items).** The types that the game treats separately keep the model's base text, without a draw:
 mascot (18), mount certificate (97), kennel certificate (77), soul stone (83 and 85), creation object (93),
 living object (113), incarnation weapons, IA certificates 110 to 121 and quest items of type 24; the "mimibiote". The spells
 of class items (sets 81 to 92) also keep the model's text, without a draw, including in the perfect option.
@@ -264,6 +264,6 @@ server clock mixed with the next object number.
   `3c2#3c2#0#1` (level 1), enters after the effects that stay (weapon and resistance) and before the
   drawn characteristics. The reference also keeps a second counter (1000, without text): it has no text, it does not enter.
 - **Who calls it:** `Inventories::create`, the single creation function (§10), passes the model and the clock.
-- **Stays out:** soul stone. The mount certificate won in combat received its own mount in T294 (spec 52 §5.2); the object actions table runs in `OU` since T286 (spec 46 §33).
+- **Stays out:** soul stone. The mount certificate won in combat received its own mount (spec 52 §5.2); the object actions table runs in `OU` (spec 46 §33).
 - **Tests:** certificate date (year, month from 0, day, hour), only type 24, and the order of the incarnation weapon text.
 

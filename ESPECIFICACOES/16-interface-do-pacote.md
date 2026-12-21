@@ -6,7 +6,7 @@ original program is reproduced. Implementation: `retro_game::template` (drawing 
 `retro_game::ui` (screens), `retro_game::windows` (game windows), `retro_game::effects` (spell effects).
 Data format: `10-interface-e-leiautes.md`.
 
-Author's criterion (19/11/2026): with the real package, the screen must come out equal to the original client's. The **reserve**
+Criterion: with the real package, the screen must come out equal to the original client's. The **reserve**
 (flat panels, embedded font) exists only for tests and to run without a package.
 
 ## 1. How a screen is drawn
@@ -32,7 +32,7 @@ Library components:
 | circular clock | the skin `background` at the component's size |
 | container, loader | nothing; the game puts centered pieces (spell icon, figure) |
 
-**Known differences** (the author checks): the text uses the embedded 8 × 8 font (the program's fonts are not in the
+**Known differences** (not yet checked against the original): the text uses the embedded 8 × 8 font (the program's fonts are not in the
 package); rounded corners and window gradients are not drawn; the rotation/tilt (`giro`) of the placements is not
 applied (only scale and mirror); components that the code shows/hides when the screen opens appear as in the template's
 first frame, unless they are hidden by the role table.
@@ -52,10 +52,10 @@ also nested (`_hHeart/texto_editavel#0`).
 | nickname | `UI_ChooseNickName` | nickname `TextInput#0`, confirm `_btnOk`, cancel `_btnCancel` |
 | queue | `UI_WaitingQueue` | text `Label#12`, leave `_btnLeaveQueue` |
 | game | `UI_Banner` | speech `_txtConsole`, chat `_cChat/ChatArea#0`, life `_hHeart/texto_editavel#0`, AP `_pvAP/texto_editavel#0`, MP `_pvMP/texto_editavel#0`, clock `CircleChrono#0`, pass/ready `_btnNextTurn`, give up `_btnGiveUp`, windows `_btnStatsJob`, `_btnSpells`, `_btnInventory`, `_btnQuests`, `_btnMap`, `_btnFriends`, spell bar `_msShortcuts/_ctr1`..`_ctr14` |
-| fight | `UI_Timeline` + `TimelineItem` entries and `TimelinePointer` arrow | position of the entries **to check** (the original puts them by code): from right to left, 32 px each, at y = 392 |
+| fight | `UI_Timeline` + `TimelineItem` entries and `TimelinePointer` arrow | position of the entries **not yet checked** (the original puts them by code): from right to left, 32 px each, at y = 392 |
 
-Checked on the 341 real templates (structure, 19/11/2026, test `real_templates` with `DOFUS_RETRO_DADOS`): all the
-roles find a component. **To check by the author**: whether each role is the right component (for example, whether `Label#12`
+Checked on the 341 real templates: all the
+roles find a component. **Not yet checked**: whether each role is the right component (for example, whether `Label#12`
 is the queue position line, whether `GAPILoader#1` is the card's large figure).
 
 A role the template does not have stays in the reserve, in the same place as before. With cards (servers, characters), the list
@@ -82,11 +82,11 @@ of the reserve disappears.
 
 `GA;300;<lançador>;<feitiço>,<célula>,<animação>,<nível>,...`: the animation number opens `feiticos/<animação>` (sheet and
 `efeito.json`). The effect plays once, by the clock, with the sheet's events (sound; `fim`/`remover` end it), at most
-5 s. Place (to check): `linha_do_tempo` and `particulas` on the target cell; `orientado` on the target cell, or on the caster's when
+5 s. Place (not yet checked): `linha_do_tempo` and `particulas` on the target cell; `orientado` on the target cell, or on the caster's when
 it only receives the origin, turned toward the target in the nearest quarter-turn when it receives an angle. The particles
 (clips created by code) are not executed: only the root animation.
 
-Particles (24/11/2026, first executor; `retro_game::particles`, used by `retro_game::effects`): for an effect
+Particles: for an effect
 `particulas` with `clipes_criados`, each name becomes the sheet's animation of the same name (one copy per clip, three copies
 each), emitted on the target cell, with direction drawn from a fixed seed of the effect (the animation number). Each particle
 moves in a straight line, each frame, and vanishes at the end of its life; the effect only leaves the scene when the root has ended and no
@@ -100,9 +100,9 @@ destination of the particles; emission over time (here it is only at the start).
 `client --shot <pasta> --map 6825 --fight --efeito 2012 --time 1000 --only feitico` (effect 2012: smoke created by
 code; `--time` is mandatory, because the effect's start is `tempo − 250 ms` and with 0 the effect would stay on frame 0).
 On the frame, the difference from the default shows in the target cell's area; the smoke is still barely visible
-and needs the author's eye.
+and needs a visual check against the original.
 
-Root of a single frame (23/11/2026): more than half of the effect files (151 of 273) have the main timeline with a
+Root of a single frame: more than half of the effect files (151 of 273) have the main timeline with a
 single frame; what animates are the clips placed on it, which in Flash have their own timeline and keep
 playing. The converter now draws this root by the time of the inner pieces (the largest number of frames among the placed
 clips, also looking at the clips inside them, with a cap of 240), and the `efeito.json` carries this duration. In the game nothing
@@ -121,7 +121,7 @@ The turn queue in the lower-right corner, over the map. The `UI_Timeline` templa
   that grows from bottom to top in the proportion life ÷ maximum life, in the team's color (red for the first,
   blue for the second).
 - The pointer (`TimelinePointer`, with the arrow on top) stays behind the portrait of whoever is playing, framing it.
-- To check and to do: summons (the original puts them smaller, at 80%, two points lower, linked to the owner by their own
+- Not yet checked: summons (the original puts them smaller, at 80%, two points lower, linked to the owner by their own
   background); the pointer sliding from one portrait to another; clicking a portrait opening the fighter's sheet; hovering the mouse
   highlighting the fighter on the map; scrolling when the queue does not fit.
 
@@ -131,7 +131,7 @@ The challenges (`Gd<desafio>;…`, and `GdOK`/`GdKO` when they are decided) appe
 `UI_FightChallenge` only brings the open and close button (at 9.5, 49); below it, a column with one icon per challenge,
 the first 15 points below the button and the next ones at each icon height plus 6. The icon comes from the challenges language
 (`fightChallenge`: name, what it asks and the icon number) and from the art `clips/challenges/<número>` (40 × 41), converted
-in this round; over it, when the challenge is decided, the mark `ChallengeOK` (fulfilled) or `ChallengeKO` (lost). Without a
+in this step; over it, when the challenge is decided, the mark `ChallengeOK` (fulfilled) or `ChallengeKO` (lost). Without a
 challenge, nothing appears.
 
 The challenge sheet: with the pointer over an icon of the column, a sheet drawn by code opens beside it, with the
@@ -151,7 +151,7 @@ by the model number), the life, the AP and the MP, and one lasting effect per li
 inside the screen. The pointer arrives as its own event of the window (moving the
 mouse without pressing).
 
-To check and to do: the exact drawing of the original's sheet (colors, font, position), the status icons.
+Not yet checked: the exact drawing of the original's sheet (colors, font, position), the status icons.
 
 ## 5. Frames for the author (`client --shot`)
 
@@ -212,8 +212,8 @@ Initial state and filled texts (checked by the frames): entry, servers, characte
 game bar. `client --shot` also records `tela-servidores.png`, `tela-criacao.png`, `tela-apelido.png` and
 `tela-fila.png`.
 
-To check: the creation's class selector (carousel with the illustrations) and the color selector are not from the
-package yet; the reserve list applies. The server illustrations have been in the package since 23/11 (601, 612, 613 and 614; 616 has no art in the client). The PvP and mount buttons on the bar appear by character level (today they stay hidden). The strip
+Not yet checked: the creation's class selector (carousel with the illustrations) and the color selector are not from the
+package yet; the reserve list applies. The server illustrations have been in the package (601, 612, 613 and 614; 616 has no art in the client). The PvP and mount buttons on the bar appear by character level (today they stay hidden). The strip
 of the entry's eggs depends on the news; the spell effect whose root animation has a single frame needs the executor
 of the inner parts (not done).
 
@@ -235,8 +235,8 @@ Synthetic package with its own art and templates in the converter's format (`ret
 (stretched skin, centered icon, rectangle color by the transform, text in the style color), roles, clicks, nickname,
 queue, delete, game bar, effects (`retro-game/tests/pack_ui.rs`, `shot.rs`; `client/tests/headless_fight.rs` uses the
 package's bar to choose the spell and get ready and checks the drawn effect). Against the real templates: only the
-structure (`real_templates.rs`). The real art was opened on the author's Mac on 20/11/2026 (§6); the point-by-point equality
-with the original remains the author's check.
+structure (`real_templates.rs`). The real art was opened on the development machine (§6); the point-by-point equality
+with the original remains the check against the original.
 
 ## 8. Chat, menu, options, shortcuts and door code (`retro_game::menus`, 17/12/2026)
 
@@ -257,7 +257,7 @@ of the menu, the chat line notice, the icon of filter 0 and the line of the effe
   The tips come from `MAIN_MENU_*`.
 - **Options**: three tabs (general, audio, display; texts of `OPTIONS_*`) and 33 check options (`OPTION_DEFS`), with scrolling;
   those of number or choice (`DISPLAYSTYLE`, `POINTS_STYLE`, `CREATURESMODE`, `MOVABLEBARSIZE`, quality, cache) are
-  left for later. **To check**: the tab of each option and the initial value (the template gives the places and the language gives the names).
+  left for later. **Not yet checked**: the tab of each option and the initial value (the template gives the places and the language gives the names).
 - **Shortcuts**: the `shortcuts` language (typed in `retro_data::typed_lang::Shortcuts`: 77 actions, 8 groups, 9 keyboard types, 617 keys) groups the list by the group's position; clicking a key asks for another
   (Esc gives up; a key of another action is refused with `SHORTCUT_ALREADY_IN_USE`, otherwise it becomes the shortcut, with `Ctrl+` and `Shift+` in the name); the defaults button and the
   choice of keyboard ask first (`SHORTCUTS_RESET_TO_DEFAULT`) and only change after yes.
@@ -291,7 +291,7 @@ Test: `retro-game/tests/menu_ui.rs` (real package; checks the texts of the drawi
 
 `retro_game::items_ui::ItemsUi` (field `Ui::items`, `Ui::toggle_items`) draws by `template::draw` and connects to the client's state
 (bag, worn items, item effects, lang) the screens below; a click goes back to the state model and becomes a request
-(`MoveItem`, `UseItem`). Which controls are which was read from the package's names and **the author still has to check**.
+(`MoveItem`, `UseItem`). Which controls are which was read from the package's names and **not yet checked against the original**.
 
 - **Sheet** (`UI_ItemViewer`, and the templates `ItemViewerLite` and `ItemViewerBigLite` as window variants): name, type, level,
   description, icon, action button (equip, unequip, use, through the `InventoryPanel`), three tabs. Effects: the panel
@@ -312,7 +312,7 @@ Test: `retro-game/tests/menu_ui.rs` (real package; checks the texts of the drawi
   (one of the pieces), deleting empties the place. **Saving is still missing** (today the sets are only in the client's memory).
 - **Item found notice** (`UI_ItemFound`): appears 4 s after `OAKO`.
 
-Also in this round: the `Ui` draws the shortcut line with the `UI_ShortcutsItem` template (description and the two keys on the buttons), the
+Also in this step: the `Ui` draws the shortcut line with the `UI_ShortcutsItem` template (description and the two keys on the buttons), the
 frames of the shortcut bar (`UI_ShortcutsPanelContainer*`, highlight on the last used) and the door code cells
 (`UI_KeyCode*`, cursor and last symbol). Tests: `retro-game/tests/items_ui.rs` (real package; drawing list, with no window and no
 image). **Missing:** `UI_Gifts` and `UI_GiftsSprite`, `UI_ChooseItemSkin`, `LivingItemsViewer`, `BuffViewer`, the selectors and the
@@ -322,7 +322,7 @@ image). **Missing:** `UI_Gifts` and `UI_GiftsSprite`, `UI_ChooseItemSkin`, `Livi
 
 `retro_game::window_ui::WindowUi` (field `Ui::panels`, `Ui::toggle_panel`) draws by `template::draw` and connects to the client's state
 the screens below; a click goes back to the state model and becomes a request. Which controls are which was read from the package's names and
-**the author still has to check**. The screens the server opens (house, stable, mount description, enclosure sale, end of exchange)
+**not yet checked against the original**. The screens the server opens (house, stable, mount description, enclosure sale, end of exchange)
 open and close by `WindowUi::message`; the others, by `toggle_panel`.
 
 - **Crafters** (`UI_CrafterList`, line `CraferListItem`, `UI_CrafterCard`): the lines of the book (`EJ`, kept in `GameState::book`)
@@ -355,7 +355,7 @@ content of the collector's chest, the real crest color selector (today the click
 
 The template `UI_Conquest` (742 × 432, the brown window at 492,28) has the controls `_btnTabStats`, `_btnTabZones`,
 `_btnTabJoin`, `_btnClose`, `_lblTitle` and `_ctrAlignment`; the labels inside have meaningless byte names, so only the
-ones with a readable name go in. What each control does was read from the names and **the author still has to check**. The model
+ones with a readable name go in. What each control does was read from the names and **not yet checked against the original**. The model
 (`ConquestWindow`) has three tabs: statistics (side, rank, honor, dishonor and wings, from the `As` sheet), zones (share of the world and
 of the area, and bonuses: `Cb`, `CB`; the map `CW` is kept) and join (prism state, `CIJ`). Opening a tab asks the server
 what it shows (`ConquestWindow::questions`); the client's state keeps the side (`ZS`, `ZC`), the cost of the wings (`GIP`) and the
@@ -391,7 +391,7 @@ Models tied to the client's state: guild invitation (`gJ`) and group (`PI`) beco
 knowledge base requires all the words; the tabs of the `Temporis`; the open document (`dCK`, `dV`, `GameState::document`) with
 page and closing (`DocumentClose`); and the table of the banner's icons and of the window each one opens. 23 main windows have their
 named controls checked against the package (`SCREENS`). Texts in `texts.rs` (pt-BR). Drawing still has to be connected in the `Ui`, and the packages
-the server does not send (cards, Temporis). Test: `retro-game/tests/extra_panels.rs`.
+The server does not send (cards, Temporis). Test: `retro-game/tests/extra_panels.rs`.
 
 ## 12. Travel, shops and world (`retro_game::travel_ui`, 18/12/2026)
 
@@ -405,7 +405,7 @@ The `Ui` draws 25 templates by `template::draw`, in the field `Ui::travel`, in t
 - **Group** (`UI_Party`, `UI_PartyItem`, `UI_PartyItemInfo`): one item per member, leader first, face by the sprite and colors, life bar; the open and close button folds the strip; the leave button sends `PartyLeave`. The invitation still goes through the reserve panel.
 - **World explorer** (`UI_MapExplorer`, `Flag`, `Rectangle`, `SelectRectangle`): rectangles of 40 by 23 px around the character's map (`WorldMap::around`), flag on the current map, a click chooses the map and shows sub-area, area and coordinates; centering returns to the current map. No zoom or dragging. `Emotes` opens the `Smileys` template (the package has no `UI_Emotes`).
 
-The two variants `UI_BigStoreBuy_TripleFramerate` and `UI_PayZoneIcon_TripleFramerate` have no drawing of their own. Which controls are which was read from the package's names and is **to be checked by the author**. Test: `retro-game/tests/travel_ui.rs`.
+The two variants `UI_BigStoreBuy_TripleFramerate` and `UI_PayZoneIcon_TripleFramerate` have no drawing of their own. Which controls are which was read from the package's names and is not yet checked against the original. Test: `retro-game/tests/travel_ui.rs`.
 
 ## 13. Questions, popups, banner, cards, help and documents (`retro_game::help_ui`, 18/12/2026)
 
@@ -418,17 +418,17 @@ The `Ui` draws 78 templates by `template::draw`, in the field `Ui::help`, over t
 - **Documents**: `documentos/pt_<número>_*.json`, read once; the type chooses `UI_DocumentBook`, `Parchment`, `RoadSignLeft` or `RoadSignRight`; the book shows two pages at a time, with title and numbers, and the buttons turn the page; closing sends `DocumentClose`.
 - **Temporis, tutorial, cinematic, cards and mission**: tabs of the `Temporis` (`TemporisTab`) and time counters at zero; stopping the tutorial and skipping the cinematic close it; the card collection (`UI_CardsCollection`, background and highlight of the houses), the recycling and the upgrade open and close, with the counts at zero until the server sends the collection; the mission panel (`Screen::Tracker`) draws the first mission in progress with the account marks, repeatable and balloon (read from `QuestEntry::rest` and `QuestStatus::rest`) and the step and objective lines.
 
-Which controls are which was read from the package's names and is **to be checked by the author**, as is the size of the question frame (the original fits it to the content) and the position of the banner's frame marks. Test: `retro-game/tests/help_ui.rs`.
+Which controls are which was read from the package's names and is not yet checked against the original, as is the size of the question frame (the original fits it to the content) and the position of the banner's frame marks. Test: `retro-game/tests/help_ui.rs`.
 
 ## 14. Fight result, options, fights, conquest and the rest of the templates (`retro_game::result_ui` and `rest_ui`, 18/12/2026)
 
 `result_ui` (field `Ui::results`) draws, by the package's templates and the client's state, the end-of-fight screen (`UI_GameResult*`, winners and losers with level, bar and XP gain, kamas, items, guild and mount; in the alignment fight, honor and grade; challenges fulfilled and duration), the light version, the defeat screen (`UI_GameOver`, one click closes it), the fight options bar (five buttons from the leader at placement and two from the client afterwards; each face is the "up" or "down" template of the state in `FightsState`; `_TripleFramerate` variants with `set_triple_framerate`), the list and details of the map's fights (`FightList`, `FightDetails`, `JoinFight`) and the conquest window (tabs, wings, honor). The two sets of bar buttons share the same place: the click is read by the fight's phase.
 
-`rest_ui` (field `Ui::rest`) draws the 46 remaining screens: the parts of the entry (servers, migration, waiting, gifts), the item tools (skin, selector, summoner, utility, mimibiote, feed, reward), the spell and boost cards, the buffs and the effects of a fighter, and the loose HUD pieces. The fixed texts live in `texts::rest_label`; the rest comes from the state. Screens that follow the game (map information, challenge menu, buffs, dialogue frame) open and close by `sync`. The controls were read by the names in the package and are **to be checked by the author**. Data tests in `tests/result_ui.rs` and `tests/rest_ui.rs`; the latter fails if any template of the families is not called by a module.
+`rest_ui` (field `Ui::rest`) draws the 46 remaining screens: the parts of the entry (servers, migration, waiting, gifts), the item tools (skin, selector, summoner, utility, mimibiote, feed, reward), the spell and boost cards, the buffs and the effects of a fighter, and the loose HUD pieces. The fixed texts live in `texts::rest_label`; the rest comes from the state. Screens that follow the game (map information, challenge menu, buffs, dialogue frame) open and close by `sync`. The controls were read by the names in the package and are not yet checked against the original. Data tests in `tests/result_ui.rs` and `tests/rest_ui.rs`; the latter fails if any template of the families is not called by a module.
 
 ## 15. Keys that open the screens (`retro_game::shortcut_keys`, T296, 18/12/2026)
 
-Each screen drawn since T275 opens by a key, by the same state models the click uses (`Ui::toggle`,
+Each screen drawn opens by a key, by the same state models the click uses (`Ui::toggle`,
 `toggle_menu`, `toggle_items`, `toggle_help`, `toggle_results`, `toggle_rest`, `toggle_travel`, `toggle_panel`), gathered in
 `Ui::toggle_target` and `Ui::shortcut`. With no window: the key is data (`KeyPress`: code, Ctrl, Shift, Alt) and the test checks
 key -> screen opened.
@@ -463,7 +463,7 @@ key -> screen opened.
   that another slot already has.
 - **Client store (`retro_game::client_store`).** The server does not know the equipment sets nor the custom keys:
   the client keeps them, by character number, in JSON (`Ui::load_store`, `Ui::sync_store`); the `App`
-  reads and writes the file (`App::use_store`; `main` uses `~/.retro-client/client-store.json`). Switching character brings
+  reads and writes the file (`App::use_store`; `main` uses the client's local store file). Switching character brings
   only the character's own.
 - **Guild, tabs.** Tab 1 (bonuses): remaining points and the four lines `k`, `o`, `p`, `x`; the action on the chosen line
   spends a point (`gB<letra>`) and only counts with points. Tab 2 (collectors): withdraws (`gF<id>`). Tab 3 (enclosures, `gIE`):

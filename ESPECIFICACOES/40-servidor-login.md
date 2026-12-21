@@ -14,7 +14,7 @@ There is no real server code here.
 ## 2. What it does not do yet (S1 has the 10 handlers; gaps)
 
 - Real waiting queue: the reference also always answers `Af0|0|0|1|-1`; the login does the same (spec 40 §8b).
-- Account already connected (`AlEd`): done in T294 (spec 40 §8c). `AlEc` has no cause in the login reference.
+- Account already connected (`AlEd`): done (spec 40 §8c). `AlEc` has no cause in the login reference.
 - The chosen nickname and the secret questions are kept only in the login's memory (the record has no column for them); the ban is read from the database on startup.
 - Account database: the accounts live in the embedded database (spec 49, table `account`). They come in through `--import-text` (once, from the old text) or through `Store::put_accounts`.
 - Regional version (`AV`), ticket expiry and address blocking (VPN): no handler in the login reference.
@@ -48,7 +48,7 @@ wrong key can give garbage; what counts is the final comparison.
 
 ## 6. Configuration files
 
-- `--store ARQUIVO` (required): the embedded database from which the login reads the accounts (spec 49). Before (until 27/11) it was
+- `--store ARQUIVO` (required): the embedded database from which the login reads the accounts (spec 49). Before it was
   `--accounts ARQUIVO`, a text `conta:senha:apelido` per line; that text only comes in through the server's `--import-text`.
   `Accounts::parse` (reading the text) is kept for tests and for the import.
 - `--game ID@HOST:PORTA`: offered server. Repeatable; at least one.

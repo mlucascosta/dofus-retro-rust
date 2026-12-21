@@ -2,7 +2,7 @@
 
 Everything visual and audio in Dofus Retro (figures, animations, illustrations, items, spells, map floor and objects,
 map interface, music and effects) and all the data (language, maps, documents) reach the game in Rust through one folder:
-the **data package**. It is generated on the author's computer, from the game files he has
+the **data package**. It is generated on a development computer, from the game files the developer has
 (by a generation tool outside this repository), and **never goes into a repository**. The game finds the package through the
 environment variable `DOFUS_RETRO_DADOS`.
 

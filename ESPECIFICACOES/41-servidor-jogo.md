@@ -6,7 +6,7 @@ Crate `crates/game-server`: library with the per-connection state machine and a 
 
 This part goes from choosing the character (`AS`, reply `ASK`) up to the character standing on its cell on the map: the
 client stays on the game screen. Character creation and deletion (§3b) are done in this part. Walking enters this part
-(§4c). The other systems stay for the next S2 iterations.
+(§4c). The other systems stay for the next S2 steps.
 
 ## 1. What it does
 
@@ -56,15 +56,15 @@ text (`characters.txt`), one line per character:
 
 - Figure: `classe * 10 + sexo` (class 1 male = 10, class 2 female = 21). It goes in `ALK` (list), in `ASK` (choice)
   and in the map actor (`GM|+`, figure field with size `^100`). Before, the figure was the class, and the packet has no figure
-  from 1 to 9: the model did not appear (iteration 87).
+  from 1 to 9: the model did not appear.
 - Colors: the three chosen at creation, in the three places above.
 - Sheet: after the actor, `As` with life, AP, MP and the characteristics at zero, so the client shows the bar and the points.
   Our values, to be checked against the real server: life 50, AP 6, MP 3, the same for the twelve classes for now (not yet
-  confirmed; level 1 and the per-class sheet are left for the next iteration).
+  confirmed; level 1 and the per-class sheet are left for the next step).
 - ASK has no sheet field in the protocol: the sheet comes only with `As` when entering the map.
-- Visual proof (iteration 88): graphic client with `--script saida:25:434:675` created the character Prova (class 1, male)
+- Visual proof: graphic client with `--script saida:25:434:675` created the character Prova (class 1, male)
   and the screen shows the figure with the name and the life bar 50 on map 25. The walk to the exit did not happen in that
-  run (the client did not send `GA`); see the iteration 88 record.
+  run (the client did not send `GA`); see the the server record.
 
 ### 3b. Create and delete (S2, second part)
 
@@ -214,7 +214,7 @@ size: it is left for when there is a connection from outside the test.
 - **Our rules**:
   - empty text or text of spaces only is not said and gets no reply;
   - text with more than 200 characters is cut to the first 200 (it is not refused).
-- **Full chat (S5b, 18/12)**: the state and the numbers are in `crate::chat` (each character's channels, waits, silence,
+- **Full chat **: the state and the numbers are in `crate::chat` (each character's channels, waits, silence,
   away and invisible); the handlers are in `session/chat.rs`. Order of the checks in `BM<canal>|<texto>|`: account silence
   (`Im117;<conta>~<minutos>`) and map silence (warning; team members speak), `<` and `>` are removed from the text, empty text does not speak, a line of
   dots (player commands, spec 51) does not count as speech, channel wait, the channel is on, conditions, range.
@@ -236,7 +236,7 @@ size: it is left for when there is a connection from outside the test.
   - **Stand-ins** (no data in the packet): area 45 is the range of maps 10250 to 10370; alignment and dishonor are 0 until S17;
     subscription plan, prison and a map without a channel do not exist; the game has a repeated-text check that never fires
     (the variable is local), so we do not copy it; the channels are not saved in the sheet.
-- **Left out of this iteration** (noted, to do): banned words; item language translation; saving the channels.
+- **Left out of this step** (noted, to do): banned words; item language translation; saving the channels.
 - **Tests**: unit in `presence.rs` (find by name without case; private reaches only the recipient); integration
   in `crates/server/tests/chat.rs` (Arco and Brisa on synthetic map 1, Caio on map 2: speech on the map reaches Brisa and
   not Caio, the speaker receives the line; empty text is not said, text of 250 becomes 200; private reaches only Brisa with
@@ -258,7 +258,7 @@ the players; an NPC does not answer anything from the client (dialog is S14).
 
 Tests: `crates/game-server/src/npcs.rs` (invented table: negative ids per map, map without NPC, bad lines refused,
 map outside the packet dropped) and `session/` (`the_npcs_of_the_map_come_after_the_character_as_actors`). Proof with the
-real packet and the client without a window (iteration 92, iteration record): on a start map with six NPCs, the client draws the six
+real packet and the client without a window: on a start map with six NPCs, the client draws the six
 figures; without `--npcs`, the same map comes without them. The position of each NPC on screen was not checked by the frame.
 
 ### 4h. Dialogs with NPCs (iteration 94)
@@ -276,7 +276,7 @@ Flow, through the protocol's existing messages. `DC<ator>` opens the dialog: rep
 shows the next `DQ`; any other case receives `DV` and the dialog closes. `DV` from the client ends the dialog without a
 reply from the server. Left out, noted: complex actions (give item, teleport, advance quest) and an NPC that walks. The conditions `cond` and
 `ifFalse` of the questions are in the next paragraph. The book itself (state, `QL` and `QS`)
-is in §26. Iteration qst-5 starts the quest with `M<missão>` (§26). Iteration qst-11 advances the step with `A<missão>` (§26).
+is in §26. The server starts the quest with `M<missão>` (§26). The server advances the step with `A<missão>` (§26).
 
 **Question condition.** The `Q` line may end with `:<ifFalse>:<condição>`. Without these two fields, the question applies to
 every character, as before. The two come together: having only one refuses the line with its number. `ifFalse` is the number of
@@ -288,7 +288,7 @@ table does not have stays the same (the dungeon doorman). The session test uses 
 `PG=1` and otherwise the one that asks for `PG=8`, and otherwise the common one. Class 8 sees the one with `PG=8`. Another class sees the common one; its answer
 that asks for a `PG=8` question shows that question's next one. A `PG=8` question with no other is refused for that class.
 
-Generator (iteration 94, from the dump): 618 models with an initial question, 964 questions, 472 answers that open another
+Generator: 618 models with an initial question, 964 questions, 472 answers that open another
 question, 27 answers with no action (close), 363 complex actions (close), 145 models with no valid question and 10 questions
 with a text parameter (parameters are left out). Type 1 of the action, with a target question, was read from the form of the
 dump's lines; it was not checked against the game's behavior (pending).
@@ -296,7 +296,7 @@ dump's lines; it was not checked against the game's behavior (pending).
 Tests: `crates/game-server/src/dialogs.rs` (invented table: reading, answer without a line, model whose question
 is not in the table, bad lines) and `session/dialog.rs` (`dialog_opens_on_the_first_question_and_answers_lead_to_the_next_ones`,
 `answer_that_closes_is_complex_or_is_not_offered_ends_the_dialog`,
-`npc_without_dialog_unknown_npc_or_a_dialog_already_open_is_refused`). Proof with the real packet (iteration 94): server on the test
+`npc_without_dialog_unknown_npc_or_a_dialog_already_open_is_refused`). Proof with the real packet: server on the test
 ports with `--npcs` and `--dialogs`, character starting in Incarnam (10294), client without a window with the script of the
 tutorial: five exits, then `DC-2` on NPC 843 (`DCK-2`, `DQ3540|3135;3124`), answer, second question
 (`DQ3557|3120`) and `DV`. The frame `0031-game-mapa10295-pergunta3540.png` shows the dialog box with the text of the
@@ -309,12 +309,12 @@ In the Incarnam quests the speech of an NPC does not come from the question and 
 - **Rules in order, the first one that matches decides.** Each rule has a quest state, an answer and steps. It matches when the state (or all the states together) applies to the character and the clicked answer is the rule's (or the rule accepts any). Answer 0 is the conversation just opened (`DC`); the others come from `DR<pergunta>|<resposta>`.
 - **States.** `avail:Q`: the server would start the quest now (`QuestBooks::available`): the catalog knows it, it has a first step, the character has it neither in progress nor completed, and the quest it requires (`requires`), if any, is completed. `open:Q`: in progress. `done:Q`: completed. `-`: any.
 - **Steps.** `ask`: shows the question with the given list of answers (it may be empty, and then the dialog has no buttons) and stops; only these answers are accepted, any other ends the dialog (`DV`). `quest`: starts the quest like the action `M` (`Im054`). `bring`: tries to hand this NPC the objectives to bring an item of the quest's current step, by the same code as the delivery when opening the dialog (`Im022`, objective marked, reward and `Im056` if it is the last step); it succeeds when, after the attempt, no delivery objective of the quest at this NPC stays open, and fails when there was no open objective or an item was missing (nothing is taken). The steps after `else` run only when a `bring` or `take` failed. `end`: ends the dialog. Running out of steps without an `ask` also ends it.
-- **Extra conditions (T061).** A rule may join several conditions with `+`, each with an optional `!` in front; all must hold. `todo:Q:O`: the quest is in progress and the objective `O` is in the current step and still open (`QuestBooks::objective_is`). `has:Q:O`: in progress and the objective is in the current step and already done. `step:Q:E`: in progress and the current step is `E`. `breed:C`: the character is of class `C`. On opening the conversation the rule is chosen before the objective of talking to the NPC is marked, so that `todo` still sees the objective of talking open on the first visit.
-- **Extra steps (T061).** `obj:Q:O` completes the objective `O` of the current step of any kind (`QuestBooks::complete`): marks it, gives the step's reward when it closes (by the same notices `Im055`, `Im056` and payment), completes the quest on the last step and moves the quest to the next step on the others; does nothing if the objective is not open. `take:M:N` takes exactly `N` of model `M` from the bag (`Im022`); with fewer, or a model with no line in the item table, nothing leaves and the execution goes on after the `else`. `xp:N` gives `N` points of experience as the step reward does (`Im08`, levels, sheet). `tp:M:C` ends the dialog (`DV`) and moves the character to another map like the teleport answer (§4h; nothing moves in a fight, unknown map or cell outside the grid) and stops the execution. Class by table is left for later.
-- **Primitives of iteration T062.** `item:M` (state): the bag has at least one item of model `M`; with `!` it works as a lock so the item is given only once. `give:M:N`: puts `N` of model `M` in the bag, with the same packets as the step reward (`OAKO`, `Ow`, `Im021`); a model with no line in the item table, or quantity zero, gives nothing. `compass:X:Y`: sends `IC<X>|<Y>` (the client's compass pointing at these world coordinates, without changing anything on the server); the position of a map does not exist on the server, so the script already brings the coordinates. `fight:M:G`: ends the dialog (`DV`) and starts a placement fight against a monster `M` of grade `G` (the sheet comes from `monstros-fichas.txt`; without a sheet, grade with no line, character already in a fight or no place: only the `DV`), with the monster's cell the farthest from the character among the placement cells of the map; the reply is the entry (`GJK`), the cells (`GP`) and the positions (`GIC`) as when meeting a group, and the execution stops. No group leaves the map and none comes back if the fight is lost (`Fight::scripted`); the victory, however, counts for objectives of defeating the monster (`QuestBooks::defeat`) and for the souls of the bichinho, and does not lead to the next dungeon room. `ask:Q:R,...:name`: the question goes out with the character's name as a parameter (`DQ<Q>;<nome>|<respostas>`); `ask:Q::name` has no answers. Tests: `a_script_gives_an_item_once_points_the_compass_and_asks_with_the_name` and `a_script_fight_step_ends_the_dialog_starts_the_fight_and_a_win_marks_the_defeat_objective`.
+- **Extra conditions.** A rule may join several conditions with `+`, each with an optional `!` in front; all must hold. `todo:Q:O`: the quest is in progress and the objective `O` is in the current step and still open (`QuestBooks::objective_is`). `has:Q:O`: in progress and the objective is in the current step and already done. `step:Q:E`: in progress and the current step is `E`. `breed:C`: the character is of class `C`. On opening the conversation the rule is chosen before the objective of talking to the NPC is marked, so that `todo` still sees the objective of talking open on the first visit.
+- **Extra steps.** `obj:Q:O` completes the objective `O` of the current step of any kind (`QuestBooks::complete`): marks it, gives the step's reward when it closes (by the same notices `Im055`, `Im056` and payment), completes the quest on the last step and moves the quest to the next step on the others; does nothing if the objective is not open. `take:M:N` takes exactly `N` of model `M` from the bag (`Im022`); with fewer, or a model with no line in the item table, nothing leaves and the execution goes on after the `else`. `xp:N` gives `N` points of experience as the step reward does (`Im08`, levels, sheet). `tp:M:C` ends the dialog (`DV`) and moves the character to another map like the teleport answer (§4h; nothing moves in a fight, unknown map or cell outside the grid) and stops the execution. Class by table is left for later.
+- **Primitives.** `item:M` (state): the bag has at least one item of model `M`; with `!` it works as a lock so the item is given only once. `give:M:N`: puts `N` of model `M` in the bag, with the same packets as the step reward (`OAKO`, `Ow`, `Im021`); a model with no line in the item table, or quantity zero, gives nothing. `compass:X:Y`: sends `IC<X>|<Y>` (the client's compass pointing at these world coordinates, without changing anything on the server); the position of a map does not exist on the server, so the script already brings the coordinates. `fight:M:G`: ends the dialog (`DV`) and starts a placement fight against a monster `M` of grade `G` (the sheet comes from `monstros-fichas.txt`; without a sheet, grade with no line, character already in a fight or no place: only the `DV`), with the monster's cell the farthest from the character among the placement cells of the map; the reply is the entry (`GJK`), the cells (`GP`) and the positions (`GIC`) as when meeting a group, and the execution stops. No group leaves the map and none comes back if the fight is lost (`Fight::scripted`); the victory, however, counts for objectives of defeating the monster (`QuestBooks::defeat`) and for the souls of the bichinho, and does not lead to the next dungeon room. `ask:Q:R,...:name`: the question goes out with the character's name as a parameter (`DQ<Q>;<nome>|<respostas>`); `ask:Q::name` has no answers. Tests: `a_script_gives_an_item_once_points_the_compass_and_asks_with_the_name` and `a_script_fight_step_ends_the_dialog_starts_the_fight_and_a_win_marks_the_defeat_objective`.
 - **On opening.** If no rule matches answer 0, the dialog opens from the table of §4h. Marking "talk to this NPC" (conversation objective) continues as before. The automatic item delivery when opening the conversation, which belongs to the table, does not run for an NPC with a script: only the `bring` step delivers.
 - **Notices.** `Im055`, `Im056` and the reward go out together with the answer, before the `DV` when the dialog ends and after the question when it is shown.
-- **Test.** `an_npc_script_completes_objectives_takes_items_and_gives_experience` and `a_script_teleport_step_ends_the_dialog_and_moves_the_character` (T061); `an_npc_script_drives_quest_185_through_its_four_states`, in `crates/game-server/src/session/quests.rs` (NPC 870, quest 185: offer 3718 with 3258 and 3257; 3258 starts 185; without items 3720; with items 3719 and the quest completes; completed 3721). Reader: `scripts::Scripts::parse`, with its own tests.
+- **Test.** `an_npc_script_completes_objectives_takes_items_and_gives_experience` and `a_script_teleport_step_ends_the_dialog_and_moves_the_character`; `an_npc_script_drives_quest_185_through_its_four_states`, in `crates/game-server/src/session/quests.rs` (NPC 870, quest 185: offer 3718 with 3258 and 3257; 3258 starts 185; without items 3720; with items 3719 and the quest completes; completed 3721). Reader: `scripts::Scripts::parse`, with its own tests.
 
 ### 4i. Monster groups on the map (iteration 95)
 
@@ -340,7 +340,7 @@ map with more than 999 NPCs gets no group. There is no fight: clicking the group
 
 Tests: `crates/game-server/src/monsters.rs` (invented table: one group per map, from 1 to 3 monsters on a walkable cell,
 same group on each load, actor fields, map without monsters, map without grid, bad lines refused with the number).
-Proof with the real packet (iteration 95, iteration record): map 25, start cell 433; the group comes out on the server, but the
+Proof with the real packet: map 25, start cell 433; the group comes out on the server, but the
 frame read does not show its figure on the screen (see the record).
 
 ### 4j. Fight against a group: start and placement (iteration 99)
@@ -364,27 +364,27 @@ Ours, on the Rust server (`crates/game-server/src/fight/`, `session/`, `presence
   cell of each fighter (the character and the monsters).
 - **Placement cells (ours)**: the packet has no fight cells. Team 0: the character's cell and the 6 free cells
   closest to it. Team 1: the 7 free cells closest to the group's cell, without repeating those of team 0. Free cell:
-  active, walkable, off the edge, no exit and no NPC. No drawing: the cell is the same on every iteration.
+  active, walkable, off the edge, no exit and no NPC. No drawing: the cell is the same on every step.
 - **Fighters (ours)**: the character with 50 life, 6 AP and 3 MP; each monster with 20 life plus 10 per level of the
   grade, 6 AP and 3 MP (the table `monstros.txt` has no life, AP or MP). Monsters with negative ids starting at `-2000`.
   The group's table brings the monster, the grade and the level (`Monsters::members`).
 - **Placement**: `Gp<casa>` only in the placement phase, on a cell of the character's team and free; anything else gets no
   reply. It replies `GIC` with the new cell.
-- **Ready**: `GR1` marks the character as ready and, in that same iteration, the fight starts: `GR1<id>`, `GIC`, `GS`, the turn order
+- **Ready**: `GR1` marks the character as ready and, in that same step, the fight starts: `GR1<id>`, `GIC`, `GS`, the turn order
   (`GTL`, the character first, then the monsters in the group's order), the state of the fighters (`GTM`,
   life, AP, MP and cell) and the start of the first turn (`GTS`, 30 s, ours). `GR0` before the start only unmarks. After the
   start, nothing replies to `GR`, `Gp` or `GA` (walking is refused with `GA;0`).
-- **Out of this iteration**: turns, spells, passing the turn, death, end (`GE`), gains and the group's reappearance; the
+- **Out of this step**: turns, spells, passing the turn, death, end (`GE`), gains and the group's reappearance; the
   fight stays open on the server until then.
 
 Tests: `fight/` (cells, monsters' life, no group or no cell, cell change, ready only once) and
 `session/` (`walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group`: the other player on the map
 receives the character's and the group's exit; whoever enters later does not see the group; walking and monster cell refused in the fight;
-`GR1` with `GTL` and `GTS`). Socket test and proof with the real packet: not done in this iteration.
+`GR1` with `GTL` and `GTS`). Socket test and proof with the real packet: not done in this step.
 
-- **Documents and signs (iteration T171).** In the reference, the signs of map 7460 (and the one of the Astrub zaap, map 7411, cell 230) are interactive objects of graphic 1531, 1985, 1986 or 1988, which have no skill (skill 0): when a walk ends on the object's cell, the server opens the sign's document (`map.onObjectUse` of the map's script, `openDocument(id, data)`). The client receives `dCK<documento>_<data>`; the document's link sends `GA034<missão>`, and the server starts the quest only if the open document lists it (`startFromDocHref` of each wanted quest) and if it is available (minimum level, no message below it); starting sends `Im054;<missão>`. The link closes the reading (the reference sets the exchange action to null); `dV` from the client closes the document and is answered with `dV` (the reference, through an inverted test, leaves the reading open after `dV`; here it ends). `documentos.txt` (spec 46 §29, generated from the scripts by `gerar_tabelas_servidor.py`: 14 signs, 11 quests) goes to `MapIndex::documents`; the signs count only if the cell is interactive of one of the five graphics. Packets: server `dCK<id>_<data>` and `dV` (`ServerMessage::DocumentOpen`, `DocumentClosed`), client `GA034<missão>` and `dV` (`ClientMessage::DocumentQuest`, `DocumentClose`). The frame from 606 no longer has the rule written by hand that started the quest from the answer: the quests 34, 30 and 118 of the socket test read the sign. Tests: `a_walk_ending_on_a_sign_opens_its_document_and_the_link_starts_the_quest` and companions (session), `character_reads_the_wanted_signs_of_the_real_map_7460_over_sockets` (real map) and the three of wanted. Still a stand-in: the document's text is the client's (packet `documentos/`); the signs of map 7460 with no quest (the one of document 65, and the notice, 71) only open the document; the reading is not refused for being on the way to a dialog or a trade beyond what the server already had (busy: fight, dialog, shop, workbench).
-- **Map placement cells (T170).** The reference server places each team on the map's `positions` cells (two lists, one per team; the group has at most 8, the highest `mobGroupsMaxSize` of the scripts). `posicoes-luta.txt` (`mapa:casas-do-time-0:casas-do-time-1`, 9008 maps, generated from each map's script and, failing that, from the dump's `places` column) goes to `MapIndex::fight_places`; `Fight::new_on` puts the character on the team 0 cell closest to where he stopped and the group on the team 1 cells, in order. A map with no line (and the collector fight) follows our rule: the closest cells, with at most 8 for the group. Tests: `the_cells_of_the_map_place_both_teams_when_it_has_them` and `fights_use_the_placement_cells_of_the_real_map`.
-- **Real maps in the Astrub tests (T180).** The Astrub quests, the defeat and victory fights, the cobbler, the exchange and the zaapis run in `real_astrub_session`/`real_server` (the real server's state: every table and every map of the packet), on the real maps; what remains as support is only what each test describes (NPC scripts, filtered groups, items in the bag). Real differences found: (1) several exits of `saidas.txt` cannot be reached on foot from the arrival cell (maps 2056, 2060 and 7365 are cut in two parts), so the long routes come from `real_route` (search over the real grids, with the exits within the same map); (2) a real map has several groups and the group next to the stop cell beat the group on the cell: `meet_group` now prefers the group on the cell where the walk ends and only then the neighbor; (3) the test of wanted 30 asks for spell 141 from the fighting player, as the other fights do.
+- **Documents and signs.** In the reference, the signs of map 7460 (and the one of the Astrub zaap, map 7411, cell 230) are interactive objects of graphic 1531, 1985, 1986 or 1988, which have no skill (skill 0): when a walk ends on the object's cell, the server opens the sign's document (`map.onObjectUse` of the map's script, `openDocument(id, data)`). The client receives `dCK<documento>_<data>`; the document's link sends `GA034<missão>`, and the server starts the quest only if the open document lists it (`startFromDocHref` of each wanted quest) and if it is available (minimum level, no message below it); starting sends `Im054;<missão>`. The link closes the reading (the reference sets the exchange action to null); `dV` from the client closes the document and is answered with `dV` (the reference, through an inverted test, leaves the reading open after `dV`; here it ends). `documentos.txt` (spec 46 §29, generated from the scripts by `gerar_tabelas_servidor.py`: 14 signs, 11 quests) goes to `MapIndex::documents`; the signs count only if the cell is interactive of one of the five graphics. Packets: server `dCK<id>_<data>` and `dV` (`ServerMessage::DocumentOpen`, `DocumentClosed`), client `GA034<missão>` and `dV` (`ClientMessage::DocumentQuest`, `DocumentClose`). The frame from 606 no longer has the rule written by hand that started the quest from the answer: the quests 34, 30 and 118 of the socket test read the sign. Tests: `a_walk_ending_on_a_sign_opens_its_document_and_the_link_starts_the_quest` and companions (session), `character_reads_the_wanted_signs_of_the_real_map_7460_over_sockets` (real map) and the three of wanted. Still a stand-in: the document's text is the client's (packet `documentos/`); the signs of map 7460 with no quest (the one of document 65, and the notice, 71) only open the document; the reading is not refused for being on the way to a dialog or a trade beyond what the server already had (busy: fight, dialog, shop, workbench).
+- **Map placement cells.** The reference server places each team on the map's `positions` cells (two lists, one per team; the group has at most 8, the highest `mobGroupsMaxSize` of the scripts). `posicoes-luta.txt` (`mapa:casas-do-time-0:casas-do-time-1`, 9008 maps, generated from each map's script and, failing that, from the dump's `places` column) goes to `MapIndex::fight_places`; `Fight::new_on` puts the character on the team 0 cell closest to where he stopped and the group on the team 1 cells, in order. A map with no line (and the collector fight) follows our rule: the closest cells, with at most 8 for the group. Tests: `the_cells_of_the_map_place_both_teams_when_it_has_them` and `fights_use_the_placement_cells_of_the_real_map`.
+- **Real maps in the Astrub tests.** The Astrub quests, the defeat and victory fights, the cobbler, the exchange and the zaapis run in `real_astrub_session`/`real_server` (the real server's state: every table and every map of the packet), on the real maps; what remains as support is only what each test describes (NPC scripts, filtered groups, items in the bag). Real differences found: (1) several exits of `saidas.txt` cannot be reached on foot from the arrival cell (maps 2056, 2060 and 7365 are cut in two parts), so the long routes come from `real_route` (search over the real grids, with the exits within the same map); (2) a real map has several groups and the group next to the stop cell beat the group on the cell: `meet_group` now prefers the group on the cell where the walk ends and only then the neighbor; (3) the test of wanted 30 asks for spell 141 from the fighting player, as the other fights do.
 
 ### 4k. Fight against a group: turns, minimal AI, attack, death and end (iteration 101)
 
@@ -425,62 +425,62 @@ Tests: `fight/` (walking spends MP and refuses without MP; a neighbor monster hi
 distant monster walks toward the character; a spell spends AP, kills and ends the fight; a spell refused without a monster or without AP;
 the character dies and the monsters win, with no turn after the end) and `session/`
 (`walking_onto_the_group_starts_the_fight_and_the_others_stop_seeing_the_group`: `Gt` with `GTF` and returns to the turn of the
-character; a spell that kills the last monster gives `GE` followed by `GDM` and the fight leaves the session). No proof against the real server in this iteration.
+character; a spell that kills the last monster gives `GE` followed by `GDM` and the fight leaves the session). No proof against the real server in this step.
 
 
 ### 4l. Spells: table, SL on entry and cost, range and damage in the fight (iteration 103)
 
-- **Tables outside the repository** (`~/DofusDados/servidor/`, generated by a generator outside the repository): `feiticos.txt` (one line per spell and level: `feitico:nivel:PA:alcance-min:alcance-max:LDV:efeito,min,max|...`)
+- **Tables outside the repository** (the data pack's server folder, generated by a generator outside the repository): `feiticos.txt` (one line per spell and level: `feitico:nivel:PA:alcance-min:alcance-max:LDV:efeito,min,max|...`)
   and `feiticos-classe.txt` (`classe:feitico:nivel:posicao`, the starting spells). Sources: the dump's `sorts` table and the
   patches 05 to 09 (`UPDATE`); the starting spells and the positions come from the game's list of starting positions, by class
   (classes 1 to 12; the set matches the list of starting spells). None of this goes into the repository.
   The spells learned by level (18 per class, from levels 3 to 200, grade 1) go into the same file as lines of
-  five fields `classe:feitico:1:126:nivel` (T125); the server teaches them on leveling up and resends the `SL`.
+  five fields `classe:feitico:1:126:nivel`; the server teaches them on leveling up and resends the `SL`.
 - **Class 1, level 1:** `feiticos-classe.txt` `1:3:1:1`, `1:6:1:2`, `1:17:1:3` (the three starting spells, positions 1 to 3);
   `feiticos.txt` `3:1:5:1:6:1:99,2,6` (5 AP, range 1 to 6, 2 to 6 fire damage — the class's damage spell),
   `6:1:2:0:0:0:265,9,-1` (2 AP, effect 265) and `17:1:3:1:3:0:401,1503,1` (3 AP, range 1 to 3, effect 401). Sources: the two
-  tables of the packet (`~/DofusDados/servidor/`). In a session test a breed 1 character is born, walks across the fight grid
+  tables of the packet (the data pack's server folder). In a session test a breed 1 character is born, walks across the fight grid
   to the 973 of the sheet (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; §4m) and knocks it down with the 3, without rewriting the life
   (spec 31 §3, §52; test `the_breed_one_newborn_walks_to_the_real_973_and_wins_172`).
 - **Class 2, level 1:** `feiticos-classe.txt` `2:34:1:1`, `2:21:1:2`, `2:23:1:3` (the three starting spells, positions 1 to 3);
   `feiticos.txt` `21:1:5:1:5:1:99,4,7` (5 AP, range 1 to 5, 4 to 7 fire damage — the class's damage spell),
   `34:1:5:1:1:1:181,43,1` (5 AP, range 1, effect 181) and `23:1:3:1:4:1:112,3,4|112,3,-1` (3 AP, range 1 to 4, effect 112).
-  Sources: the two tables of the packet (`~/DofusDados/servidor/`). In a session test a breed 2 character is born, walks across the
+  Sources: the two tables of the packet (the data pack's server folder). In a session test a breed 2 character is born, walks across the
   fight grid to the 973 of the sheet (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; §4m) and knocks it down with the 21, without
   rewriting the life (spec 31 §3, §52; test `the_breed_two_newborn_walks_to_the_real_973_and_wins_172`).
 - **Class 3, level 1:** `feiticos-classe.txt` `3:51:1:1`, `3:43:1:2`, `3:41:1:3` (the three starting spells, positions 1 to 3);
   `feiticos.txt` `43:1:4:1:4:1:97,2,5` (4 AP, range 1 to 4, 2 to 5 earth damage — the class's damage spell),
   `51:1:2:0:8:1:96,1,2` (2 AP, range 0 to 8, 1 to 2 water damage) and `41:1:3:1:1:0:181,237,1` (3 AP, range 1, effect 181).
-  Sources: the two tables of the packet (`~/DofusDados/servidor/`). In a session test a breed 3 character is born, walks across the
+  Sources: the two tables of the packet (the data pack's server folder). In a session test a breed 3 character is born, walks across the
   fight grid to the 973 of the sheet (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; §4m) and knocks it down with the 43, without
   rewriting the life (spec 31 §3, §52; test `the_breed_three_newborn_walks_to_the_real_973_and_wins_172`).
 - **Class 4, level 1:** `feiticos-classe.txt` `4:61:1:1`, `4:72:1:2`, `4:65:1:3` (the three starting spells, positions 1 to 3);
   `feiticos.txt` `61:1:4:1:3:1:97,2,4` (4 AP, range 1 to 3, 2 to 4 earth damage — the class's damage spell),
   `72:1:2:0:0:1:150,-1,-1|128,1,-1` (2 AP, effects 150 and 128) and `65:1:2:1:3:0:400,2007,1` (2 AP, range 1 to 3, effect 400).
-  Sources: the two tables of the packet (`~/DofusDados/servidor/`). In a session test a breed 4 character is born, walks across the
+  Sources: the two tables of the packet (the data pack's server folder). In a session test a breed 4 character is born, walks across the
   fight grid to the 973 of the sheet (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; §4m) and knocks it down with the 61, without
   rewriting the life (spec 31 §3, §52; test `the_breed_four_newborn_walks_to_the_real_973_and_wins_172`).
 - **Class 5, level 1:** `feiticos-classe.txt` `5:82:1:1`, `5:81:1:2`, `5:83:1:3` (the three starting spells, positions 1 to 3);
   `feiticos.txt` `83:1:6:1:5:1:99,4,8|666,-1,-1|120,1,-1` (6 AP, range 1 to 5, 4 to 8 fire damage — the class's damage spell),
   `82:1:2:0:1:1:107,3,-1|666,-1,-1|120,1,-1` (2 AP, range 0 to 1, effect 107) and `81:1:1:3:4:1:101,1,-1|666,-1,-1|120,1,-1` (1 AP, range 3 to 4, effect 101).
-  Sources: the two tables of the packet (`~/DofusDados/servidor/`). In a session test a breed 5 character is born, walks across the
+  Sources: the two tables of the packet (the data pack's server folder). In a session test a breed 5 character is born, walks across the
   fight grid to the 973 of the sheet (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; §4m) and knocks it down with the 83, without
   rewriting the life (spec 31 §3, §52; test `the_breed_five_newborn_walks_to_the_real_973_and_wins_172`).
 - **Class 6, level 1:** `feiticos-classe.txt` `6:102:1:1`, `6:103:1:2`, `6:105:1:3` (the three starting spells, positions 1 to 3);
   `feiticos.txt` `102:1:3:0:5:1:97,4,11|108,1,7` (3 AP, range 0 to 5, 4 to 11 earth damage plus a 108 heal — the class's damage spell),
   `103:1:2:0:1:1:79,2,1` (2 AP, range 0 to 1, effect 79) and `105:1:2:1:1:1:4,1,-1` (2 AP, range 1, effect 4).
-  Sources: the two tables of the packet (`~/DofusDados/servidor/`). In a session test a breed 6 character is born, walks across the
+  Sources: the two tables of the packet (the data pack's server folder). In a session test a breed 6 character is born, walks across the
   fight grid to the 973 of the sheet (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; §4m) and knocks it down with the 102, without
   rewriting the life (spec 31 §3, §52; test `the_breed_six_newborn_walks_to_the_real_973_and_wins_172`).
 - **Class 7, level 1:** `feiticos-classe.txt` `7:125:1:1`, `7:128:1:2`, `7:121:1:3` (the three starting spells, positions 1 to 3);
   `feiticos.txt` `125:1:6:1:4:1:99,3,8` (6 AP, range 1 to 4, 3 to 8 fire damage — the class's damage spell),
   `128:1:3:1:1:1:5,1,-1` (3 AP, range 1, effect 5) and `121:1:6:0:0:0:108,5,11` (6 AP, range 0, 108 heal).
-  Sources: the two tables of the packet (`~/DofusDados/servidor/`). In a session test a breed 7 character is born, walks across the
+  Sources: the two tables of the packet (the data pack's server folder). In a session test a breed 7 character is born, walks across the
   fight grid to the 973 of the sheet (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; §4m) and knocks it down with the 125, without
   rewriting the life (spec 31 §3, §52; test `the_breed_seven_newborn_walks_to_the_real_973_and_wins_172`).
 - **Class 8, spell 143, level-up to level 2 (`SB143`):** `feiticos.txt` `143:1:4:1:1:1:100,1,2|5,1,-1` (level 1: 4 AP, range 1,
   1 to 2 neutral damage) and `143:2:4:1:1:1:100,2,3|5,2,-1` (level 2: the same 4 AP and range, 2 to 3 neutral damage). Source: the
-  table of the packet (`~/DofusDados/servidor/`). Cost and message: spec 17 §1 (leveling a spell from level *n* costs *n* points, here 1; accepted
+  table of the packet (the data pack's server folder). Cost and message: spec 17 §1 (leveling a spell from level *n* costs *n* points, here 1; accepted
   is `SUK143~2` and an `As` with one spell point less; without the points, or with the character's level below what the next grade asks for in `feiticos-nivel.txt`, `SUE`, with no text). The character earns the point on reaching
   level 2 (spec 42 §3). The new level applies to the `SL` list and to casting in a fight (test
   `boosting_spell_143_to_level_two_spends_one_point_and_uses_the_new_line`) and is saved in the character's record: the
@@ -490,25 +490,25 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - **Class 9, level 1:** `feiticos-classe.txt` `9:161:1:1`, `9:169:1:2`, `9:164:1:3` (the three starting spells, positions 1 to 3);
   `feiticos.txt` `161:1:4:1:7:1:99,9,11|320,1,-1` (4 AP, range 1 to 7, 9 to 11 fire damage — the class's damage spell),
   `169:1:4:1:3:1:98,11,14|5,3,-1` (4 AP, range 1 to 3, 11 to 14 air damage and an effect 5) and `164:1:4:2:5:1:100,2,3` (4 AP, range 2 to 5, 2 to 3 neutral damage).
-  Sources: the two tables of the packet (`~/DofusDados/servidor/`). In a session test a breed 9 character is born, walks across the
+  Sources: the two tables of the packet (the data pack's server folder). In a session test a breed 9 character is born, walks across the
   fight grid to the 973 of the sheet (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; §4m) and knocks it down with the 161, without
   rewriting the life (spec 31 §3, §52; test `the_breed_nine_newborn_walks_to_the_real_973_and_wins_172`).
 - **Class 10, level 1:** `feiticos-classe.txt` `10:183:1:1`, `10:200:1:2`, `10:193:1:3` (the three starting spells, positions 1 to 3);
   `feiticos.txt` `183:1:5:1:6:1:97,4,6` (5 AP, range 1 to 6, 4 to 6 earth damage — the class's damage spell),
   `200:1:3:1:2:1:131,1,1` (3 AP, range 1 to 2, effect 131) and `193:1:6:1:1:0:181,115,1` (6 AP, range 1, effect 181).
-  Sources: the two tables of the packet (`~/DofusDados/servidor/`). In a session test a breed 10 character is born, walks across the
+  Sources: the two tables of the packet (the data pack's server folder). In a session test a breed 10 character is born, walks across the
   fight grid to the 973 of the sheet (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; §4m) and knocks it down with the 183, without
   rewriting the life (spec 31 §3, §52; test `the_breed_ten_newborn_walks_to_the_real_973_and_wins_172`).
 - **Class 11, level 1:** `feiticos-classe.txt` `11:432:1:1`, `11:431:1:2`, `11:434:1:3` (the three starting spells, positions 1 to 3);
   `feiticos.txt` `432:1:4:1:1:1:97,5,9|268,5,-1` (4 AP, range 1, 5 to 9 earth damage — the class's damage spell),
   `431:1:3:0:0:0:788,118,60|776,5,-1` (3 AP, range 0, effects 788 and 776) and `434:1:3:2:9:1:6,2,-1` (3 AP, range 2 to 9, effect 6).
-  Sources: the two tables of the packet (`~/DofusDados/servidor/`); the name is the one from spec 44 (class 11, spells 432 and 434). In a session test a breed 11 character is born, walks across the
+  Sources: the two tables of the packet (the data pack's server folder); the name is the one from spec 44 (class 11, spells 432 and 434). In a session test a breed 11 character is born, walks across the
   fight grid to the 973 of the sheet (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; §4m) and knocks it down with the 432, without
   rewriting the life (spec 31 §3, §52; test `the_breed_eleven_newborn_walks_to_the_real_973_and_wins_172`).
 - **Class 12, level 1:** `feiticos-classe.txt` `12:686:1:1`, `12:692:1:2`, `12:687:1:3` (the three starting spells, positions 1 to 3);
   `feiticos.txt` `687:1:5:1:1:1:99,7,11` (5 AP, range 1, 7 to 11 fire damage — the class's damage spell),
   `692:1:6:1:1:1:97,7,11` (6 AP, range 1, 7 to 11 earth damage) and `686:1:5:0:0:1:169,1,-1|212,5,-1|211,5,-1|213,5,-1|214,5,-1|210,5,-1|149,1,-1|950,-1,-1` (5 AP, range 0, effects 169, 212, 211, 213, 214, 210, 149 and 950).
-  Sources: the two tables of the packet (`~/DofusDados/servidor/`); the name is the one from spec 44 §91 (class 12, spell 687). In a session test a breed 12 character is born, walks across the
+  Sources: the two tables of the packet (the data pack's server folder); the name is the one from spec 44 §91 (class 12, spell 687). In a session test a breed 12 character is born, walks across the
   fight grid to the 973 of the sheet (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; §4m) and knocks it down with the 687, without
   rewriting the life (spec 31 §3, §52; test `the_breed_twelve_newborn_walks_to_the_real_973_and_wins_172`).
 - **Server**: `--spells DIR` (in `game-server` and `server`) reads the two tables (`crates/game-server/src/spells.rs`);
@@ -527,7 +527,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 
 ### 4m. Real sheets: monsters, character and saved life (iteration 105)
 
-- **Sheet table** (`~/DofusDados/servidor/monstros-fichas.txt`, generated by a generator outside the repository):
+- **Sheet table** (`monstros-fichas.txt` in the data pack's server folder, generated by a generator outside the repository):
   one line per monster and grade, `monstro:grau:nivel:vida:PA:PM:iniciativa:r1,...,r7:feitico@nivel,...`. Sources: columns
   `pdvs`, `points`, `inits`, `grades` (level and the seven resistances, still unused) and `spells` (spell@level per grade) of the
   `monsters` table of the dump. A grade without a complete sheet is left out. Read by `monsters::Table::with_sheets`; without the
@@ -541,7 +541,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - **Saved life**: the character's life stays in the server's memory (`Character::life`) after each fight; on entering
   the map again, the sheet shows that life. Dying in the fight leaves 1 life (our rule; death was not checked on the real server). It goes to the database with the character (spec 49, life field), so it survives a restart.
 - **Not done**: resistances, the monster's line of sight, the character's initiative, and winning with the level 1 of the proof (see the
-  iteration 105 record).
+  The server record).
 - **Tests**: synthetic (invented tables, no real id): sheet read and bad line refused (`monsters.rs`); monster that
   walks to range and casts, and a monster with no spell that hits for 5 (`fight/`); character sheet by level and saved
   life (`session/`).
@@ -552,24 +552,24 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   from the columns `exps`, `minKamas` and `maxKamas` of the dump; the kamas range is per monster, repeated on each grade). Level table:
   `experiencia.txt` (`nível:experiência acumulada`, 200 levels). Without the file
   the monster gives zero and the level does not rise.
-  Levels 1 to 20 (`~/DofusDados/servidor/experiencia.txt`, lines 2 to 21, line 1 is the comment):
+  Levels 1 to 20 (`experiencia.txt` in the data pack's server folder, lines 2 to 21, line 1 is the comment):
   1:0, 2:110, 3:650, 4:1500, 5:2800, 6:4800, 7:7300, 8:10500, 9:14500, 10:19200, 11:25200, 12:32600, 13:41000, 14:50500, 15:61000,
-  16:75000, 17:91000, 18:115000, 19:142000, 20:171000. The session tests that assert level, level-up or number of fights use these levels 1 to 20 (test helper `real_levels_1_to_20`): from the floor of 650 of level 3 to the 1500 of level 4 is 850 XP, 48 fights of 18 XP against the 973 (47 give 1496 and it is still level 3; T195: the group factor is 1/3 because the 973 is level 1 against level 3); the chain of the eleven Incarnam quests ends with 2005 XP, at level 4.
+  16:75000, 17:91000, 18:115000, 19:142000, 20:171000. The session tests that assert level, level-up or number of fights use these levels 1 to 20 (test helper `real_levels_1_to_20`): from the floor of 650 of level 3 to the 1500 of level 4 is 850 XP, 48 fights of 18 XP against the 973 (47 give 1496 and it is still level 3; the group factor is 1/3 because the 973 is level 1 against level 3); the chain of the eleven Incarnam quests ends with 2005 XP, at level 4.
 - Only the character's fight is won (team 0). Experience for a character alone, in our own terms: (1 + wisdom/100)
   x (bonus + 0.6) x group factor x sum of the experience of the monsters that fought. Wisdom = level / 2 (the character
-  has no wisdom attribute yet). Group factor (T195, checked): the ratio between the largest and the smallest sums of levels
+  has no wisdom attribute yet). Group factor (checked): the ratio between the largest and the smallest sums of levels
   (losers against winners); 1 if it is less than 3, otherwise its inverse. 0.6 is the share of a single winner. Bonus
-  (T195, checked): counts the winning characters whose level is above a third of the highest level (at most 8) and is worth
-  0.5; 0.5; 2.1; 3.2; 4.3; 5.4; 6.5; 7.8 or 9 for 0 to 8 of them. **To check**: the challenge and stars factor
+  (checked): counts the winning characters whose level is above a third of the highest level (at most 8) and is worth
+  0.5; 0.5; 2.1; 3.2; 4.3; 5.4; 6.5; 7.8 or 9 for 0 to 8 of them. **Not yet checked**: the challenge and stars factor
   (zero here) and whether the count is rounded down (we use floor).
-- Kamas: one draw per monster within the range, deterministic per fight (same fight, same value). **To check**: the
+- Kamas: one draw per monster within the range, deterministic per fight (same fight, same value). **Not yet checked**: the
   kamas rule of Retro (it may be per grade, not per monster).
-- End (`GE`): format of iteration 107 (§4o). After the `GE`: `AN<nível>` for each level gained, and the sheet (`As`) with the level
-  and the new kamas. Iteration 107 puts the `GE` in the game's format.
+- End (`GE`): format (§4o). After the `GE`: `AN<nível>` for each level gained, and the sheet (`As`) with the level
+  and the new kamas. The server puts the `GE` in the game's format.
 - Old character text (`--import-text`): lines of 8 fields (old) and of 10 (with `:mapa:célula`) are still
   read. A line with fight gains has 13: `...:mapa:célula:xp:kamas:vida` (life `-1` = full). Saving to the database takes
   level, colors and place (spec 49). XP with no line: starts at the level's floor. The level never goes down.
-- Left out of this iteration: item drops (later).
+- Left out of this step: item drops (later).
 
 ### 4o. End of the fight in Retro's format and on screen (iteration 107)
 
@@ -579,9 +579,9 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   The figure only comes in the long form (14 fields); the short one (13) is also read. Empty fields count as zero.
 - Our server writes the long form, with the character's figure; the experience bar is that of the level it has after the
   gain (`xp mínimo` = the level's floor, `xp máximo` = the next level's floor). Guild, mount and items stay empty.
-- Client: reads the character's entry and puts in the fight record the line `XP +<ganho>  (nível: <mínimo> / <agora> / <máximo>)`
+- Client: reads the character's entry and puts in the fight record the line `XP +<ganho> (nível: <mínimo> / <agora> / <máximo>)`
   and `Kamas +<kamas>`, also in the message record (the fight leaves the map at once). Our text, in Portuguese.
-- Real proof (iteration 107): fight against grade 4 of monster 491, victory, `GE7000|1|0|2;1;Prova107;5;20;0;2800;3013;4800;213;;;;27|`
+- Real proof: fight against grade 4 of monster 491, victory, `GE7000|1|0|2;1;test character;5;20;0;2800;3013;4800;213;;;;27|`
   (gain of 213 experience, 27 kamas); line saved `...:25:33:3013:27:64`. No level-up in this proof; the level-up
   (`AN6`, then `As`, then the map) is in the session test.
 - The `server` now loads `experiencia.txt` (`--monsters`), as the `game-server` already did; without it the level did not rise in the proof.
@@ -606,7 +606,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - Synthetic tests (invented ids and values, no data from the packet): groups with no repeated cell; fight with the second group;
   a defeated group leaves and comes back after the time with a fake clock, with the new composition and `GM|+` for whoever is on the map;
   defeat returns the group (at the presence's level).
-- Iteration 109: the defeat has a test in the session (`a_lost_fight_puts_the_same_group_back_on_its_map_and_the_others_there_are_told`).
+- the server: the defeat has a test in the session (`a_lost_fight_puts_the_same_group_back_on_its_map_and_the_others_there_are_told`).
   Real proof with server release 4510/4511 and headless client: map 25 receives the 3 groups of the packet (`-1000`, `-1001`,
   `-1002`; checked with a temporary trace on the server, which was not committed). The fight with group `-1000` (6 monsters)
   was lost: the character died (`GE` with the dead field at 1) and the group returned to the map on the same cell, with `GM|+` on the
@@ -627,23 +627,23 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - `OM<objeto>|<posição>` (client): wear in a position or `-1` to take off. Accepted when the model's type has the position and
   the character's level reaches the model's. Refused: the server replies `OM<objeto>|<posição atual>` (the protocol has no
   refusal message for this; the reply corrects the client). In a fight, refused. Whatever was in the position goes to the bag and the
-  server announces it with its `OM`. The client's quantity is not used. Form of the ids (checked in iteration 111 against the real server): the `OM` carries the id in decimal in both directions (the game writes the id by concatenation and reads it with integer conversion); the object list of `ASK` carries the id in
+  server announces it with its `OM`. The client's quantity is not used. Form of the ids (checked against the real server): the `OM` carries the id in decimal in both directions (the game writes the id by concatenation and reads it with integer conversion); the object list of `ASK` carries the id in
   hexadecimal, as in spec 17. Both sides of the Rust code follow this: `crates/retro-protocol/tests/character.rs`
   proves id 26 (`1a` in the list, `OM26` in the move) and the server session proves `OM` in decimal end to end.
-- Client scripts (iteration 111): `--script inventario` opens the inventory window by the bar's button (`_btnInventory`);
+- Client scripts: `--script inventario` opens the inventory window by the bar's button (`_btnInventory`);
   `--script vestir:MODELO:POSICAO` sends the `OM` of the bag's object with that model; both together with `+`
   (`inventario+vestir:MODELO:6`), in that order.
-- Not done in iteration 110 (done in iteration 114, §4s): effects on the sheet, `As` after wearing. Done in iteration 118 (§4u): `Ow` and `Od`. Still not done: `OU`, dropping on the ground.
+- Not done (done, §4s): effects on the sheet, `As` after wearing. Done (§4u): `Ow` and `Od`. Still not done: `OU`, dropping on the ground.
 - `--give PERSONAGEM:MODELO:QUANTIDADE` (repeatable, on both servers): proof only; the model must be in `--items`,
   and the object goes to the bag with the next id, saved to the database before going up.
-- Real proof (iteration 110): server release 4510/4511 with `--items` and three `--give` (a hat, a sword and three potions,
-  models from the real table), synthetic account `sint110`, character `Prova110`; the headless client entered map 25 (`Game`, 63
-  frames in `~/quadros/volta110`). The client has no inventory window in headless mode nor a script step to open it:
+- Real proof: server release 4510/4511 with `--items` and three `--give` (a hat, a sword and three potions,
+  models from the real table), synthetic account `test account`, character `test character`; the headless client entered map 25 (`Game`, 63
+  frames in a screenshots folder). The client has no inventory window in headless mode nor a script step to open it:
   the frame does not show the objects. The `ASK` list with the objects is proven only in the session tests.
-- Real proof (iteration 111): server release 4510/4511 with `--items` and the three `--give` of iteration 110 (`Prova111`, account `sint111`);
-  client `--headless 90 --enter --script 'inventario+vestir:MODELO:6' --record ~/quadros/volta111`. Script: `ok Inventory`, then
+- Real proof: server release 4510/4511 with `--items` and the three `--give` (`test character`, account `test account`);
+  client `--headless 90 --enter --script 'inventario+vestir:MODELO:6' --record <screenshots>`. Script: `ok Inventory`, then
   `OM1|6` sent and confirmed by the server (`ok Equip { model: MODELO, position: 6 }`). `inventarios.txt` came out with the hat
-  in position 6 (`Prova111:1:MODELO:1:6:`). Frame `0005`: the bag shows hat, sword and potion, with icons. Frame `0007`:
+  in position 6 (`test character:1:MODELO:1:6:`). Frame `0005`: the bag shows hat, sword and potion, with icons. Frame `0007`:
   the hat appears in the equipment slot of the right column, at the top (position 6), and the bag lost the hat. Icons
   of the three models come from the packet (`itens/16/20`, `itens/6`, `itens/12`, by each model's type); none was missing. Not checked: the number `3` of the
   potion stack does not read in the frame (the stack label exists in the code, `character.rs`).
@@ -653,15 +653,15 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - Table `drops.txt` (data folder, outside the repository), generated by a generator outside the repository from the
   `drops` table of the dump and the patches `05` to `09`. One line per monster and object: `monstro:objeto:acao:condicao:teto:chance-grau1,...,chance-grau5`,
   chance in percent. The monster 0 drop (global) is copied for each monster; an object with no model is left out. A grade above 5 has no chance.
-- Correction in iteration 113: iteration 112 read patch 08 as truth. Patch 08 rebuilds the whole table and, in it, the normal drops
+- Correction: the server read patch 08 as truth. Patch 08 rebuilds the whole table and, in it, the normal drops
   of the dump come out with action 1 and level 0 (3 165 with action -1, 148 with action -2 and those with a condition), plus 438 new drops with the
   same mark. A real hunter has hunter level 1 or more (meats, fats, provisions: `Chair de Larve`, level 1 to 91),
   so action 1 with level 0 is not a hunter. The generator now returns the action and the condition from before patch 08 (3 366 lines);
   a new drop with that mark becomes normal (-1) (438 lines). Action 1 with level above 0 stays as it is.
-- Numbers of iteration 113: 3 987 lines in the dump and the patches (the 14 globals and the 3 973 of the monster itself); file with 23 403
+- Numbers: 3 987 lines in the dump and the patches (the 14 globals and the 3 973 of the monster itself); file with 23 403
   lines (3 971 of the monster itself and 19 432 copies of the globals). Actions in the file: -1 (10 541), -2 (12 640), 1 (169, hunter
   with a level that does not roll here), 2 to 5 and 7 to 9 (with a condition, do not roll here). The normal drops are valid again: the -1 lines now roll.
-- Server rule (not changed in iteration 113): each monster of the won fight rolls, for each drop of its grade, the chance
+- Server rule (not changed): each monster of the won fight rolls, for each drop of its grade, the chance
   in percent times `max(prospecção, 100) / 100` times the configured drop rate (`--drop-rate`, default 1, as
   `system.server.game.rate.drop` of the reference; the configuration threshold is 1).
 - Game rule, in its own terms: a drop whose ceiling is above the character's prospecting does not roll. Only actions -1 and -2 roll (the others ask for a profession or a
@@ -678,28 +678,28 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   record: `Objetos ganhos: <nome> x<quantidade>` (name from the language package, or `objeto <modelo>`).
 - Synthetic tests (models 9101 to 9105 and monsters 9001 and 9002, invented): deterministic draw, ceiling, profession action
   left out, action -2 once, 0 % never drops, stacking and not stacking, GE with items, loader of `drops.txt` with a bad line.
-- Real proof (iteration 112): server release 4510/4511, tables from `~/DofusDados/servidor` with the real `drops.txt`,
-  `--start 25:48`; account `sint112`, character `Prova112`. Level 5 lost to group 491 (six monsters; GE with dead).
+- Real proof: server release 4510/4511, tables from the data pack's server folder with the real `drops.txt`,
+  `--start 25:48`; account `test account`, character `test character`. Level 5 lost to group 491 (six monsters; GE with dead).
   The character's level was raised to 20 in the characters file before starting the server (line of eight fields). Victory:
   XP 228, kamas 202, GE `...;;;;;202|` with the items field empty (no real drop fell, as the chance requires).
-- Path of the items in the proof: copy of the tables in the scratchpad (not in the repository nor in `~/DofusDados`) with a 100 % drop for
+- Path of the items in the proof: copy of the tables in a temporary folder (not in the repository nor in the data pack) with a 100 % drop for
   every monster, model 51 (with effects) and 40 (action -2). Victory with GE `...;40~1,51~6;202|`; `inventarios.txt` with
   object 40 and six objects 51 of one unit each; final frame with the line `Objetos ganhos` in the record.
-- Drops of monster 973 (Incarnam iteration, sheet from `31-tutorial.md` §3/§15): real lines of `drops.txt` (`~/DofusDados/servidor`),
+- Drops of monster 973 (Incarnam step, sheet from `31-tutorial.md` §3/§15): real lines of `drops.txt` (the data pack's server folder),
   grade 1 first: `973:385:-1::0:19,20,21,22,25`, `973:884:-1::0:60,65,70,75,80`, `973:885:-1::0:70,71,72,73,74`,
   `973:2428:-1::100:0.5,...`, `973:2460:-1::200:1,...`, `973:8545:-1::0:1,...` (plus 678 and 679 at 0.001 %). Session test
   (`session::dungeon::room_tests::the_first_dungeon_room_fight_is_played_against_the_real_973_sheet`): the character walks to the
   room's fixed group, wins against the 973 with the fight's fixed seed and the bag holds only object 884 (60 %); 2460 does not roll
   (ceiling 200 above the prospecting 100) and the others miss the draw for that seed.
-- Action 4 drops (iteration T162, wanted trophies and quest items; the condition column is the quest number): the reference
+- Action 4 drops (wanted trophies and quest items; the condition column is the quest number): the reference
   adds the drop to the fight's list if the ceiling fits the prospecting and, in the draw, gives the item always when the condition `QE==<missão>` holds
   (without rolling the chance); otherwise action 4 gives nothing. By the table of §26, `QE==` holds for whoever never had the quest or has already
   completed it, and does NOT hold with the quest in progress (literal reading of the reference, odd for a quest trophy, kept).
   Each winner is checked with their own quests (`quest_books.states`). Network test `character_plays_quest_34_...` (and 30):
   empty bag, wins against the wanted before starting the quest, receives the trophy by the drop, then starts and hands in. `drops.txt` has 19
   action 4 lines (conditions 29 to 35, 115 to 119, 231 and 999, the last one for a quest that does not exist: always drops).
-- Drops by profession (action 1, done on 18/12): the hunter (profession 41) with a level equal to or above the line's `condition`; `Fight::items_for_hunter`. The importer still needs to write the level (`level` column of the dump) into the `condition`; empty counts as 0.
-- Server drop rate (T321): `--drop-rate` (default 1) multiplies the chance of each drop rolled; action 4 and the collector's
+- Drops by profession (action 1, done): the hunter (profession 41) with a level equal to or above the line's `condition`; `Fight::items_for_hunter`. The importer still needs to write the level (`level` column of the dump) into the `condition`; empty counts as 0.
+- Server drop rate: `--drop-rate` (default 1) multiplies the chance of each drop rolled; action 4 and the collector's
   part do not receive it, as the reference does not multiply them. Unit test in `fight` with rate 1 and 2.
 - Not done: drops with a condition (actions 2, 3 and 5 to 9),
   prospecting by attribute, seed with the map group's id.
@@ -724,17 +724,17 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - Object prospecting in the fight: `Fight` keeps the character's prospecting (`Hero::prospecting`); the drop rolls with it in
   the place of the fixed 100 (chance times `max(prospecção, 100)/100`; ceiling above the prospecting does not roll). `PROSPECTION` stayed
   as the base.
-- Real proof (iteration 114): server release 4510/4511 with the tables of `~/DofusDados/servidor` (`--items`, `--start 25:48`),
-  `--give Prova114:82:1` (amulet 82, position 0, vitality 4 from the model); account `sint114`, character `Prova114` level 5.
-  Before wearing: `As` with life 70 of 70 and frame with the heart at 70 (`~/quadros/volta114-antes2/0060-game-mapa25.png`).
+- Real proof: server release 4510/4511 with the tables of the data pack's server folder (`--items`, `--start 25:48`),
+  `--give test character:82:1` (amulet 82, position 0, vitality 4 from the model); account `test account`, character `test character` level 5.
+  Before wearing: `As` with life 70 of 70 and frame with the heart at 70 (a screenshots folder).
   Client `--script 'inventario+vestir:82:0'`: `OM1|0` confirmed, and right after `As` with `74,74`. Final frame
-  (`~/quadros/volta114-depois2/0007-game-mapa25-janela-inventory-fim.png`): heart at 74 and the amulet in the equipment
+  (a screenshots folder): heart at 74 and the amulet in the equipment
   space, bag empty. Finding of the proof: `--give` went without the model's effects (the sheet did not change); fixed.
 - Not done: the object's range does not go into any sheet field (`As` has no range field; the fight uses a fixed
   `SPELL_RANGE`); effects other than attributes (damage, resistance, etc.) change nothing; `Ow` load (the Rust client does not read it; not sent);
   the jets come out at the minimum, not drawn.
 - `--give` (proof) puts the object with the model's base effects, like an item gained in the fight; before, it went without effects and the sheet
-  did not change (finding of the iteration 114 proof).
+  did not change (finding of the the server proof).
 - Synthetic tests (effects invented with the constants, no real model id): reading of the text and value of the fourth
   field, sum and accumulation, `As` after wearing and taking off (maximum life, AP, strength), prospecting higher than a drop's ceiling
   (`fight::tests::the_prospection_of_the_worn_objects_lets_a_higher_ceil_drop`), AP and MP of the fight's turn coming from the sheet
@@ -773,11 +773,11 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   changes), selling (price/10 per unit, object disappears or loses units), worn and zero quantity refused, closing.
 - Not done: real proof with the client. The headless client script (`--script`) only has item steps
   (`inventario`, `vestir`); a shop step for the proof is missing. Also not done: selling only what the shop accepts, currency
-  in account points (T270, below).
-- **Price and currency per offer (T270).** An entry in `lojas.txt` may be `modelo@preço` or `modelo@preço@moeda`
+  in account points (below).
+- **Price and currency per offer.** An entry in `lojas.txt` may be `modelo@preço` or `modelo@preço@moeda`
   (positive currency = a paid item model from the bag, never the worn one; -1 kamas; -2 account points; empty price = the table's one).
   `EL` shows the price and the item currency of the offer; `EB` charges the same way. Item as currency without enough quantity in the
-  bag: `EBE` and nothing leaves. Points (T294): the points stay in the account's bank (format 14, spec 49 §16); `EB` charges them right away and refuses (`EBE`, nothing leaves) when they are short. Conditional offers per buyer (T333): the block may have a condition at the end (`item@@@JL41>29`); a false condition hides the offer (`EL` and `EB`), and the reference has no price per player, only the offers of NPC 564 by the level of profession 41 (table `lojas.txt` regenerated by `gerar_tabelas_servidor.py --saida <pasta>`).
+  bag: `EBE` and nothing leaves. Points: the points stay in the account's bank (format 14, spec 49 §16); `EB` charges them right away and refuses (`EBE`, nothing leaves) when they are short. Conditional offers per buyer: the block may have a condition at the end (`item@@@JL41>29`); a false condition hides the offer (`EL` and `EB`), and the reference has no price per player, only the offers of NPC 564 by the level of profession 41 (table `lojas.txt` regenerated by `gerar_tabelas_servidor.py --saida <pasta>`).
   Quantity above 100000: no reply (as the game does). Pet (type 18) in quantity greater than 1: warning
   `texts::PET_ONE_ONLY` and nothing changes. Tests in `session/shop.rs` and `shops.rs`.
 
@@ -841,20 +841,20 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - **Checked** against the game's behavior: the formats `PIK`,
   `PIE`, `PCK`, `PL`, `PM+`, `PM-`, `PV`; the leader passes to the first one left when leaving; a group that is left with only one
   ends with `PV`; accepting sends `PR` to whoever invited; a new group leaving sends `PCK`, `PL` and `PM+`.
-- **Our rules**: a limit of 8 members (requested in the iteration); `n` to invite oneself.
+- **Our rules**: a limit of 8 members (requested in the step); `n` to invite oneself.
   Not checked: the refusals `a` and `f` in the game and the member sheet (the maximum life without equipment).
-- **Out of this iteration** (noted): sharing XP in a group fight and joint fighting; `PM~` (live change of the member's life or level:
+- **Out of this step** (noted): sharing XP in a group fight and joint fighting; `PM~` (live change of the member's life or level:
   today the sheet goes out only when entering the group); following a member; invitation with a map or fight condition.
 - **Tests**: unit in `parties.rs` (form a group; join up to 8 and the ninth refused; busy, open invitation and oneself;
   refusal and cancellation; only the leader expels; a leader who leaves passes the leadership; disconnection cancels and removes) and in
   `presence.rs` (closing the connection notifies the group); integration `crates/server/tests/party.rs` with three synthetic accounts
   (Arco invites Brisa, who accepts; Arco invites Caio, who declines; `PIE n` for a name not in the game; group chat
   reaches Brisa and not Caio; Brisa leaves and Arco receives `PV`).
-- **Not done**: real proof with two clients (script `grupo:NOME` and `entrar-grupo`), which is left for the next iteration.
+- **Not done**: real proof with two clients (script `grupo:NOME` and `entrar-grupo`), which is left for the next step.
 
 ### 4x. Group fight: pure rules (iteration 123)
 
-- **Scope of this iteration**: the group fight rules as pure functions in `fight/`, with tests. The server binding
+- **Scope of this step**: the group fight rules as pure functions in `fight/`, with tests. The server binding
   (the fight kept per map and not per connection, the `GA903` that joins a fight, the turn order with several characters
   and the sharing of the `GE`) **was not done**: the `Fight` is still for one character only (`me`), kept in `Session`.
 - **Joining a fight already started** (`join_refusal`): order of the refusals, ours: another map, fight already started (ready),
@@ -865,7 +865,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   equals, the order of the lists (characters, then monsters). Our rule, not checked in the game.
 - **XP sharing** (`share_xp`): rule of the game, in its own terms. Each winner
   receives `(1 + sabedoria/100) * (bônus + rapport) * fator do grupo * xp do grupo / n`, with wisdom = level / 2 (without
-  a wisdom attribute yet), bonus by the count of characters (§4n, T195), `n` = winners (up to 8). Rapport = 0.6 alone; with
+  a wisdom attribute yet), bonus by the count of characters (§4n), `n` = winners (up to 8). Rapport = 0.6 alone; with
   more than one, the ratio between the losers' and the winners' levels: 1 between 0.9 and 1.1, the inverse above 1, at
   minimum 0.01. Without a loser level, nobody gains. With one winner, the calculation is the same as `Fight::gain`.
 - **Not done**: drops per character with each one's prospecting; `GE` with one entry per character; return of each one
@@ -878,7 +878,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - **Structure, no new behavior**: the fight leaves the `Session` and goes to `Fights` (`fights.rs`), in the server's state
   (`Shared.fights`, a `Mutex`, like the presence). The session keeps only the fight's id (`FightId`). The `Fight` has `heroes`
   (list of characters of team 0; one for now) in the place of `me`, and each action says which character does it (`hero`).
-- **Turn order**: comes from `turn_order` (from iteration 123). The heroes enter with maximum initiative, because they do not yet have
+- **Turn order**: comes from `turn_order` (from step 123). The heroes enter with maximum initiative, because they do not yet have
   their own initiative; this way the character plays first, as before, and the monsters' order does not change.
 - **Who receives**: `Presence::join_fight` links the character to the fight's connection and `send_to_character` sends by character.
   The messages of an action go to the connection of whoever acted (as before) and to the other characters of the fight, without `GA;0`. With one
@@ -886,7 +886,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - **Tests**: all the existing tests of `game-server` and `server` keep the same expected result (in the calls to
   `fight/` only the character argument entered). New: `a_fight_is_found_by_its_id_from_another_connection` (creates it through the
   registry, finds it by id from another connection, sends by character, leaves the registry at the end).
-- **Not done (iteration 124, done in iteration 125, §4z)**: `GA903`, XP sharing in the `GE`, drops per character, `GE` with
+- **Not done (done, §4z)**: `GA903`, XP sharing in the `GE`, drops per character, `GE` with
   one entry per character, return of each one to the map.
 
 ### 4z. Group fight on the server (iteration 125)
@@ -919,7 +919,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   characters enter the placement, the refusal for the third after the start, ready from only one does not start, alternating turns
   (the other does not pass one's turn), `GE` with two entries (`me` of each), XP equal and positive for both,
   and both return to the map. `group_rules_tests` remain valid.
-- **Network integration** (iteration 126, `crates/server/tests/group_fight.rs`): two synthetic accounts on the synthetic map with
+- **Network integration** (`crates/server/tests/group_fight.rs`): two synthetic accounts on the synthetic map with
   a group of two weak monsters (tables in the temporary directory; monsters with no MP and life 1). Arco attacks the group,
   Brisa sends `GA903;<Arco>` and joins, both become ready, turns (cast and pass) until victory; each one receives `GE`
   with two entries, returns to the map (`GDM`) and the database saves each one's XP and kamas. In another test,
@@ -957,7 +957,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - `Od<objeto>|<quantidade>` (client): takes the quantity from the bag; the object leaves when none is left, and a quantity above what there is takes everything (as the game does). Refused with `OdE` when the object is not the character's, is worn (position 0 to 15), the quantity is 0, the character is in a fight or the object does not exist. Accepted: `OR<objeto>` (it left) or `OQ<objeto>|<restante>`, then `As` and `Ow`. Saved in `inventarios.txt`. Code: `session::destroy_item`.
 - Weight (`Ow<usado>|<máximo>`): used = sum, over the bag's objects and the worn ones, of the model's weight (`itens.txt`) times the quantity. Maximum = 1000 plus 5 per point of strength of the worn objects, never below 1000, plus 9000, as the game adds. Constants `POD_BASE` and `POD_EXTRA` in `session/`; code `session::pods_of`. Still outside the count: base strength (the server does not keep the base attribute), the PODS of the objects and of the professions.
 - `Ow` goes out on entering the map (`GI`, after `As`) and after each change of the inventory: `OM` (wearing and taking off), purchase, sale, destruction and a won fight that puts items in the bag (the weight, after the `GE`).
-- Client: the `Ow` was already read (`S::Pods`, `state.rs`) and the load bar was already filled. The inventory window writes `usado/máximo` in the weight label (`Label#2`, `ui_roles::text::PODS`). The fixed label "Peso" left the window: it painted over the number (real proof: the first iteration showed "Pods" and no number; without the label, `4/10000`). The word Pods no longer appears in the label.
+- Client: the `Ow` was already read (`S::Pods`, `state.rs`) and the load bar was already filled. The inventory window writes `usado/máximo` in the weight label (`Label#2`, `ui_roles::text::PODS`). The fixed label "Peso" left the window: it painted over the number (real proof: the first step showed "Pods" and no number; without the label, `4/10000`). The word Pods no longer appears in the label.
 - Synthetic tests: `session::tests::destroying_takes_the_quantity_and_refuses_worn_or_strangers_and_pods_follow_weight_and_strength` (quantity, whole object, the refusals, weight and strength of the belt of 3 strength); the tests of purchase, sale, entry and movement started to accept the new `Ow`; `ui_roles::tests::the_inventory_window_writes_the_pods_number_on_the_weight_label` proves the label; `session::combat::tests::a_won_fight_that_gives_an_item_sends_the_new_weight` proves the `Ow` of the won fight.
 - Not done: `OU`, dropping on the ground, base strength and PODS in the maximum count.
 
@@ -1036,7 +1036,7 @@ to note):
 7. If the disconnection happens during placement (the fight has not started yet), the game only marks the fighter and notifies; there is no turn
    to pass. When the fight starts, the count applies as in the times above.
 
-What the server does in this round:
+What the server does in this step:
 
 - Items 1 to 4 and 7: the marking, the notice `Im1182` and the passing of the turn (`Fight::disconnect`); the notice `Im0162` and the 32 s time
   of a disconnected fighter's turn, with the passing of the turn through the fight (`Fight::away_tick`, called by the server's clock
@@ -1067,7 +1067,7 @@ Reconnection resets the fighter's disconnection count and takes him out of the d
 his again. The entry of a new character into a fight already started stays refused (our rule, §12 of 47); only
 reconnection returns to the fight.
 
-What the server does in this round: `Fight::rejoin` (the fight's packets, with `resent_states` and `resent_buffs`) and
+What the server does in this step: `Fight::rejoin` (the fight's packets, with `resent_states` and `resent_buffs`) and
 `Session::rejoin` (linked to `GI`, without sending the common map nor putting the character on the map). The common map is not sent,
 because the game does not send it in that case either.
 
@@ -1122,7 +1122,7 @@ or denies it (two searches in French found nothing about this):
 5. The character leaves the game: the account is switched off after the fight. When it comes back, it no longer enters the fight (the reconnection of §8
    does not find it), and the server no longer places it in the fight.
 
-What the server does in this iteration: `Fight::leave` kills the fighter, passes the turn if it was his, marks him as left and removes the
+What the server does in this step: `Fight::leave` kills the fighter, passes the turn if it was his, marks him as left and removes the
 count; `Fight::away_clock` returns an `AwayTick` with the `gone` mark when the count reached zero, and the clock calls
 `Fight::leave_away` (which uses `leave`) in place of the pass by time. A fight that does not end goes on, and the other fighters
 receive the state of the fighters (`GTM`, with the dead one), or the passing of the turn.
@@ -1149,7 +1149,7 @@ This section closes item 2 of §9. Rule of the reference code:
    matches this.
 4. The game's heroic mode removes this rule. The server has no heroic mode, so the rule always applies.
 
-What the server does in this iteration: `Fight::disconnect` counts the marks (`disconnections`), and on the sixth calls `Fight::leave`
+What the server does in this step: `Fight::disconnect` counts the marks (`disconnections`), and on the sixth calls `Fight::leave`
 in a fight that has started. In placement the rule is not ported (§12 pending 1).
 
 Pending items of this section:
@@ -1168,7 +1168,7 @@ receives its `GE` (the header carries the name of who receives it, as in §4o), 
 level and sheet packets, and then the map to return to. The character who is outside the game receives no packet, but its gain
 and its position are saved, as in the other fights.
 
-What the server does in this iteration: the end part of `Session::after_fight` was taken out into a function that serves both
+What the server does in this step: the end part of `Session::after_fight` was taken out into a function that serves both
 cases (`conclude`). An end without a player action goes through `end_without_action`, which sends the `GE` to each connected character
 of the fight (`Presence::send_to_character`). The clock of `net.rs` now runs with all the server's locks (the same order
 as `with_world`), because the end needs characters, inventories and maps.
@@ -1218,9 +1218,9 @@ stays for when a data asks for it.
 
 **Fixed group (server part, pending).** The file already brings the fixed groups of each map (optional field of
 `46-formato-de-dados.md` §6.16), and the server reads and keeps them. It does not yet put them on the map: the placement (given or
-drawn cell, one drawn grade per monster, and the reappearance time) is left for the next server iteration.
+drawn cell, one drawn grade per monster, and the reappearance time) is left for the next server step.
 
-**Pending items of this iteration**
+**Pending items of this step**
 - **Alignment (pending).** The game only draws, for a random group, monsters of neutral alignment, and a group with no neutral
   candidate comes out empty. `monstros.txt` does not bring the alignment; the server still draws any candidate.
 - **Fixed group at the limit (pending).** The game adds the fixed groups twice when checking the map's group limit.
@@ -1258,7 +1258,7 @@ and note the difference in the pending items.
    14th field, `:xp:kamas:vida:energia`; lines of 8, 10 and 13 fields (old text) remain valid, with maximum energy. Energy only changes at the end of
    a fight, and that end always saves the `xp`, so energy never needs a line without `xp`.
 
-What the server does in this iteration: the `energy` module has the pure rules (maximum value, loss per level, what the loss leaves,
+What the server does in this step: the `energy` module has the pure rules (maximum value, loss per level, what the loss leaves,
 the dead value). `Character` gets the field `energy`; `characters.rs` reads and writes the 14th field; `conclude` applies the loss to
 each character of the fight when the group won (team 0 with no living fighter) or when it left dead, sends the `Im034` and sets
 life to 1 when there is still energy; the sheet (`sheet`) comes out with the energy. In `retro-protocol`, `Stats::with_energy` puts the
@@ -1291,7 +1291,7 @@ Pending items of this section:
    uses only the level. We follow the code: alignment does not exist on the server yet.
 9. Honor: the game takes honor in a fight against another character. The server's fights are against a group, so nothing applies.
 
-Status on 18/12 (iteration T268): pending items 1 to 9 are closed by §22, §23 and §36 (dead and ghost, save point,
+Status: pending items 1 to 9 are closed by §22, §23 and §36 (dead and ghost, save point,
 weapon wear, pet through `pet_loses_fight`, recovery at the tavern and by object, honor by §29); pending item 6 stays
 as our choice (the loss at the end of the fight, with no rule that depends on the instant) and 8 as a difference between sources (we follow the code).
 
@@ -1348,7 +1348,7 @@ gets no random group, and the map's group count stays zero for that case. The gr
 
 **Pending items of this part**
 - **P-A1, P-A2 and P-A3** are in `46-formato-de-dados.md` §6.18.
-- The fixed group does not change with this part: it is still not on the map (it stays for part 2 of this iteration).
+- The fixed group does not change with this part: it is still not on the map (it stays for part 2 of this step).
 
 **Synthetic tests** (invented ids and values): candidate without the alignment field counts as neutral; map with only
 a non-neutral candidate has no group; map with a neutral candidate and another non-neutral draws only the neutral one; line with eight and
@@ -1397,12 +1397,12 @@ the turn-time numbers nor what happens when it ends, so nothing here was confirm
    30 s of turn (without the 2 s) is not executed: the turn ends in place of the action.
 4. Reconnection: the `GAMETURNSTART` that goes to the character who comes back carries the time still left of the turn, and not the full time.
    The reference code sends the time already passed, calculated from a fight start hour that the game itself
-   resets when the fight starts; the number that comes out of there is not a clean time. At the author's request, the server sends the time
+   resets when the fight starts; the number that comes out of there is not a clean time. The server sends the time
    left (30 s minus what has already passed of the turn, never less than zero). Pending 1.
 5. Placement and start of the fight: the placement clock is in §19. When the fight starts, the first turn starts at the same
    instant, and its clock counts as in the others.
 
-What the server does in this iteration:
+What the server does in this step:
 
 - `Fight` keeps when each fighter's turn started (the fighter's id and the instant in milliseconds), and the mark is now made
   by the server's connection after each action of the fight and by the clock every second (`Fight::mark_clock`).
@@ -1422,7 +1422,7 @@ Pending items of this section:
    30 s without the 2 s of the pass, as in the reference code.
 3. Monsters: the server plays the monster's turn at once; the game plays with a delay, and the monster's turn also has the
    32 s limit. The delay is not ported: there is no way to confirm the order of this delay's packets without a real client.
-4. Abandon and leaving by whoever is disconnected (§11, §12) stay as they were; this iteration only puts the clock on the
+4. Abandon and leaving by whoever is disconnected (§11, §12) stay as they were; this step only puts the clock on the
    connected fighter.
 
 ## 19. Placement time (iteration tt-2)
@@ -1436,7 +1436,7 @@ Rule of the reference code (the community did not confirm the number nor the aut
    position themselves stays on the cell they were on.
 3. If the fight has already started (everyone ready before the time), the clock does nothing.
 
-What the server does in this iteration: `Fight::start_placement` (called when the fight is created, with the instant), and
+What the server does in this step: `Fight::start_placement` (called when the fight is created, with the instant), and
 `Fight::placement_over`. The clock (`session::connected_ticks`) calls `Fight::start_on_time` when the time ends, and
 sends the start packets to the fight's characters. The common start (everyone ready) and the start by the clock use the
 same part of `Fight` (`Fight::start_messages`).
@@ -1487,12 +1487,12 @@ Rules for the format (`46-formato-de-dados.md` §6.19, to be corrected by the im
 
 **Orientation of the random groups (P-G7, closed).** The game gives the random group only odd orientation (1, 3, 5 or 7),
 each with the same chance, as the fixed group does. On map 11095 the orientation is 3 for every group, random or fixed. Before
-this iteration, the server drew from 0 to 7 for the random ones.
+this step, the server drew from 0 to 7 for the random ones.
 
 **Distinct cells (checked).** On loading the map, the game first creates the fixed groups, each on the given cell or on a
 drawn free cell. Then it draws the random ones, each on a drawn free cell, and a free cell is a cell with no
 group, no NPC, no player and no object. A group on a given cell is not checked: the game puts it even if another group is
-there. The server follows this in the placement of iteration 0:
+there. The server follows this in the placement:
 - the fixed groups on a given cell enter first, and their cells leave the draw;
 - the groups on a drawn cell and the random ones draw on a free cell, and each cell used leaves the next draw;
 - two fixed groups given to the same cell both stay, as in the game.
@@ -1501,10 +1501,10 @@ Difference that was left (P-G8, closed in §25): when a defeated random group co
 group that is on the map. The server redoes the whole generation (all the groups of the map, in the new composition) and uses the cell
 of that draw, without looking at the cells of the groups that are on the map at this moment. That is why the group that comes back may land on
 a group that is already there. Correcting it requires keeping each returning group's cell in the presence state, which is not part of this
-area; left for the owner's decision.
+area; left for a later decision.
 
-**Pending items of this iteration**
-- **P-G1d (time of a fixed group on a real cell; closed in iteration T081).** The game looks for the time by the group's real
+**Pending items of this step**
+- **P-G1d (time of a fixed group on a real cell; closed).** The game looks for the time by the group's real
   cell. The lines of `mobgroups_fix` now come whole in `grupos-fixos.txt` (`46-formato-de-dados.md` §6.20): each
   group stays on the line's real cell and comes back after the line's time, with the line's composition. The current packet has no group on
   cell `-1` in the scripts, so the case of the drawn group landing on a cell with a line does not appear; if it appears, the group with no
@@ -1512,9 +1512,8 @@ area; left for the owner's decision.
 - **P-G8 (cell of the returning group).** Described above; closed in §25.
 - **P-G9 (free cells).** The game's free-cell draw excludes players, objects and cells with an action on entry; our
   server also excludes the edge and the exits, and does not check objects. The game does not show edge and exit as exclusions in the
-  rules we have seen. To be checked.
-- **Importer (outside the repository).** It must stop writing the default and write `!tempo` only when there is a line. The owner
-  decides when.
+  rules we have seen. Not yet checked.
+- **Importer (outside the repository).** It must stop writing the default and write `!tempo` only when there is a line. The moment of the decision is still open.
 
 **Synthetic tests** (invented ids and values): fixed group on cell `-1` and fixed group with no line do not come back, even with
 `!` on the line, nor with an old line with no `!`; fixed group with a line comes back after its time; orientation of every random group
@@ -1548,7 +1547,7 @@ Each character has a save point: a map and a cell. The new character gets the se
 7. Map without data (the server does not have the point's map): the character stays on the fight's cell. It is our choice for the
    case of a saved point on a map that does not exist; the game has no such case.
 
-What the server does in this iteration: `Character` gets `save_point: Option<(u32, i32)>` (None for a line without a point);
+What the server does in this step: `Character` gets `save_point: Option<(u32, i32)>` (None for a line without a point);
 `characters.rs` reads and writes the two fields and has `set_save_point` (for the zaap and the statue, when they exist) and
 `save_point` (with the starting point when the line has none). `conclude` puts the loser with energy on the point, sends the
 `GDM` of the point's map and removes the character from the fight map's channel. The session of the character who won the action updates
@@ -1600,7 +1599,7 @@ the character dies; afterwards he can become a ghost and return to life through 
    new energy (`As`), with `AR6bk`. If it is not a ghost, the statue does nothing (no reply).
 5. Energy does not come back by itself with time outside the tavern (§15, item 7): the statue is the only return to life here.
 
-What the server does in this iteration: `figure` (the character's appearance on the map and in the lists) comes from the energy: ghost
+What the server does in this step: `figure` (the character's appearance on the map and in the lists) comes from the energy: ghost
 `8004`, dead `classe × 10 + 3`, alive the usual figure. The lost fight that zeroes the energy sends `AR3K` and `M112` to the
 character and the new appearance to the others on the map (`GM|~`). The `F` packet asks for the ghost (`ClientMessage::Release`). On
 entering the map, the character receives the state its energy asks for. The phoenix statue (map `8534`, cell `252`)
@@ -1617,7 +1616,7 @@ Pending items of this section:
 3. Phoenix list (`IH`): the game sends ghosts and whoever returns to life the list of phoenix statues (the list is
    game data). Not ported.
 4. Ghost and fight: the game does not let the ghost start or enter a fight. Not checked in the reference code for
-   entering a fight against a group; left for the next iteration, with the check.
+   entering a fight against a group; left for the next step, with the check.
 5. Ghost and movement: the game removes the absent appearance when walking, except for the ghost. The server does not have the absent state
    in the protocol it sends (pending).
 6. Statue on another map: only the statue of map `8534` is ported, the reference code's. Other maps with
@@ -1672,13 +1671,13 @@ with a zaap has a zaap cell (in the map's script) and the map's coordinates and 
    does not put one either. A trip with the list closed does nothing.
 7. On entering the destination map, the character stays on the map's zaap cell (same rule as item 5e).
 
-What the server does in this iteration: the `zaaps.txt` table is read (`game-server/src/zaaps.rs`, spec 46 §11.4) and enters the
+What the server does in this step: the `zaaps.txt` table is read (`game-server/src/zaaps.rs`, spec 46 §11.4) and enters the
 server's state. The known zaaps are kept in a table of the process, per character, in the order they were learned
 (the list follows that order). Using the object and the list (items 1 to 6) come out with `session/zaap.rs`; the saving of the point uses
 `set_save_point` (§22) and saves to the database like the map trip. The new packets are `WC`, `WV` (on both sides),
 `WU` and `WUE`, in `retro-protocol`.
 
-Zaapi (iteration T148). Transport within Bonta and Brâkmar, through the packets `Wc` (list), `Wu<mapa>` (use) and `Wv` (close,
+Zaapi. Transport within Bonta and Brâkmar, through the packets `Wc` (list), `Wu<mapa>` (use) and `Wv` (close,
 in both directions), lowercase siblings of `WC`, `WU` and `WV`:
 
 1. Table. `zaapi.txt`, `mapa:alinhamento` per line, saved by the importer from the `zaapi` table of the reference
@@ -1705,8 +1704,8 @@ in both directions), lowercase siblings of `WC`, `WU` and `WV`:
 Pending items of this section:
 
 1. Known zaaps are saved in the database (table `zaaps`, spec 49, §3 and §6): they enter the list when learned and
-   survive the server restart. In this iteration they stayed only in memory; saving came later, without a new field in the text.
-2. Zaapi (small object of the two cities, graphics 7030 and 7031, ability 157, table `zaapi`): ported (iteration T148),
+   survive the server restart. In this step they stayed only in memory; saving came later, without a new field in the text.
+2. Zaapi (small object of the two cities, graphics 7030 and 7031, ability 157, table `zaapi`): ported,
    rules in the "Zaapi" subsection below.
 3. Subscriber account: the game charges 10 kamas at any distance for the subscriber account. The server has no
    subscriber account; the cost is only the distance's.
@@ -1715,11 +1714,11 @@ Pending items of this section:
    knows the zaap when using it. We follow the code.
    By the code's arithmetic, two maps with zaaps at the same coordinates give cost `-10`: the game lets the character
    gain kamas. The trip to the map itself also gives `-10` (the list shows `0`, but the trip does not use the list's zero).
-   The server does the same, as the code does, and it stays as data to be checked with the owner.
+   The server does the same, as the code does, and it stays as data not yet checked against the original.
 5. Saving the zaap on a map with no zaap cell: the game passes the empty cell to the saving, and the server does not have that
    call with no value. Our choice: nothing changes.
 6. Honor and maps with a condition (the game refuses the zaap with honor three or more, with message `183`, and has two maps with
-   a quest condition). There is no honor on the sheet nor conditions on the server: left for the iteration in which they come in.
+   a quest condition). There is no honor on the sheet nor conditions on the server: left for the step in which they come in.
 7. Alignment block: two destinations cannot be used by one of the alignments (the game does not let the trip happen).
    The sheet has no alignment; left for later. The community speaks of allied villages of an opposing side; the reference code
    only has these two destinations.
@@ -1751,7 +1750,7 @@ does the same:
 - the defeated group from elsewhere and those in a fight are not on the map, so their cells do not leave the draw.
 
 For the server this means:
-- the cell draw uses the seed of the map, of the group and of the generation (a seeded source, which the owner accepts); the result
+- the cell draw uses the seed of the map, of the group and of the generation (a seeded source, which is accepted); the result
   is kept in the presence state together with the group, and holds until the group is defeated again;
 - the excluded cells are those of the NPCs and those of the groups that are on the map now, each on the cell where it is today (the stored
   cell, when the group has already come back once); the fixed and random groups enter this set, and the group
@@ -1764,28 +1763,28 @@ For the server this means:
   rule;
 - the group that loses the fight comes back to the same place it was in, with the stored cell.
 
-**Pending items of this iteration**
+**Pending items of this step**
 - **P-G10 (full map).** If there is no free cell, the game returns `-1` and the group stays on a cell that makes no sense. The server
-  uses the cell the generation gives, without checking whether it is occupied. To be checked.
+  uses the cell the generation gives, without checking whether it is occupied. Not yet checked.
 - **P-G11 (map limit).** The game does not create the group if the map already has the maximum number of groups; the server does not count
-  this in this iteration. To be checked.
-- **P-G9** stays as in §21 only for the cell with an action on entry; the players' cell already leaves the draw in this iteration.
+  this in this step. Not yet checked.
+- **P-G9** stays as in §21 only for the cell with an action on entry; the players' cell already leaves the draw in this step.
 
 **Synthetic tests** (invented ids and values): on a map with three random groups and few cells, a group that comes back
 never lands on the cell of a group present, over many generations; the group that is in a fight or defeated does not occupy the cell; the
-drawn cell is the same when asked again; a group that comes back never lands on the cell of a character on the map (session, 20 iterations
+drawn cell is the same when asked again; a group that comes back never lands on the cell of a character on the map (session, 20 steps
 in each of the two free cells); the 10295 from level 4 to 8 wins (session); two requests with the same occupied cells give the same cell; the fixed group comes back
 on its cell; the presence keeps the cell, and the announced actor carries that cell.
 
 ## 26. Quests
 
-The quest book on the game server. The messages are those of spec 19 §1, already read by the protocol. Iteration qst-1 fixed
-the character's state and the table's form, with no code. Iteration qst-2 puts the types and the table in memory
-(`crates/game-server/src/quests.rs`). Iteration qst-3 keeps that progress and replies `QL` and `QS`. Iteration qst-4 saves the
-progress in the character's record. Iteration qst-5 starts the quest through a dialog answer. Iteration qst-6 fulfills the
-objective of talking to an NPC. Iteration qst-7 delivers the item the objective asks for. Iteration qst-8 fulfills the objective of
-defeating a monster alone. Iteration qst-9 fulfills the objective of discovering a map. Iteration T074 also fulfills the one of discovering by world coordinates (`DiscoverAt`, spec 46 §28): the map change calls `QuestBooks::arrive(personagem, mapa, origem)`. Iteration qst-10 delivers the reward
-of the step and makes the quest that requires another one wait. Iteration qst-11 advances the step through a dialog answer.
+The quest book on the game server. The messages are those of spec 19 §1, already read by the protocol. The server fixed
+the character's state and the table's form, with no code. The server puts the types and the table in memory
+(`crates/game-server/src/quests.rs`). The server keeps that progress and replies `QL` and `QS`. The server saves the
+progress in the character's record. The server starts the quest through a dialog answer. The server fulfills the
+objective of talking to an NPC. The server delivers the item the objective asks for. The server fulfills the objective of
+defeating a monster alone. The server fulfills the objective of discovering a map. The server also fulfills the one of discovering by world coordinates (`DiscoverAt`, spec 46 §28): the map change calls `QuestBooks::arrive(personagem, mapa, origem)`. The server delivers the reward
+of the step and makes the quest that requires another one wait. The server advances the step through a dialog answer.
 
 **State per character.** Each quest the character has keeps the step it is on, which objectives of that step are already done
 and whether the quest is completed. `concluída` and `feito` are 0 or 1. A new character has no quest. `QL` lists
@@ -1806,13 +1805,13 @@ exact (V = the condition holds, F = it does not hold):
 | `Qa` | `!=` | V | V | V |
 
 In words: `QE==` holds for whoever never had the quest and for whoever completed it; `QE!=` holds only for whoever NEVER had it (neither
-in progress nor completed; reading of iteration T217, below); `QT` without the quest
+in progress nor completed; reading, below); `QT` without the quest
 holds only with `!=`, and with it holds when NOT completed; `Qa` without the quest holds only with `!=`, and with it holds if
 not completed or if the operator is `!=`. For "show question A before completing 179 and B after", the condition of A is
 `QT!=179`. They are valid in the condition of a dialog question (`Q<pergunta>:<parâmetros>:<respostas>:<seFalso>:<condição>`)
 and in item conditions, and combine with `&` and `|`.
 
-**Check against the reference (iteration T216) and porting decision (iteration T217).** The reference server's condition evaluator
+**Check against the reference and porting decision.** The reference server's condition evaluator
 returns, for `QE` without the quest, "the operator contains `==`" (so `QE!=n` does not hold for whoever never had it); with the quest,
 it holds only if completed. But the reference's NPCs, in this version, speak through NPC scripts that show the requested question without evaluating
 the table's condition, and in the scripts of the NPCs of quests 3, 5, 9, 10, 11, 13, 14, 24, 128, 131 and 151 no answer starts the
@@ -1821,7 +1820,7 @@ original client's data, and the reference ignores it. NPC 196 (quest 18, answer 
 starts a quest, but no map in the pack places it (the line `7388:196:1:564` of `npcs.txt` is NPC 564, on cell 196): in
 practice the reference starts no Astrub quest by script.
 
-**Decision (T217).** When the reference script does not start the quest, the engine follows the original client's dialog table
+**Decision.** When the reference script does not start the quest, the engine follows the original client's dialog table
 (answers `M<n>` and the conditions of the questions), and reads `QE!=n` as "quest n is neither in progress nor completed". Reason: only
 this reading makes the original game's table coherent. The question that offers the start carries `QE!=n` and, as alternative question
 (`seFalso`), the "quest already done" one (14: 1856 offers 1612/1613, 2133 is the speech of whoever already has it); with the reference's reading
@@ -1833,10 +1832,10 @@ already has 190. By the pack, the 11 blocked quests (3, 5, 9, 10, 11, 13, 14, 24
 (test `the_dialog_table_of_the_pack_starts_the_eleven_astrub_quests_for_a_character_who_never_had_them`); 151 already started,
 because the script of 810 only asks 3353 and answer 2987 falls to the table. Tests: `quest_state` and
 `a_start_answer_gated_on_not_having_the_quest_is_shown_to_a_character_who_never_had_it` (conditions.rs), the one in `dialogs.rs`, and the
-socket one `saved_level_30_party_plays_quest_14_started_by_the_dialog_table_over_sockets` (spec 50, T217). The socket test
+socket one `saved_level_30_party_plays_quest_14_started_by_the_dialog_table_over_sockets` (spec 50). The socket test
 `newborn_breed_8_plays_quest_194_to_the_end_over_sockets` fixed the reading of the reference only (3788 appeared to whoever never had
 190); it now starts 190 through the real chain 3786, 3323, 3787, 3325 before 3788. The other quest tests remain the same;
-their `avail:<n>` rules remain substitutes for the start that the table now dispenses with (they were not swapped in this iteration).
+their `avail:<n>` rules remain substitutes for the start that the table now dispenses with (they were not swapped in this step).
 
 **Messages**, in the format of spec 19 §1:
 
@@ -1860,25 +1859,25 @@ step 10 with 100 done: `QL+1;0;;0;0` and `QS1;0;0|10|100,1;101,0||11`. Completed
 
 The table test uses the example above and an invented reward on step 11 (40 experience, 10 kamas, an item 700).
 
-**On the server (iteration qst-3).** The progress stays in memory, per character, separate from the table. With no character chosen
+**On the server.** The progress stays in memory, per character, separate from the table. With no character chosen
 there is no reply. `QL` lists the quests he has and that the table knows, in id order; a quest with no line in the
 table stays out. `QS` does not reply when he does not have the quest or the step is not in the table. The other character of the
 same account does not see the quest. The session test uses the example above.
 
-**Saving (iteration qst-4).** The progress goes in the character's record (spec 49), version 4, after the mount's percentage:
+**Saving.** The progress goes in the character's record (spec 49), version 4, after the mount's percentage:
 a list, in quest id order, of quest, step, objectives done and completed. `concluída` is 0 or 1.
 The objectives done are the ids, in ascending order. A character with no quest saves the empty list. A record of version 3,
 or earlier, reads as an empty list. The quest table is not saved: it is server data. The session test saves the example
 of step 10 and, when reading again, `QL` and `QS` reply as before.
 
-**Starting (iteration qst-5).** A dialog answer `M<missão>` (spec 46 §6.17) starts the quest on the first step, the one
+**Starting.** A dialog answer `M<missão>` (spec 46 §6.17) starts the quest on the first step, the one
 with no previous. The objectives of that step start by being done and the quest is not completed. The server sends
 `Im054;<missão>` (the notice of spec 31 §9) and the dialog closes (`DV`). A quest the table does not have, a step with no first one,
 or a quest the character already has: the progress does not change and no `Im054` comes out; the dialog closes the same way.
-The progress is the same that iteration qst-4 saves. The session test uses the example above: the answer starts quest 1 on step 10,
+The progress is the same that the server saves. The session test uses the example above: the answer starts quest 1 on step 10,
 `QL` replies `QL+1;0;;0;0` and `QS` replies `QS1;0;0|10|100,0;101,0||11`.
 
-**Talking (iteration qst-6).** An objective can be of type 1 (spec 19 §2): talking to an NPC, by the model number. The
+**Talking.** An objective can be of type 1 (spec 19 §2): talking to an NPC, by the model number. The
 other objectives keep only the id; talking does not fulfil them. Opening the dialog with that model (`DC` accepted: `DCK` and the
 question) marks the objective of the current step as done and sends `Im055;<missão>` after the speech, once per quest that
 gained an objective. The step does not advance, the quest does not become completed and the reward does not come out. Refused dialog, another
@@ -1886,7 +1885,7 @@ model, objective already done, objective of another step or quest already comple
 The session test starts from the step 10 example, with objective 100 asking for model 7001: after the `DC` of that NPC,
 `QS` replies `QS1;0;0|10|100,1;101,0||11` and `QL` stays `QL+1;0;;0;0`.
 
-**Delivering (iteration qst-7).** An objective can ask for a quantity of an item model from an NPC (the NPC's model number). The
+**Delivering.** An objective can ask for a quantity of an item model from an NPC (the NPC's model number). The
 other objectives keep only the id; opening the dialog does not fulfil them and does not take an item. Opening the dialog with
 that NPC (`DC` accepted: `DCK` and the question), when the bag has at least that quantity, takes that quantity (the bag
 changes, `Ow`, `Im022;<quantidade>~<modelo>`) and marks the objective of the current step as done. `Im055;<missão>` comes out after
@@ -1896,7 +1895,7 @@ objective already done, objective of another step or quest already completed: th
 The session test starts from the step 10 example, with objective 100 asking for 3 of model 9101 from NPC 7001: with 2 in the bag
 the `DC` does not mark; with 3, `QS` replies `QS1;0;0|10|100,1;101,0||11` and `QL` stays `QL+1;0;;0;0`.
 
-**Defeating (iteration qst-8).** An objective can ask to defeat, alone, a quantity of a monster model. The other
+**Defeating.** An objective can ask to defeat, alone, a quantity of a monster model. The other
 objectives keep only the id; defeating does not fulfil them. A won fight against a group, in which the character is the only
 one in the fight and did not abandon it, and in which the group's monsters bring at least that quantity of that model, marks the
 objective of the current step as done. `Im055;<missão>` comes out after the `GE` and before the map, once per quest that gained
@@ -1907,7 +1906,7 @@ quest already completed: the progress does not change and no `Im055` comes out. 
 objective 100 asking for 1 of model 9001: after the fight won alone against the group that has that model, `QS` replies
 `QS1;0;0|10|100,1;101,0||11` and `QL` stays `QL+1;0;;0;0`.
 
-**Discovering (iteration qst-9).** An objective can ask to discover a map, by the map number. The other objectives
+**Discovering.** An objective can ask to discover a map, by the map number. The other objectives
 keep only the id; reaching a map does not fulfil them. A map change to that number (the `GDM` answer of the change)
 marks the objective of the current step as done. `Im055;<missão>` comes out after the `GDM`, once per quest that gained an
 objective. The step does not advance, the quest does not become completed and the reward does not come out. Creating the game already on that
@@ -1916,7 +1915,7 @@ does not change and no `Im055` comes out. The session test starts from the step 
 character enters: the `GC1` does not mark; walking to an exit that leads to another map does not either; on returning to the requested
 map, `QS` replies `QS1;0;0|10|100,1;101,0||11` and `QL` stays `QL+1;0;;0;0`. Arriving again does not send `Im055`.
 
-**Reward (iteration qst-10).** While an objective is missing on the step, what iterations qst-6 to qst-9 say continues: the step
+**Reward.** While an objective is missing on the step, what the server say continues: the step
 does not advance, the quest does not become completed and the reward does not come out. When the mark leaves all the objectives of the current step
 done, that step's reward comes out once. Experience above zero adds to the character's (`Im08;<experiência>`),
 the level rises by what the experience table reaches, never going down (`AN<nível>`, once per level gained) and the
@@ -1929,12 +1928,12 @@ The session test uses a single step, objective 100 of talking to NPC 7001, rewar
 an item 9101 (plus an item of zero quantity and a model with no line): the `DC` marks and `Im055`, `Im056`, `Im08;40`,
 `AN`, `Im045;10` and `Im021;1~9101` come out. `QL` replies `QL+1;1;;0;0` and `QS` replies `QS1;0;0|10|100,1||`. Life does not change.
 
-**Requires another (iteration qst-10).** A quest can name another that must be completed in that character's book.
+**Requires another.** A quest can name another that must be completed in that character's book.
 Without it, the `M` answer does not start, no `Im054` comes out and the dialog closes. The other character of the account does not count. The session
 test tries quest 2, which requires 1, before 1 is completed: `QL` stays `QL+`. After 1 is completed, the same
 answer starts 2 (`Im054;2`) and `QL` replies `QL+1;1;;0;0|2;0;;0;0`.
 
-**Advancing (iteration qst-11).** A dialog answer `A<missão>` (spec 46 §6.17) moves the character from the current step to the
+**Advancing.** A dialog answer `A<missão>` (spec 46 §6.17) moves the character from the current step to the
 next one, only when all the objectives of the current step are already done and the step has a neighbour. The objectives of the next one
 start by being done. The quest does not become completed, the reward does not come out again and no `Im` comes out. The dialog closes (`DV`).
 A quest the table does not have, a quest the character does not have, an objective still to be done, a step with no next one or a quest
@@ -1946,27 +1945,27 @@ leaves `QS` at `QS1;0;0|10|100,0||11`. Opening the dialog with 7001 marks 100 (`
 `QS1;0;0|11|102,0|10||500` and `QL` stays `QL+1;0;;0;0`. Objective 102 also asks for 7001: opening the dialog marks it,
 completes (`Im055`, `Im056`) and `QL` replies `QL+1;1;;0;0`. The `A` answer after completion changes nothing.
 
-**Incarnam catalogue (iterations qst-12 to qst-17).** The table is not saved (it is server data); the server seeds the Incarnam
-chain of spec 31 §3 at the start. `quests::incarnam()` gives the quests, one or two per iteration. Iteration qst-12 puts 172
+**Incarnam catalogue (the server to qst-17).** The table is not saved (it is server data); the server seeds the Incarnam
+chain of spec 31 §3 at the start. `quests::incarnam()` gives the quests, one or two per step. The server puts 172
 (one step: defeat the class alone and talk to 843; 105 experience) and 173 (two steps: deliver 3 of item 384 to
-846 for 120 experience and 150 kamas, then discover map 10307 for 25 experience). Iteration qst-13 adds
+846 for 120 experience and 150 kamas, then discover map 10307 for 25 experience). The server adds
 174 (one step: defeat 976, 974, 971 and 980 alone; 370 experience and item 8536) and 179 (one step: talk to
-860, 861, 862 and return to 855; 230 experience). Iteration qst-14 adds 180 (one step: talk to 858, 859, 848 and
+860, 861, 862 and return to 855; 230 experience). The server adds 180 (one step: talk to 858, 859, 848 and
 return to 855; 150 experience and item 8535; requires 179) and 181 (one step: talk to 857 and deliver 1 of item 8528 to
-858; 50 experience and 75 kamas). Iteration qst-15 adds 182 (one step: deliver 1 of item 8529 to 859; 150 experience;
-requires 181) and 183 (one step: talk to 868; 20 experience). Iteration qst-16 adds 184 (one
+858; 50 experience and 75 kamas). The server adds 182 (one step: deliver 1 of item 8529 to 859; 150 experience;
+requires 181) and 183 (one step: talk to 868; 20 experience). The server adds 184 (one
 step: deliver 6 of item 289 and 6 of item 421 to 869; 250 experience, 2 of item 6897 and 1 of item 8537) and 185 (one
-step: deliver 4 of item 311 to 870; 75 experience and 25 kamas). Iteration qst-17 adds 188 (one step: defeat
+step: deliver 4 of item 311 to 870; 75 experience and 25 kamas). The server adds 188 (one step: defeat
 alone 1 of model 999 and talk to 876; 25 experience), which completes the chain of spec 31 §3. The objective id
 that the spec does not record is a substitute (the client only repeats it in `QS`). The test `the_incarnam_catalog_holds_the_first_eleven_quests`
 checked the table; the session test `the_seeded_incarnam_catalog_starts_172_and_marks_the_talk_objective` starts 172
 with an answer and marks the objective of talking to 843.
 
-**Step speech (iterations qst-18 to qst-21).** The table in §3 of spec 31 records the dialog question with which each quest opens; the step
-keeps that number and `QS` repeats it in the `fala` field (spec 19 §1). Iteration qst-18 seeds the speech of the first two
+**Step speech (the server to qst-21).** The table in §3 of spec 31 records the dialog question with which each quest opens; the step
+keeps that number and `QS` repeats it in the `fala` field (spec 19 §1). The server seeds the speech of the first two
 quests: 172 opens on question 3540 and 173, on its first step, on 3567 (the second step, of discovering the map, has no
-speech). Iteration qst-19 seeds the speech of the next two: 174 opens on question 3573 and 179 on 3636. Iteration qst-20
-seeds the speech of 180 (question 3637) and of 181 (question 3646). Iteration qst-21 seeds the speech of the last four: 183 opens
+speech). The server seeds the speech of the next two: 174 opens on question 3573 and 179 on 3636. Step qst-20
+seeds the speech of 180 (question 3637) and of 181 (question 3646). The server seeds the speech of the last four: 183 opens
 on question 3706, 184 on 3710, 185 on 3718 and 188 on 3771. The test
 `the_incarnam_catalog_holds_the_first_eleven_quests` checks the speeches; the session test
 `the_seeded_incarnam_catalog_starts_172_and_marks_the_talk_objective` opens the dialog with 843 on question 3540, starts 172
@@ -1977,55 +1976,55 @@ opens the dialog with 847 on question 3573, starts 174 and `QS` repeats `...|||3
 `the_seeded_incarnam_catalog_starts_184_with_its_dialogue_question` open the dialogs with 868 (question 3706) and 869
 (question 3710), start 183 and 184, and `QS` repeats `...|||3706` and `...|||3710`.
 
-**Playing from start to end (iteration qst-22).** A session test plays the whole seeded 172: starts the quest on the first step, defeats 973 alone in a won fight (the objective of defeating becomes done and `Im055` comes out), talks to 843 (the objective of talking becomes done, `Im055` comes out, the step has no next and the quest becomes completed with `Im056`) and receives the reward of 105 experience (`Im08`), which enters the character's. `QL` replies `QL+172;1;;0;0` and `QS` repeats the step with both objectives done. The test is `the_seeded_incarnam_catalog_plays_172_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Playing from start to end.** A session test plays the whole seeded 172: starts the quest on the first step, defeats 973 alone in a won fight (the objective of defeating becomes done and `Im055` comes out), talks to 843 (the objective of talking becomes done, `Im055` comes out, the step has no next and the quest becomes completed with `Im056`) and receives the reward of 105 experience (`Im08`), which enters the character's. `QL` replies `QL+172;1;;0;0` and `QS` repeats the step with both objectives done. The test is `the_seeded_incarnam_catalog_plays_172_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Playing from start to end (iteration qst-23).** A session test plays the whole seeded 173: starts the quest at 846 (accepted answer, `Im054`), talks again to 846 who takes the 3 of item 384 from the bag (`Im022`) and completes the step with the reward of 120 experience (`Im08`) and 150 kamas (`Im045`); the answer `A173` moves the step to the next one (discover 10307) without completing the quest, and arriving at map 10307 by a map change marks the discovery (`Im055`), completes the quest (`Im056`) and gives the 25 experience (`Im08`) of the last step. `QL` replies `QL+173;1;;0;0` and `QS` repeats the last step with the objective done. The test is `the_seeded_incarnam_catalog_plays_173_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Playing from start to end.** A session test plays the whole seeded 173: starts the quest at 846 (accepted answer, `Im054`), talks again to 846 who takes the 3 of item 384 from the bag (`Im022`) and completes the step with the reward of 120 experience (`Im08`) and 150 kamas (`Im045`); the answer `A173` moves the step to the next one (discover 10307) without completing the quest, and arriving at map 10307 by a map change marks the discovery (`Im055`), completes the quest (`Im056`) and gives the 25 experience (`Im08`) of the last step. `QL` replies `QL+173;1;;0;0` and `QS` repeats the last step with the objective done. The test is `the_seeded_incarnam_catalog_plays_173_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Playing from start to end (iteration qst-24).** A session test plays the whole seeded 174: starts the quest on the first step and alone wins a fight against a group with the four monsters (976, 974, 971 and 980), which leaves the four objectives of defeating done (`Im055`); with no next step it completes the quest (`Im056`) and pays the reward of 370 experience (`Im08`) and item 8536, which enters the bag (`Im021`). `QL` replies `QL+174;1;;0;0` and `QS` repeats the step with the four objectives done. The test is `the_seeded_incarnam_catalog_plays_174_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Playing from start to end.** A session test plays the whole seeded 174: starts the quest on the first step and alone wins a fight against a group with the four monsters (976, 974, 971 and 980), which leaves the four objectives of defeating done (`Im055`); with no next step it completes the quest (`Im056`) and pays the reward of 370 experience (`Im08`) and item 8536, which enters the bag (`Im021`). `QL` replies `QL+174;1;;0;0` and `QS` repeats the step with the four objectives done. The test is `the_seeded_incarnam_catalog_plays_174_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Playing from start to end (iteration qst-25).** A session test plays the whole seeded 179: starts the quest at 855 (accepted answer, `Im054`) and talks, one by one, with the three guards 860, 861 and 862 (each conversation marks the talk objective and `Im055` comes out), and back at 855 the last talk objective becomes done; with no next step it completes the quest (`Im056`) and pays the reward of 230 experience (`Im08`). `QL` replies `QL+179;1;;0;0` and `QS` repeats the step with the four objectives done. The test is `the_seeded_incarnam_catalog_plays_179_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Playing from start to end.** A session test plays the whole seeded 179: starts the quest at 855 (accepted answer, `Im054`) and talks, one by one, with the three guards 860, 861 and 862 (each conversation marks the talk objective and `Im055` comes out), and back at 855 the last talk objective becomes done; with no next step it completes the quest (`Im056`) and pays the reward of 230 experience (`Im08`). `QL` replies `QL+179;1;;0;0` and `QS` repeats the step with the four objectives done. The test is `the_seeded_incarnam_catalog_plays_179_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Playing from start to end (iteration qst-26).** A session test plays the whole seeded 180: the quest requires 179 completed, and the accepted answer at 855 only starts 180 after that (before, `DR` only closes the dialog and `QL` stays empty). With 179 completed, starts the quest at 855 (`Im054`) and talks, one by one, with 858, 859 and 848 (each conversation marks the talk objective and `Im055` comes out), and back at 855 the last talk objective becomes done; with no next step it completes the quest (`Im056`) and pays the reward of 150 experience (`Im08`) and item 8535, which enters the bag (`Im021`). `QL` replies `QL+179;1;;0;0|180;1;;0;0` and `QS` repeats the step with the four objectives done. The test is `the_seeded_incarnam_catalog_plays_180_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Playing from start to end.** A session test plays the whole seeded 180: the quest requires 179 completed, and the accepted answer at 855 only starts 180 after that (before, `DR` only closes the dialog and `QL` stays empty). With 179 completed, starts the quest at 855 (`Im054`) and talks, one by one, with 858, 859 and 848 (each conversation marks the talk objective and `Im055` comes out), and back at 855 the last talk objective becomes done; with no next step it completes the quest (`Im056`) and pays the reward of 150 experience (`Im08`) and item 8535, which enters the bag (`Im021`). `QL` replies `QL+179;1;;0;0|180;1;;0;0` and `QS` repeats the step with the four objectives done. The test is `the_seeded_incarnam_catalog_plays_180_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Playing from start to end (iteration qst-27).** A session test plays the whole seeded 181: the accepted answer at 856 starts the quest (`Im054`), talking to 857 marks the talk objective (`Im055`), and talking to 858 with item 8528 in the bag takes the item (`Im022`), leaves the two objectives of the step done, with no next step it completes the quest (`Im056`) and pays the reward of 50 experience (`Im08`) and 75 kamas (`Im045`). `QL` replies `QL+181;1;;0;0` and `QS` repeats the step with the two objectives done. The test is `the_seeded_incarnam_catalog_plays_181_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Playing from start to end.** A session test plays the whole seeded 181: the accepted answer at 856 starts the quest (`Im054`), talking to 857 marks the talk objective (`Im055`), and talking to 858 with item 8528 in the bag takes the item (`Im022`), leaves the two objectives of the step done, with no next step it completes the quest (`Im056`) and pays the reward of 50 experience (`Im08`) and 75 kamas (`Im045`). `QL` replies `QL+181;1;;0;0` and `QS` repeats the step with the two objectives done. The test is `the_seeded_incarnam_catalog_plays_181_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Playing from start to end (iteration qst-28).** A session test plays the whole seeded 182: the quest requires 181 completed, and does not start while 181 is open (`QL` stays empty and `QS182` does not reply). With 181 completed, 182 starts on the first step (`QL+181;1;;0;0|182;0;;0;0`) and talking to 859 with item 8529 in the bag takes the item (`Im022`), leaves the only objective of the step done, with no next step it completes the quest (`Im056`) and pays the reward of 150 experience (`Im08`). `QL` replies `QL+181;1;;0;0|182;1;;0;0` and `QS` repeats the step with the objective done. The test is `the_seeded_incarnam_catalog_plays_182_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Playing from start to end.** A session test plays the whole seeded 182: the quest requires 181 completed, and does not start while 181 is open (`QL` stays empty and `QS182` does not reply). With 181 completed, 182 starts on the first step (`QL+181;1;;0;0|182;0;;0;0`) and talking to 859 with item 8529 in the bag takes the item (`Im022`), leaves the only objective of the step done, with no next step it completes the quest (`Im056`) and pays the reward of 150 experience (`Im08`). `QL` replies `QL+181;1;;0;0|182;1;;0;0` and `QS` repeats the step with the objective done. The test is `the_seeded_incarnam_catalog_plays_182_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Playing from start to end (iteration qst-29).** A session test plays the whole seeded 183: the accepted answer at 868 starts the quest on the first step (`Im054`) and talking again to 868 marks the only talk objective (`Im055`); with no next step it completes the quest (`Im056`) and pays the reward of 20 experience (`Im08`). `QL` replies `QL+183;1;;0;0` and `QS` repeats the step with the objective done. The test is `the_seeded_incarnam_catalog_plays_183_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Playing from start to end.** A session test plays the whole seeded 183: the accepted answer at 868 starts the quest on the first step (`Im054`) and talking again to 868 marks the only talk objective (`Im055`); with no next step it completes the quest (`Im056`) and pays the reward of 20 experience (`Im08`). `QL` replies `QL+183;1;;0;0` and `QS` repeats the step with the objective done. The test is `the_seeded_incarnam_catalog_plays_183_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Playing from start to end (iteration qst-30).** A session test plays the whole seeded 184: the accepted answer at 869 starts the quest on the first step (`Im054`) and talking to 869 with the two items in the bag (6 of 289 and 6 of 421) takes both (`Im022`), leaves the two objectives of the step done, with no next step it completes the quest (`Im056`) and pays the reward of 250 experience (`Im08`) plus 2 of 6897 and 1 of 8537 in the bag (`Im021`). `QL` replies `QL+184;1;;0;0` and `QS` repeats the step with the two objectives done. The test is `the_seeded_incarnam_catalog_plays_184_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Playing from start to end.** A session test plays the whole seeded 184: the accepted answer at 869 starts the quest on the first step (`Im054`) and talking to 869 with the two items in the bag (6 of 289 and 6 of 421) takes both (`Im022`), leaves the two objectives of the step done, with no next step it completes the quest (`Im056`) and pays the reward of 250 experience (`Im08`) plus 2 of 6897 and 1 of 8537 in the bag (`Im021`). `QL` replies `QL+184;1;;0;0` and `QS` repeats the step with the two objectives done. The test is `the_seeded_incarnam_catalog_plays_184_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Playing from start to end (iteration qst-31).** A session test plays the whole seeded 185: the accepted answer at 870 (question 3718) starts the quest on the first step (`Im054`) and talking to 870 with the four items 311 in the bag takes the four (`Im022`), leaves the only objective of the step done, with no next step it completes the quest (`Im056`) and pays the reward of 75 experience (`Im08`) plus 25 kamas (`Im045`). `QL` replies `QL+185;1;;0;0` and `QS` repeats the step with the objective done. The test is `the_seeded_incarnam_catalog_plays_185_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Playing from start to end.** A session test plays the whole seeded 185: the accepted answer at 870 (question 3718) starts the quest on the first step (`Im054`) and talking to 870 with the four items 311 in the bag takes the four (`Im022`), leaves the only objective of the step done, with no next step it completes the quest (`Im056`) and pays the reward of 75 experience (`Im08`) plus 25 kamas (`Im045`). `QL` replies `QL+185;1;;0;0` and `QS` repeats the step with the objective done. The test is `the_seeded_incarnam_catalog_plays_185_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Playing from start to end (iteration qst-32).** A session test plays the whole seeded 188: starts the quest on the first step, alone wins a fight against a group with monster 999 (the only objective of the step, 778, becomes done and `Im055` comes out; the step has no next and the quest becomes completed with `Im056`, without talking to 876, as in the pack and in the reference) and receives the reward of 25 experience (`Im08`), which enters the character's. `QL` replies `QL+188;1;;0;0` and `QS` repeats the step with the objective done. With this one, the eleven quests of the chain of spec 31 §3 are played from start to end on this server. The test is `the_seeded_incarnam_catalog_plays_188_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Playing from start to end.** A session test plays the whole seeded 188: starts the quest on the first step, alone wins a fight against a group with monster 999 (the only objective of the step, 778, becomes done and `Im055` comes out; the step has no next and the quest becomes completed with `Im056`, without talking to 876, as in the pack and in the reference) and receives the reward of 25 experience (`Im08`), which enters the character's. `QL` replies `QL+188;1;;0;0` and `QS` repeats the step with the objective done. With this one, the eleven quests of the chain of spec 31 §3 are played from start to end on this server. The test is `the_seeded_incarnam_catalog_plays_188_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Gathering for 184 (iteration qst-33).** A session test plays the whole seeded 184 from start to end, obtaining the two items of the step by gathering, and not through the console: the character learns the trade, gathers item 289 from an object on the map and 421 from another (`GA500`, the wait, the end), the bag reaches at least six of each, and talking to 869 takes six of each (`Im022`), completes the quest (`Im056`) and pays 250 experience (`Im08`) plus 2 of 6897 and 1 of 8537 (`Im021`). `QL` replies `QL+184;1;;0;0`. This is what the table in §3 of spec 31 calls gathering: the items come from the map, not from a ready delivery. The test is `the_seeded_incarnam_catalog_plays_184_to_the_end_by_gathering`, in `crates/game-server/src/session/quests.rs`.
+**Gathering for 184.** A session test plays the whole seeded 184 from start to end, obtaining the two items of the step by gathering, and not through the console: the character learns the trade, gathers item 289 from an object on the map and 421 from another (`GA500`, the wait, the end), the bag reaches at least six of each, and talking to 869 takes six of each (`Im022`), completes the quest (`Im056`) and pays 250 experience (`Im08`) plus 2 of 6897 and 1 of 8537 (`Im021`). `QL` replies `QL+184;1;;0;0`. This is what the table in §3 of spec 31 calls gathering: the items come from the map, not from a ready delivery. The test is `the_seeded_incarnam_catalog_plays_184_to_the_end_by_gathering`, in `crates/game-server/src/session/quests.rs`.
 
-**Winning the fight with a real spell (iteration qst-34).** A session test plays the fight of the seeded 172 to the end without lowering the monster's life from outside: a single 973 with the table's real life, the character casts the low-level spell (`GA3007`) at the adjacent monster, the fight ends (`GE`) and the objective of defeating becomes done (`Im055`), as in a real combat; talking to 843 completes the quest and pays the 105 experience (`Im08`). It is the first step towards the playable fights of the path, truly, without the shortcut of zeroing the life. The test is `the_seeded_incarnam_catalog_wins_the_172_fight_with_a_real_spell`, in `crates/game-server/src/session/quests.rs`.
+**Winning the fight with a real spell.** A session test plays the fight of the seeded 172 to the end without lowering the monster's life from outside: a single 973 with the table's real life, the character casts the low-level spell (`GA3007`) at the adjacent monster, the fight ends (`GE`) and the objective of defeating becomes done (`Im055`), as in a real combat; talking to 843 completes the quest and pays the 105 experience (`Im08`). It is the first step towards the playable fights of the path, truly, without the shortcut of zeroing the life. The test is `the_seeded_incarnam_catalog_wins_the_172_fight_with_a_real_spell`, in `crates/game-server/src/session/quests.rs`.
 
-**Winning the fight with a real spell (iteration qst-35).** The same session test, now for the seeded 188: a single 999 with the table's real life, the character casts the low-level spell (`GA3007`) at the adjacent monster, the fight ends (`GE`) without lowering the life from outside and the objective of defeating becomes done (`Im055`), which completes the quest (`Im056`) and pays the 25 experience (`Im08`). The test is `the_seeded_incarnam_catalog_wins_the_188_fight_with_a_real_spell`, in `crates/game-server/src/session/quests.rs`.
+**Winning the fight with a real spell.** The same session test, now for the seeded 188: a single 999 with the table's real life, the character casts the low-level spell (`GA3007`) at the adjacent monster, the fight ends (`GE`) without lowering the life from outside and the objective of defeating becomes done (`Im055`), which completes the quest (`Im056`) and pays the 25 experience (`Im08`). The test is `the_seeded_incarnam_catalog_wins_the_188_fight_with_a_real_spell`, in `crates/game-server/src/session/quests.rs`.
 
-**Winning the fight with a real spell (iteration qst-36).** The same session test, now for the seeded 174 and its group of four monsters (976, 974, 971 and 980), each with the table's real (low) life: the character casts the low-level spell (`GA3007`) on two of them, passes the turn (`Gt`), the monsters play, and with two more real spells knocks down the last two; the fight ends (`GE`) without lowering the life from outside, the four objectives of defeating become done (`Im055`), with no next step the quest becomes completed (`Im056`) and the reward comes out (370 experience `Im08` and item 8536 in the bag, `Im021`). It is the first group fight of the playable path won only with spells. The test is `the_seeded_incarnam_catalog_wins_the_174_fight_with_a_real_spell`, in `crates/game-server/src/session/quests.rs`.
+**Winning the fight with a real spell.** The same session test, now for the seeded 174 and its group of four monsters (976, 974, 971 and 980), each with the table's real (low) life: the character casts the low-level spell (`GA3007`) on two of them, passes the turn (`Gt`), the monsters play, and with two more real spells knocks down the last two; the fight ends (`GE`) without lowering the life from outside, the four objectives of defeating become done (`Im055`), with no next step the quest becomes completed (`Im056`) and the reward comes out (370 experience `Im08` and item 8536 in the bag, `Im021`). It is the first group fight of the playable path won only with spells. The test is `the_seeded_incarnam_catalog_wins_the_174_fight_with_a_real_spell`, in `crates/game-server/src/session/quests.rs`.
 
-**Winning the fight with the table's class spell (iteration qst-37).** Iterations qst-34 to qst-36 cast the low-level spell with the spell table empty, in which the server uses its own values (`SPELL_DAMAGE` from 10 to 3 AP). This iteration, a session test plays the seeded 188 with a real spell table: the character's class starting spell (breed 2, the 7) is in the table with the spec's values (3 AP, range 1 to 6, 4 neutral damage), and not the 10 of the shortcut. A single 999 with the table's real life (6) survives the first cast with 2 life (proof that the spell took 4, and not 10), the turn passes (`Gt`), the blank-AI monster does nothing, and the second real cast knocks the monster down; the fight ends (`GE`) without lowering the life from outside and the objective of defeating becomes done (`Im055`), which completes the quest (`Im056`) and pays the 25 experience (`Im08`). It is the first fight of the path won by the class spell read from the table, and not by the empty-table shortcut. The test is `the_seeded_incarnam_catalog_wins_the_188_fight_with_a_class_spell`, in `crates/game-server/src/session/quests.rs`.
+**Winning the fight with the table's class spell.** the server cast the low-level spell with the spell table empty, in which the server uses its own values (`SPELL_DAMAGE` from 10 to 3 AP). This step, a session test plays the seeded 188 with a real spell table: the character's class starting spell (breed 2, the 7) is in the table with the spec's values (3 AP, range 1 to 6, 4 neutral damage), and not the 10 of the shortcut. A single 999 with the table's real life (6) survives the first cast with 2 life (proof that the spell took 4, and not 10), the turn passes (`Gt`), the blank-AI monster does nothing, and the second real cast knocks the monster down; the fight ends (`GE`) without lowering the life from outside and the objective of defeating becomes done (`Im055`), which completes the quest (`Im056`) and pays the 25 experience (`Im08`). It is the first fight of the path won by the class spell read from the table, and not by the empty-table shortcut. The test is `the_seeded_incarnam_catalog_wins_the_188_fight_with_a_class_spell`, in `crates/game-server/src/session/quests.rs`.
 
-**Winning the fight with the table's class spell (iteration qst-38).** The same session test of iteration qst-37, now for the seeded 172 and its class monster 973: with the real spell table (the breed 2 starting spell, the 7, with 3 AP, range 1 to 6 and 4 neutral damage), a single 973 with the table's real life (6) survives the first cast with 2 life (proof that the spell took 4, not the 10 of the empty-table shortcut), the turn passes (`Gt`), the blank-AI monster does nothing, and the second real cast knocks the monster down; the fight ends (`GE`) without lowering the life from outside and the objective of defeating becomes done (`Im055`); talking to 843 completes the quest (`Im056`) and pays the 105 experience (`Im08`). It is the first quest of the path (172) won by the class spell read from the table. The test is `the_seeded_incarnam_catalog_wins_the_172_fight_with_a_class_spell`, in `crates/game-server/src/session/quests.rs`.
+**Winning the fight with the table's class spell.** The same session test, now for the seeded 172 and its class monster 973: with the real spell table (the breed 2 starting spell, the 7, with 3 AP, range 1 to 6 and 4 neutral damage), a single 973 with the table's real life (6) survives the first cast with 2 life (proof that the spell took 4, not the 10 of the empty-table shortcut), the turn passes (`Gt`), the blank-AI monster does nothing, and the second real cast knocks the monster down; the fight ends (`GE`) without lowering the life from outside and the objective of defeating becomes done (`Im055`); talking to 843 completes the quest (`Im056`) and pays the 105 experience (`Im08`). It is the first quest of the path (172) won by the class spell read from the table. The test is `the_seeded_incarnam_catalog_wins_the_172_fight_with_a_class_spell`, in `crates/game-server/src/session/quests.rs`.
 
-**Winning the group fight with the table's class spell (iteration qst-39).** The same session test of iteration qst-36, now for the seeded 174 and its group of four monsters (976, 974, 971 and 980), each with the table's real life (6) and blank AI: with the real spell table (the breed 2 starting spell, the 7, with 3 AP, range 1 to 6 and 4 neutral damage), the first cast takes 4 of the 976's 6 life, which survives with 2 (proof that the spell took 4, and not the 10 of the empty-table shortcut); in four turns of two casts each (`Gt` between them, 6 AP / 3 AP per spell) the four monsters fall, the fight ends (`GE`) without lowering the life from outside, the four objectives of defeating become done (`Im055`), with no next step the quest becomes completed (`Im056`) and the reward comes out (370 experience `Im08` and item 8536 in the bag, `Im021`). It is the first group fight of the path won by the class spell read from the table. The test is `the_seeded_incarnam_catalog_wins_the_174_fight_with_a_class_spell`, in `crates/game-server/src/session/quests.rs`.
+**Winning the group fight with the table's class spell.** The same session test, now for the seeded 174 and its group of four monsters (976, 974, 971 and 980), each with the table's real life (6) and blank AI: with the real spell table (the breed 2 starting spell, the 7, with 3 AP, range 1 to 6 and 4 neutral damage), the first cast takes 4 of the 976's 6 life, which survives with 2 (proof that the spell took 4, and not the 10 of the empty-table shortcut); in four turns of two casts each (`Gt` between them, 6 AP / 3 AP per spell) the four monsters fall, the fight ends (`GE`) without lowering the life from outside, the four objectives of defeating become done (`Im055`), with no next step the quest becomes completed (`Im056`) and the reward comes out (370 experience `Im08` and item 8536 in the bag, `Im021`). It is the first group fight of the path won by the class spell read from the table. The test is `the_seeded_incarnam_catalog_wins_the_174_fight_with_a_class_spell`, in `crates/game-server/src/session/quests.rs`.
 
-**From the first step of the path to the first dungeon (iteration qst-44).** A session test plays the first stretch of the path in a single session, from the newborn to the dungeon: a new character (AA) is born in Incarnam, starts 172 through the class dialog, alone defeats 973 with the real class spell (two casts, without rewriting the life), completes 172 (`Im056`) and levels up, and, in the same session, closes the class dialog (`DV`), talks to the dungeon guardian (model 7004), who offers the key answer, spends the key and sends him to the first room (`GDM` of the room's map; spec 50 §2). It proves the link between the first quest and the entry into the first dungeon, which no test covered together. The test is `a_newborn_character_finishes_the_first_quest_and_enters_the_first_dungeon`, in `crates/game-server/src/session/quests.rs`.
+**From the first step of the path to the first dungeon.** A session test plays the first stretch of the path in a single session, from the newborn to the dungeon: a new character (AA) is born in Incarnam, starts 172 through the class dialog, alone defeats 973 with the real class spell (two casts, without rewriting the life), completes 172 (`Im056`) and levels up, and, in the same session, closes the class dialog (`DV`), talks to the dungeon guardian (model 7004), who offers the key answer, spends the key and sends him to the first room (`GDM` of the room's map; spec 50 §2). It proves the link between the first quest and the entry into the first dungeon, which no test covered together. The test is `a_newborn_character_finishes_the_first_quest_and_enters_the_first_dungeon`, in `crates/game-server/src/session/quests.rs`.
 
-**Winning the fight of a dungeon room against a monster that really fights (iteration qst-45).** A session test plays the fight of a room of the first dungeon (spec 50 §3) without lowering the monster's life from outside: a single monster with the table's real life (6) and real AI (ia 1) takes its turn instead of the blank AI (0); the low-level character casts the class spell (4 damage), the monster survives with 2, plays, the turn returns to the character still alive, and the second cast knocks the monster down; the fight ends (`GE`) and the victory takes the character to the next room (`GDM`). It is the first dungeon room fight truly won, without the shortcut of rewriting the monster's life or house. The test is `the_first_dungeon_room_fight_is_won_against_a_monster_that_fights_back`, in `crates/game-server/src/session/dungeon.rs`.
+**Winning the fight of a dungeon room against a monster that really fights.** A session test plays the fight of a room of the first dungeon (spec 50 §3) without lowering the monster's life from outside: a single monster with the table's real life (6) and real AI (ia 1) takes its turn instead of the blank AI (0); the low-level character casts the class spell (4 damage), the monster survives with 2, plays, the turn returns to the character still alive, and the second cast knocks the monster down; the fight ends (`GE`) and the victory takes the character to the next room (`GDM`). It is the first dungeon room fight truly won, without the shortcut of rewriting the monster's life or house. The test is `the_first_dungeon_room_fight_is_won_against_a_monster_that_fights_back`, in `crates/game-server/src/session/dungeon.rs`.
 
-**From the dungeon entrance to the treasure against a monster that really fights (iteration qst-46).** A session test plays the whole first dungeon (spec 50 §2, §3) from the guardian to the treasure without lowering the monster's life from outside: the character spends the key on the guardian's answer (model 7004) and enters the room (`GDM`), walks to the room's fixed group, positions and is ready; a single monster with the table's real life (6) and real AI (ia 1) takes its turn instead of the blank AI (0); the character casts the class spell (4 damage), the monster survives with 2, plays, the turn returns to the character still alive, and the second cast knocks the monster down; the fight ends (`GE`) and the victory takes him to the treasure room (`GDM`). It is the first dungeon played from start to end against a monster that fights for real, without the shortcut of rewriting the monster's life or house. The test is `the_first_dungeon_is_played_to_the_treasure_against_a_monster_that_fights_back`, in `crates/game-server/src/session/dungeon.rs`.
+**From the dungeon entrance to the treasure against a monster that really fights.** A session test plays the whole first dungeon (spec 50 §2, §3) from the guardian to the treasure without lowering the monster's life from outside: the character spends the key on the guardian's answer (model 7004) and enters the room (`GDM`), walks to the room's fixed group, positions and is ready; a single monster with the table's real life (6) and real AI (ia 1) takes its turn instead of the blank AI (0); the character casts the class spell (4 damage), the monster survives with 2, plays, the turn returns to the character still alive, and the second cast knocks the monster down; the fight ends (`GE`) and the victory takes him to the treasure room (`GDM`). It is the first dungeon played from start to end against a monster that fights for real, without the shortcut of rewriting the monster's life or house. The test is `the_first_dungeon_is_played_to_the_treasure_against_a_monster_that_fights_back`, in `crates/game-server/src/session/dungeon.rs`.
 
-**Chaining the first seven quests to the end (iterations qst-47 to qst-51).** A session test plays a new character from start to end through the first seven quests of Incarnam (172, 173, 174, 179, 180, 181, 182) in a single session: he is born in Incarnam, starts 172 through the class dialog, alone defeats 973 with the real class spell (without rewriting the life) and completes 172 (`Im056`, 105 experience); starts 173 at 846, delivers the 3 of item 384 (`Im022`), receives 120 experience and 150 kamas, moves the step with `A173` and discovers 10307 on foot in a map change (`Im056`, plus 25 experience); with 173 completed, starts 174 at 847 and defeats the group of four monsters (976, 974, 971 and 980) with the low-level class spell (two casts per turn, without rewriting the life), which leaves the four objectives of defeating done (`Im055`), completes the quest (`Im056`) and pays 370 experience and item 8536 in the bag (`Im021`); with 174 completed, starts 179 at 855 (question 3636, answer 3208), talks to the three guards 860, 861 and 862 (each with a speech with no answers, `Im055`), returns to 855, completes the quest (`Im056`) and pays 230 experience; with 179 completed, starts 180 at 855 (question 3637, answer 3240, which requires 179), talks to 858, 859 and 848 (each with a speech with no answers, `Im055`), returns to 855, completes the quest (`Im056`) and pays 150 experience and item 8535 in the bag (`Im021`); with 180 completed, starts 181 at 856 (question 3646, answer 9101), talks to 857 (a speech with no answers, `Im055`), delivers 1 of item 8528 to 858 (`Im022`), completes the quest (`Im056`) and pays 50 experience (`Im08`) and 75 kamas (`Im045`); with 181 completed, 182 (which requires 181) starts by itself on the first step, the newborn delivers 1 of item 8529 to 859 (`Im022`), completes the quest (`Im056`) and pays 150 experience (`Im08`). `QL` replies `QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0` and the character goes up to level 3. It is the playable path proven from the newborn to the seventh completed quest, only with real spells. The test is `a_newborn_character_chains_the_first_seven_incarnam_quests`, in `crates/game-server/src/session/quests.rs`.
+**Chaining the first seven quests to the end (the server to qst-51).** A session test plays a new character from start to end through the first seven quests of Incarnam (172, 173, 174, 179, 180, 181, 182) in a single session: he is born in Incarnam, starts 172 through the class dialog, alone defeats 973 with the real class spell (without rewriting the life) and completes 172 (`Im056`, 105 experience); starts 173 at 846, delivers the 3 of item 384 (`Im022`), receives 120 experience and 150 kamas, moves the step with `A173` and discovers 10307 on foot in a map change (`Im056`, plus 25 experience); with 173 completed, starts 174 at 847 and defeats the group of four monsters (976, 974, 971 and 980) with the low-level class spell (two casts per turn, without rewriting the life), which leaves the four objectives of defeating done (`Im055`), completes the quest (`Im056`) and pays 370 experience and item 8536 in the bag (`Im021`); with 174 completed, starts 179 at 855 (question 3636, answer 3208), talks to the three guards 860, 861 and 862 (each with a speech with no answers, `Im055`), returns to 855, completes the quest (`Im056`) and pays 230 experience; with 179 completed, starts 180 at 855 (question 3637, answer 3240, which requires 179), talks to 858, 859 and 848 (each with a speech with no answers, `Im055`), returns to 855, completes the quest (`Im056`) and pays 150 experience and item 8535 in the bag (`Im021`); with 180 completed, starts 181 at 856 (question 3646, answer 9101), talks to 857 (a speech with no answers, `Im055`), delivers 1 of item 8528 to 858 (`Im022`), completes the quest (`Im056`) and pays 50 experience (`Im08`) and 75 kamas (`Im045`); with 181 completed, 182 (which requires 181) starts by itself on the first step, the newborn delivers 1 of item 8529 to 859 (`Im022`), completes the quest (`Im056`) and pays 150 experience (`Im08`). `QL` replies `QL+172;1;;0;0|173;1;;0;0|174;1;;0;0|179;1;;0;0|180;1;;0;0|181;1;;0;0|182;1;;0;0` and the character goes up to level 3. It is the playable path proven from the newborn to the seventh completed quest, only with real spells. The test is `a_newborn_character_chains_the_first_seven_incarnam_quests`, in `crates/game-server/src/session/quests.rs`.
 
-**Refusing the one that requires another until the required one is played (iteration qst-55).** A session test proves, with the seeded catalog, that the accepted answer of 180 (which requires 179) at 855 only closes the dialog and leaves `QL` empty while 179 is open; after 179 is played to the end with the same NPC (talks to the three guards, returns to 855, `Im056` and 230 experience), the same answer at 855 starts 180 (`Im054`) and `QL` replies `QL+179;1;;0;0|180;0;;0;0`. The requirement is met by play, without `set`. The test is `a_quest_that_requires_another_is_refused_until_the_other_is_played_to_the_end`, in `crates/game-server/src/session/quests.rs`.
+**Refusing the one that requires another until the required one is played.** A session test proves, with the seeded catalog, that the accepted answer of 180 (which requires 179) at 855 only closes the dialog and leaves `QL` empty while 179 is open; after 179 is played to the end with the same NPC (talks to the three guards, returns to 855, `Im056` and 230 experience), the same answer at 855 starts 180 (`Im054`) and `QL` replies `QL+179;1;;0;0|180;0;;0;0`. The requirement is met by play, without `set`. The test is `a_quest_that_requires_another_is_refused_until_the_other_is_played_to_the_end`, in `crates/game-server/src/session/quests.rs`.
 
-**Astrub quests (iteration T141).** The catalogue `quests::astrub()` brings the first three quests of Astrub with no requirement and only with talking and carrying an item, with the real quest, step and objective numbers of `missoes.txt`: 9 (steps 23 and 27, NPC 448, map 7394), 12 (steps 38, 39 and 40, items for 449 on map 7396 and speeches with 487 on 7397) and 147 (step 263, NPC 807, map 7412). The tests `character_plays_quest_9_to_the_end_over_sockets`, `..._12_...` and `..._147_...` start from a character on 7411 and walk through the real exits of `saidas.txt`. 9 starts through the pack's dialog (question 1840, answer 1746, action `M9+P2069`); the condition `QE!=9` of 1840 does not hold for whoever never had the quest, so the rule of 448 asks 1840 while the quest is available and leaves the answer to the dialog table. The reference script of Astrub's NPCs does not collect items nor confirm steps: the rules written in the tests collect the items (`bring`) and confirm the talk objective (`obj`), which moves the quest to the next step. Substitutes: 12 and 147 have no giver nor dialog action in the pack; a rule of 449 and another of 807 start them at the first speech. In 12 the speech with 487 comes before each delivery.
+**Astrub quests.** The catalogue `quests::astrub()` brings the first three quests of Astrub with no requirement and only with talking and carrying an item, with the real quest, step and objective numbers of `missoes.txt`: 9 (steps 23 and 27, NPC 448, map 7394), 12 (steps 38, 39 and 40, items for 449 on map 7396 and speeches with 487 on 7397) and 147 (step 263, NPC 807, map 7412). The tests `character_plays_quest_9_to_the_end_over_sockets`, `..._12_...` and `..._147_...` start from a character on 7411 and walk through the real exits of `saidas.txt`. 9 starts through the pack's dialog (question 1840, answer 1746, action `M9+P2069`); the condition `QE!=9` of 1840 does not hold for whoever never had the quest, so the rule of 448 asks 1840 while the quest is available and leaves the answer to the dialog table. The reference script of Astrub's NPCs does not collect items nor confirm steps: the rules written in the tests collect the items (`bring`) and confirm the talk objective (`obj`), which moves the quest to the next step. Substitutes: 12 and 147 have no giver nor dialog action in the pack; a rule of 449 and another of 807 start them at the first speech. In 12 the speech with 487 comes before each delivery.
 
-**Discovering without coordinates (iteration T150).** The pack has 46 `discover` objectives with no field, which the server read as `Later`; the objective's text in the client's language (`quests_pt`, objective `t=4`) only names the place. When reading `missoes.txt`, `parse_table` replaces the objective with the substitute table below (`discover_stand_in`, before becoming `Later`); the objective that is not in it stays `Later`. `Discover(mapa)` completes on arrival at the map; `DiscoverAny(mapas)` on arrival at any of them.
+**Discovering without coordinates.** The pack has 46 `discover` objectives with no field, which the server read as `Later`; the objective's text in the client's language (`quests_pt`, objective `t=4`) only names the place. When reading `missoes.txt`, `parse_table` replaces the objective with the substitute table below (`discover_stand_in`, before becoming `Later`); the objective that is not in it stays `Later`. `Discover(mapa)` completes on arrival at the map; `DiscoverAny(mapas)` on arrival at any of them.
 
 | Objective | Quest (Astrub) | Place the text names | Maps |
 |---|---|---|---|
@@ -2042,21 +2041,21 @@ opens the dialog with 847 on question 3573, starts 174 and `QS` repeats `...|||3
 
 Objectives 459 (4,-7) and 464 (9,-1) of 131 already bring coordinates and complete by `DiscoverAt`. The last four lines are broad approximations: the text names a place inside the sub-area that has no map of its own in the pack, so any map of the sub-area completes it.
 
-Rechecked in T189 (the 13 map-discovery objectives with no field of Incarnam and Astrub: 178, 286, 287, 264, 192, 198, 454, 159, 460, 462, 463, 465, 466; test `the_thirteen_discover_objectives_of_the_early_quests_all_have_a_stand_in`). Really closed: only 264 (script of quest 45) and 750 of 173 (coordinate 5,1 from the pack itself). The other 12 remain substitutes, and there is no data to look for: the reference server only loads quests with script, and only the scripts of quests 45 and 173 declare `DiscoverMapObjective`; the objective lines of its database table (type 4) bring only the place's name (and, in some, `x`,`y`, which the pack already uses) and a `quest_data` field that no code reads; the language's `maps_pt` only names areas and sub-areas, never a map. No converter of the dirty room therefore generates one more map, and the dirty room did not change. The answer 9102 of the test of 173 is only from the test: the pack's real script for 846 (`bring:173;ask:3571`) already moves the step when delivering the wool, with no dialog answer.
+Rechecked (the 13 map-discovery objectives with no field of Incarnam and Astrub: 178, 286, 287, 264, 192, 198, 454, 159, 460, 462, 463, 465, 466; test `the_thirteen_discover_objectives_of_the_early_quests_all_have_a_stand_in`). Really closed: only 264 (script of quest 45) and 750 of 173 (coordinate 5,1 from the pack itself). The other 12 remain substitutes, and there is no data to look for: the reference server only loads quests with script, and only the scripts of quests 45 and 173 declare `DiscoverMapObjective`; the objective lines of its database table (type 4) bring only the place's name (and, in some, `x`,`y`, which the pack already uses) and a `quest_data` field that no code reads; the language's `maps_pt` only names areas and sub-areas, never a map. No converter of the dirty room therefore generates one more map, and the dirty room did not change. The answer 9102 of the test of 173 is only from the test: the pack's real script for 846 (`bring:173;ask:3571`) already moves the step when delivering the wool, with no dialog answer.
 
-Looked up in T169: the reference completes map discovery only by quest scripts (`DiscoverMapObjective`), and only two exist (264, above, and 750 of quest 173, which the pack already brings by coordinate); the other Astrub quests have no script, so there is no real source for the lines above (all remain substitutes) nor for those below. Still `Later`: 2, 36 to 38, 40, 67, 127 to 129, 253, 256, 2980 and the others outside Astrub, because the text does not lead to a single map without other data. Socket tests of iterations T152, all with the real exits of `saidas.txt` and the positions of `maps_pt.json`: `character_tours_the_castle_of_quest_131_over_sockets` (NPC 747 on 7363 starts with the real answer 2688; the tour of 60 map changes through the castle, the basement, the harbour and the prison of sub-area 34 marks the seven discover objectives; the final speech with 747 pays 7000 experience and 50 kamas and ends 131), `character_plays_quest_128_to_the_end_over_sockets` (NPC 732 on 8534 starts with the real answers 2662 and 2663; class 5 temple, a speech with 732, which confirms 454, opens step 234 and pays 484, and the speech with 733 on 8601, which pays 1500, 50 kamas and item 7934) and `character_plays_quest_27_to_the_end_over_sockets` (53 map changes; 27 has no NPC in the pack that starts it and NPC 459 has no map, so the rule of 486 starts it at the first speech and 459 stays on 7363 with an empty question; the rules take the items and confirm the objectives). Iteration T153 checked the rule: the reference server moves to the next step as soon as the last objective is done, with reward or without, so the speech that marks the last objective of an NPC script also moves the step (step 82 of 27 moves at the first speech with 479, 234 of 128 at the first speech with 732), with no second speech.
+Looked up : the reference completes map discovery only by quest scripts (`DiscoverMapObjective`), and only two exist (264, above, and 750 of quest 173, which the pack already brings by coordinate); the other Astrub quests have no script, so there is no real source for the lines above (all remain substitutes) nor for those below. Still `Later`: 2, 36 to 38, 40, 67, 127 to 129, 253, 256, 2980 and the others outside Astrub, because the text does not lead to a single map without other data. Socket tests, all with the real exits of `saidas.txt` and the positions of `maps_pt.json`: `character_tours_the_castle_of_quest_131_over_sockets` (NPC 747 on 7363 starts with the real answer 2688; the tour of 60 map changes through the castle, the basement, the harbour and the prison of sub-area 34 marks the seven discover objectives; the final speech with 747 pays 7000 experience and 50 kamas and ends 131), `character_plays_quest_128_to_the_end_over_sockets` (NPC 732 on 8534 starts with the real answers 2662 and 2663; class 5 temple, a speech with 732, which confirms 454, opens step 234 and pays 484, and the speech with 733 on 8601, which pays 1500, 50 kamas and item 7934) and `character_plays_quest_27_to_the_end_over_sockets` (53 map changes; 27 has no NPC in the pack that starts it and NPC 459 has no map, so the rule of 486 starts it at the first speech and 459 stays on 7363 with an empty question; the rules take the items and confirm the objectives). The server checked the rule: the reference server moves to the next step as soon as the last objective is done, with reward or without, so the speech that marks the last objective of an NPC script also moves the step (step 82 of 27 moves at the first speech with 479, 234 of 128 at the first speech with 732), with no second speech.
 
-Socket tests of iteration T153, all with the real exits and the quest started by the real dialog answers: `character_plays_quest_5_to_the_end_over_sockets` (NPC 462 on 7544: 1918 -> 1657, 1921 -> 1658 and `M5`; three item deliveries pay steps 10 to 12 and the fight against a monster 47 pays 13 and ends the quest; the sheet of that 47 is the pack's, whole, and the level is 80), `character_plays_quest_14_to_the_end_over_sockets` (NPC 467 on 7548: 1856 -> 1613, 1858 -> 1649 and `M14`; three deliveries, the second asks for item 6800 that the first paid) and `character_plays_quest_53_to_the_end_over_sockets` (NPC 477 on 7551: 1852 -> 1610 and `M53`; the fixed group of eight monsters 480 from 7552 falls with the character alone, level 50, and the final speech pays step 148). The monster group of a fight went from seven to eight places, so that the fixed group of eight fights in full. No NPC of the three quests has a script in the pack: the rules written in the tests ask while the quest is available, take the items and confirm the objective that moves the step.
+Socket tests, all with the real exits and the quest started by the real dialog answers: `character_plays_quest_5_to_the_end_over_sockets` (NPC 462 on 7544: 1918 -> 1657, 1921 -> 1658 and `M5`; three item deliveries pay steps 10 to 12 and the fight against a monster 47 pays 13 and ends the quest; the sheet of that 47 is the pack's, whole, and the level is 80), `character_plays_quest_14_to_the_end_over_sockets` (NPC 467 on 7548: 1856 -> 1613, 1858 -> 1649 and `M14`; three deliveries, the second asks for item 6800 that the first paid) and `character_plays_quest_53_to_the_end_over_sockets` (NPC 477 on 7551: 1852 -> 1610 and `M53`; the fixed group of eight monsters 480 from 7552 falls with the character alone, level 50, and the final speech pays step 148). The monster group of a fight went from seven to eight places, so that the fixed group of eight fights in full. No NPC of the three quests has a script in the pack: the rules written in the tests ask while the quest is available, take the items and confirm the objective that moves the step.
 
-Socket tests of iteration T154, with the real exits and the quest started by the real dialog answers: `character_plays_quest_151_to_the_end_over_sockets` (NPC 810 on 7366: 3353 -> 2987 and `M151`; monster 31 falls in the real group of 7489, 13 map changes away, and marks objective 566; 61 is in no random group of Astrub, which only draws neutral monsters, and 104 appears once only in a real group, never two, so the pairs 61 and 104 are two forced fights of the NPC, by the answers 9151 and 9152 written in the test, with two grade-1 enemies each, because the objective counts the monsters of a single fight; the first speech marks the talk objective 569 and the victory of the last pair pays 7500 experience, 200 kamas and item 1568 and ends the quest) and `character_plays_quest_152_first_step_over_sockets` (NPC 811 on 7429: 3364 -> 3008, 3365 -> 3009, 3366 -> 3010 and `M152`; none of the monsters 47, 344 and 343 is in a real group of Astrub, so they are three forced fights, by the answers 9161 (one 343), 9162 (two 47) and 9163 (two 344); the sheet of the 47 loses all its spells and that of the 343 loses 632, which the test player's only spell does not beat; the victory of the last fight pays 5000 experience and the victory itself moves the quest to step 281). Step 281 of 152 asks for a talk with NPC 813, which is not in `npcs.txt`: it is recorded and is not played.
+Socket tests, with the real exits and the quest started by the real dialog answers: `character_plays_quest_151_to_the_end_over_sockets` (NPC 810 on 7366: 3353 -> 2987 and `M151`; monster 31 falls in the real group of 7489, 13 map changes away, and marks objective 566; 61 is in no random group of Astrub, which only draws neutral monsters, and 104 appears once only in a real group, never two, so the pairs 61 and 104 are two forced fights of the NPC, by the answers 9151 and 9152 written in the test, with two grade-1 enemies each, because the objective counts the monsters of a single fight; the first speech marks the talk objective 569 and the victory of the last pair pays 7500 experience, 200 kamas and item 1568 and ends the quest) and `character_plays_quest_152_first_step_over_sockets` (NPC 811 on 7429: 3364 -> 3008, 3365 -> 3009, 3366 -> 3010 and `M152`; none of the monsters 47, 344 and 343 is in a real group of Astrub, so they are three forced fights, by the answers 9161 (one 343), 9162 (two 47) and 9163 (two 344); the sheet of the 47 loses all its spells and that of the 343 loses 632, which the test player's only spell does not beat; the victory of the last fight pays 5000 experience and the victory itself moves the quest to step 281). Step 281 of 152 asks for a talk with NPC 813, which is not in `npcs.txt`: it is recorded and is not played.
 
-Socket tests of iteration T155, a batch of talk-and-deliver quests between NPCs 474 to 497, all with the real exits and the start by a rule written in the test (no dialog action of the pack starts the four, and the pack has no script for these NPCs): `character_plays_quest_15_to_the_end_over_sockets` (the first speech to 489 on 7441 starts 15 and marks the speech of step 45, 600 experience; 474 on 7412 and 493 on 7415 mark the two objectives of step 49, 1200; 481 on 7442 pays 51, 1200 and item 6786, and ends), `character_plays_quest_16_to_the_end_over_sockets` (492 on 7396 starts and pays step 44, 600 and item 6798; 486 on 7516 receives 6798, 1200; 479 on 7361 and 492 receive 6803, which the pack gives to no one and stays in the bag from the start, and step 47 pays 1200 and item 6781), `character_plays_quest_38_to_the_end_over_sockets` (479 starts and pays step 93, 1200 and item 6849; 485 on 7443 receives the item; 497 on 7545 pays 94, 1800 and item 6785) and `character_plays_quest_39_to_the_end_over_sockets` (484 on 7377 starts; 485 marks the second speech and pays step 102, 1200 and item 6853; 496 on 7395 and the delivery of the item to 492 pay 104, 1800 and item 6782). None of the four asks for a monster. Iteration T156 checked that the reference server moves the step as soon as the last objective is done whichever the NPC (the complete-objective function of the quest model pays and changes the step in the same call), so the simple speech (no script), the delivery to an NPC with no script and the victory that completes the last objective also move the step at once, and the tests need no rule that asks the first question.
+Socket tests, a batch of talk-and-deliver quests between NPCs 474 to 497, all with the real exits and the start by a rule written in the test (no dialog action of the pack starts the four, and the pack has no script for these NPCs): `character_plays_quest_15_to_the_end_over_sockets` (the first speech to 489 on 7441 starts 15 and marks the speech of step 45, 600 experience; 474 on 7412 and 493 on 7415 mark the two objectives of step 49, 1200; 481 on 7442 pays 51, 1200 and item 6786, and ends), `character_plays_quest_16_to_the_end_over_sockets` (492 on 7396 starts and pays step 44, 600 and item 6798; 486 on 7516 receives 6798, 1200; 479 on 7361 and 492 receive 6803, which the pack gives to no one and stays in the bag from the start, and step 47 pays 1200 and item 6781), `character_plays_quest_38_to_the_end_over_sockets` (479 starts and pays step 93, 1200 and item 6849; 485 on 7443 receives the item; 497 on 7545 pays 94, 1800 and item 6785) and `character_plays_quest_39_to_the_end_over_sockets` (484 on 7377 starts; 485 marks the second speech and pays step 102, 1200 and item 6853; 496 on 7395 and the delivery of the item to 492 pay 104, 1800 and item 6782). None of the four asks for a monster. The server checked that the reference server moves the step as soon as the last objective is done whichever the NPC (the complete-objective function of the quest model pays and changes the step in the same call), so the simple speech (no script), the delivery to an NPC with no script and the victory that completes the last objective also move the step at once, and the tests need no rule that asks the first question.
 
-Socket tests of iteration T156, the four quests left over of talk, deliver and defeat between NPCs 473 to 495, with the real exits and the start by a rule written in the test (the pack has no answer nor script that starts them): `character_plays_quest_7_to_the_end_over_sockets` (NPC 475 is in no map of `npcs.txt`, so it stays on 7411, house 200, with the first question 2012 of 473 written in the test; the first speech starts 7 and pays step 20, 600; 478 on 7442 pays 22, 1200; the item 6779, which the pack gives to no one and stays in the bag, goes to 475 and 24 pays 1200 and item 6784), `character_plays_quest_20_to_the_end_over_sockets` (482 on 7511 starts; the speech with 484 on 7377 and another with 482 pay step 68, 1200; 494 on 7427 pays 69, 900 and item 6780; the real group of 7607 has two monsters 52 and, once defeated, marks the defeat objective; the final speech with 494 pays 76, 900, and ends), `character_plays_quest_21_to_the_end_over_sockets` (six deliveries between 482, 486 and 495; the steps pay 600, 1200 and 1200 and the items stay in the bag) and `character_plays_quest_37_to_the_end_over_sockets` (486 starts; 487, 484 and 473 complete the four speeches of step 90, 600; monster 31 of the real group of 7489 pays 91, 1200; the speech with 473 pays 92, 1200, and ends). No monster sheet was edited. Iteration T156 also made the server move the step at once when the last objective falls through a speech with no script, a delivery or a victory (before, only the NPC with a script moved it).
+Socket tests, the four quests left over of talk, deliver and defeat between NPCs 473 to 495, with the real exits and the start by a rule written in the test (the pack has no answer nor script that starts them): `character_plays_quest_7_to_the_end_over_sockets` (NPC 475 is in no map of `npcs.txt`, so it stays on 7411, house 200, with the first question 2012 of 473 written in the test; the first speech starts 7 and pays step 20, 600; 478 on 7442 pays 22, 1200; the item 6779, which the pack gives to no one and stays in the bag, goes to 475 and 24 pays 1200 and item 6784), `character_plays_quest_20_to_the_end_over_sockets` (482 on 7511 starts; the speech with 484 on 7377 and another with 482 pay step 68, 1200; 494 on 7427 pays 69, 900 and item 6780; the real group of 7607 has two monsters 52 and, once defeated, marks the defeat objective; the final speech with 494 pays 76, 900, and ends), `character_plays_quest_21_to_the_end_over_sockets` (six deliveries between 482, 486 and 495; the steps pay 600, 1200 and 1200 and the items stay in the bag) and `character_plays_quest_37_to_the_end_over_sockets` (486 starts; 487, 484 and 473 complete the four speeches of step 90, 600; monster 31 of the real group of 7489 pays 91, 1200; the speech with 473 pays 92, 1200, and ends). No monster sheet was edited. The server also made the server move the step at once when the last objective falls through a speech with no script, a delivery or a victory (before, only the NPC with a script moved it).
 
-Socket tests of iteration T157, the batch of deliveries to NPC 808 on 7314 (7 real exits from Astrub's zaap map), each quest of one step and started by a rule written in the test (808's question 3336 has no answer, action nor script in the pack): `character_plays_quest_148_to_the_end_over_sockets` (7904 and 7903 twice and 10786 twice; 30000 experience and items 989 and 281), `character_plays_quest_150_to_the_end_over_sockets` (10789 twice, 10790 and 10791; 350000, 11000 kamas and five items), `character_plays_quest_493_to_the_end_over_sockets` (10787 three times, no reward) and `character_plays_quest_149_to_the_end_over_sockets` (2598 and 2599 five times, 2179 ten times and 10788 three; the objective 3517 by position 4,-22, map 7408, 8 real exits from 7314 and with the real positions of `maps_pt.json`, pays 120000, 6000 kamas and three items and ends). Substitute: the items go into the bag from the start, because the pack only drops them from monsters whose groups are far from Astrub (or from no group, or at 5 %), and no shop sells them.
+Socket tests, the batch of deliveries to NPC 808 on 7314 (7 real exits from Astrub's zaap map), each quest of one step and started by a rule written in the test (808's question 3336 has no answer, action nor script in the pack): `character_plays_quest_148_to_the_end_over_sockets` (7904 and 7903 twice and 10786 twice; 30000 experience and items 989 and 281), `character_plays_quest_150_to_the_end_over_sockets` (10789 twice, 10790 and 10791; 350000, 11000 kamas and five items), `character_plays_quest_493_to_the_end_over_sockets` (10787 three times, no reward) and `character_plays_quest_149_to_the_end_over_sockets` (2598 and 2599 five times, 2179 ten times and 10788 three; the objective 3517 by position 4,-22, map 7408, 8 real exits from 7314 and with the real positions of `maps_pt.json`, pays 120000, 6000 kamas and three items and ends). Substitute: the items go into the bag from the start, because the pack only drops them from monsters whose groups are far from Astrub (or from no group, or at 5 %), and no shop sells them.
 
-**Generic objective and discovering an area (iteration T158).** The pack has 347 `later:0` objectives (type 0, only a free text) and one `later:5` (type 5, discover area, with no area number). When reading `missoes.txt`, `parse_table` replaces the objective with the per-objective rule below (`generic_stand_in`, `area_stand_in`); what is not in them stays `Later`. `OnOpen(npc)` completes on opening the dialog with the NPC (together with the speech, `Im055`); `OnAnswer(resposta)` completes on choosing the answer, by the table's dialog or by script, with `Im055` before `DV`. `DiscoverArea(área)` completes on arriving by a map change at any map of the area, which is the sub-area of the map in `maps` (the reference compares the area of the arrival map with that of the objective); the server reads the areas from `--map-positions` (`load_areas`, `set_areas`). An answer, or a delivery within a script, that closes the last pending item of the step moves the quest to the next step at once, like the speech (arriving at a map still does not move the step).
+**Generic objective and discovering an area.** The pack has 347 `later:0` objectives (type 0, only a free text) and one `later:5` (type 5, discover area, with no area number). When reading `missoes.txt`, `parse_table` replaces the objective with the per-objective rule below (`generic_stand_in`, `area_stand_in`); what is not in them stays `Later`. `OnOpen(npc)` completes on opening the dialog with the NPC (together with the speech, `Im055`); `OnAnswer(resposta)` completes on choosing the answer, by the table's dialog or by script, with `Im055` before `DV`. `DiscoverArea(área)` completes on arriving by a map change at any map of the area, which is the sub-area of the map in `maps` (the reference compares the area of the arrival map with that of the objective); the server reads the areas from `--map-positions` (`load_areas`, `set_areas`). An answer, or a delivery within a script, that closes the last pending item of the step moves the quest to the next step at once, like the speech (arriving at a map still does not move the step).
 
 | Objective | Quest | Text in the pack | Substitute rule |
 |---|---|---|---|
@@ -2070,36 +2069,36 @@ The others `later:0` (for example 32, 148 and 315 of quest 3) stay `Later`. Sock
 
 Socket test: a level 5 character walks through the real exits from 7411 to 7424; NPC 451 starts quest 11 with the real answer 1856 (`M11`, question 1910), delivers item 6852 (objective 71) and walks through the real exits to 7386: `GDM`, `Im055` and `Im08` of 2000 experience of step 31.
 
-Outside these iterations: NPC that walks. The condition of the dialog question (`cond`, `ifFalse`) is in §4h.
+Outside these steps: NPC that walks. The condition of the dialog question (`cond`, `ifFalse`) is in §4h.
 
-**Advancing on arriving at a map (iteration T161).** The reference moves the step as soon as the last objective is done, and map discovery, by coordinate (`DiscoverAt`), by one of several maps (`DiscoverAny`) or by area (`DiscoverArea`) is no exception, as it already was for speech, delivery and victory (T156). The map change that completes the last objective sends the notices and the step's reward and, in the same call, opens the next step (`QS` already shows the next step with the objectives reset). The socket tests of quests 11 (step 31 moves to 33 on arriving at the camp of 7386) and 128 (step 218 moves to 234 on arriving at the temple, and the speech with 732 pays 234 and opens 219) were adjusted to this; the others (131, 27, 149, 3) already ended on arrival and stay the same. The limit of §26 "the step does not advance" holds only for the marks that leave an objective open.
+**Advancing on arriving at a map.** The reference moves the step as soon as the last objective is done, and map discovery, by coordinate (`DiscoverAt`), by one of several maps (`DiscoverAny`) or by area (`DiscoverArea`) is no exception, as it already was for speech, delivery and victory. The map change that completes the last objective sends the notices and the step's reward and, in the same call, opens the next step (`QS` already shows the next step with the objectives reset). The socket tests of quests 11 (step 31 moves to 33 on arriving at the camp of 7386) and 128 (step 218 moves to 234 on arriving at the temple, and the speech with 732 pays 234 and opens 219) were adjusted to this; the others (131, 27, 149, 3) already ended on arrival and stay the same. The limit of §26 "the step does not advance" holds only for the marks that leave an objective open.
 
-**Wanted board of guard 606 (iteration T159).** `quests::wanted()` brings the eleven quests of the board of NPC 606 (map 7601), each of one step and one objective, with the reference's numbers: quest, step, objective, trophy and kamas (none gives experience): 34 (step 111, objective 207, trophy 6875, 200 kamas), 30 (119, 213, 6871, 2000), 115 (201, 421, 7351, 6000), 33 (113, 209, 6874, 33600), 32 (115, 310, 6873, 19200), 119 (206, 431, 7350, 16000), 35 (109, 313, 6876, 32000), 117 (203, 425, 7353, 25000), 116 (202, 423, 7352, 64000), 29 (121, 215, 6870, 72500) and 118 (204, 428, 7354, 112500). In the reference the objective is generic and the dialog answer (2113, 2109, 2550, 2112, 2111, 2554, 2114, 2552, 2551, 2108 and 2553, in the order above) takes the trophy from the bag and completes it; here it is a delivery of the trophy to 606 (`Bring`), the only server rule that takes the item. The start of the quest is no longer a substitute (iteration T171, paragraph "Documents and signs" below): it comes from the link of the map 7460's sign. Substitutes: the objective 425 that the reference gives 32 is that of 117, so 32 uses the 310 of the pack; the minimum level of the reference is imposed by iteration T163 (next paragraph); the trophy drops from the wanted by a quest condition (action 4 of `drops.txt`) that the server never draws and no group of the pack has the wanted, so the trophy is already in the bag and the fight is forced (`fight:<monstro>:1`, without touching the sheet). Tests: `the_wanted_board_of_606_starts_takes_the_trophy_and_pays_each_of_the_eleven_quests` (session, the eleven) and, by socket with the real exits from 7411 to 7601 (5 map changes), `character_plays_quest_34_to_the_end_over_sockets` (forced fight with 463) and `character_plays_quest_30_to_the_end_over_sockets` (against 460), level 80.
+**Wanted board of guard 606.** `quests::wanted()` brings the eleven quests of the board of NPC 606 (map 7601), each of one step and one objective, with the reference's numbers: quest, step, objective, trophy and kamas (none gives experience): 34 (step 111, objective 207, trophy 6875, 200 kamas), 30 (119, 213, 6871, 2000), 115 (201, 421, 7351, 6000), 33 (113, 209, 6874, 33600), 32 (115, 310, 6873, 19200), 119 (206, 431, 7350, 16000), 35 (109, 313, 6876, 32000), 117 (203, 425, 7353, 25000), 116 (202, 423, 7352, 64000), 29 (121, 215, 6870, 72500) and 118 (204, 428, 7354, 112500). In the reference the objective is generic and the dialog answer (2113, 2109, 2550, 2112, 2111, 2554, 2114, 2552, 2551, 2108 and 2553, in the order above) takes the trophy from the bag and completes it; here it is a delivery of the trophy to 606 (`Bring`), the only server rule that takes the item. The start of the quest is no longer a substitute (paragraph "Documents and signs" below): it comes from the link of the map 7460's sign. Substitutes: the objective 425 that the reference gives 32 is that of 117, so 32 uses the 310 of the pack; the minimum level of the reference is imposed (next paragraph); the trophy drops from the wanted by a quest condition (action 4 of `drops.txt`) that the server never draws and no group of the pack has the wanted, so the trophy is already in the bag and the fight is forced (`fight:<monstro>:1`, without touching the sheet). Tests: `the_wanted_board_of_606_starts_takes_the_trophy_and_pays_each_of_the_eleven_quests` (session, the eleven) and, by socket with the real exits from 7411 to 7601 (5 map changes), `character_plays_quest_34_to_the_end_over_sockets` (forced fight with 463) and `character_plays_quest_30_to_the_end_over_sockets` (against 460), level 80.
 
-**Real starts and scripts of Astrub (iteration T164).** Searched in the code and in the reference dump, everything that the converter of `roteiros-npc.txt` still left out for the Astrub quests already played (5, 7, 8, 12, 14, 15, 16, 20, 21, 25, 27, 37, 38, 39, 44, 53, 147 to 152, 493 and the board of 606). Findings:
+**Real starts and scripts of Astrub.** Searched in the code and in the reference dump, everything that the converter of `roteiros-npc.txt` still left out for the Astrub quests already played (5, 7, 8, 12, 14, 15, 16, 20, 21, 25, 27, 37, 38, 39, 44, 53, 147 to 152, 493 and the board of 606). Findings:
 
 - **Wanted board of 606: became a real rule.** `data/Wanted.lua` replaces the guard's `onTalk`: question 2450 shows only the answers of the trophies the character has, and each answer takes the trophy (without it, the dialog ends), completes the quest's objective if the quest is open and shows the final question 2906. The converter now writes these twelve lines (`astrub:505,524,606`): `606|-|0|ask:2450:<resposta>=<troféu>,...:held` and, per answer, `606|-|<resposta>|take:<troféu>:1;obj:<missão>:<objetivo>;ask:2906;else;end`. The new step `ask:<pergunta>:<resposta>=<modelo>,...:held` (spec 46 §27, `Step::AskHeld`) shows only the answers whose item the bag has. The objective of 32 becomes 310 (the reference brings 425, marked FIXME there). Removed as substitute: the rule `open:<missão>` of 606 that delivered the trophy (`bring`). Still a substitute: the trophy is in the bag, and the reference reads it from the equipment's roleplay space (`gearAt`); and the start of the quest (below).
 - **Start of the board's quests:** the reference starts them when reading the sign (`startFromDocHref`, documents 70, 63, 93, 68, 67, 100, 69, 96, 94, 61 and 98, opened by the map 7460's objects: `onObjectUseOpenDocument`, and the click on the sign's address arrives as action 34 of the game). This server has no document opened by object nor that click, so the start stays by a rule written in the test (`606|avail:<missão>|<resposta>|quest:<missão>;end`).
 - **The other Astrub quest NPCs (448, 449, 462, 467, 470, 472 to 474, 477 to 487, 489, 492 to 497, 807, 808, 810, 811) did not gain a rule in the pack.** Their scripts only ask and repeat the dialog table's tree (the converter reads them without skipping); a rule on answer 0 would turn off the automatic delivery of items that the table makes on opening the dialog (the reference never delivers an item by script for these NPCs), and the answer actions (`M5`, `M14`, `M44`, `M151`, `M152`..., trades `J`) exist only in the table. The rules written by hand in the tests that repeat the script's first question (448, 462, 467, 810, 811) stay as they are.
 - **No real source at all** (neither dump nor scripts): the NPC that starts quests 7, 8, 12, 15, 16, 20, 21, 25, 27, 37, 38, 39, 147, 148, 149, 150 and 493 (`quest.npc` and `condition` come empty, no dialog answer carries `M` for them), the delivery of the items and the confirmation of the delivery objectives, and the answers of the forced fights of 151 and 152. The dump's steps and objectives bring no condition, validation nor action (`quest_step.action` empty).
 
-**Real groups instead of forced fights (iteration T165).** The fixed groups of the map and dungeon scripts (`staticGroups`, 338 groups) go into `grupos-fixos.txt` and 71 maps that only the scripts give candidates for go into `grupos-mapas.txt`. The candidate list of the other maps stays the dump's: the scripts' `allowedMobGrades` brings every grade of each monster, and changing the list would change the draw of 4322 maps and the real groups of 7489 and 7607 of the tests. The forced fights of the tests became real groups, walking through the real exits (`pack_route` finds the shortest path in `saidas.txt`; the draw of each map is fixed, so the generation-zero group is always the same and the test takes the smallest group that meets the objective): quest 5 defeats 47 in the group of 4239 (12 map changes); 151 defeats 31 in 174, the two 61 in 188 and the two 104 in 488 (24 map changes; the speech of 569 comes from the speech following 810); 152 defeats the two 47 in 2180, the 343 alone in 3660 and the two 344 in 3701 (38 map changes; the sheets of the 47 and the 343 are the pack's, whole). Still forced: the 458 of 8, the 472 of 25 and the wanted 463 and 460 (no map, dungeon or script group brings them), the 469 of 43 (forced fight of the NPC 524's own script) and the 480 of 53, which only exists in the fixed group of 7552 in the `mobgroups_fix` table, which the reference server does not read (the script of map 7552 has no monster).
+**Real groups instead of forced fights.** The fixed groups of the map and dungeon scripts (`staticGroups`, 338 groups) go into `grupos-fixos.txt` and 71 maps that only the scripts give candidates for go into `grupos-mapas.txt`. The candidate list of the other maps stays the dump's: the scripts' `allowedMobGrades` brings every grade of each monster, and changing the list would change the draw of 4322 maps and the real groups of 7489 and 7607 of the tests. The forced fights of the tests became real groups, walking through the real exits (`pack_route` finds the shortest path in `saidas.txt`; the draw of each map is fixed, so the generation-zero group is always the same and the test takes the smallest group that meets the objective): quest 5 defeats 47 in the group of 4239 (12 map changes); 151 defeats 31 in 174, the two 61 in 188 and the two 104 in 488 (24 map changes; the speech of 569 comes from the speech following 810); 152 defeats the two 47 in 2180, the 343 alone in 3660 and the two 344 in 3701 (38 map changes; the sheets of the 47 and the 343 are the pack's, whole). Still forced: the 458 of 8, the 472 of 25 and the wanted 463 and 460 (no map, dungeon or script group brings them), the 469 of 43 (forced fight of the NPC 524's own script) and the 480 of 53, which only exists in the fixed group of 7552 in the `mobgroups_fix` table, which the reference server does not read (the script of map 7552 has no monster).
 
-**Quest items of real source (iteration T167).** For each item that the socket tests put in the bag, the real source was searched in the pack (monster drop in a real group, shop, recipe, gathering, step reward, dialog action; the dialog converter only gives `M`, `P`, `F`, `J`, `X`, none gives an item). Test helper `farm_item`: goes by `pack_route` to the group's map, fights the smallest real group with the monster that drops the item (up to a limit of members), rests between fights (`rest`) and, with no group at hand, advances the server's clock so that the defeated group returns; the cap of fights applies as in the test of 173. Result per item:
+**Quest items of real source.** For each item that the socket tests put in the bag, the real source was searched in the pack (monster drop in a real group, shop, recipe, gathering, step reward, dialog action; the dialog converter only gives `M`, `P`, `F`, `J`, `X`, none gives an item). Test helper `farm_item`: goes by `pack_route` to the group's map, fights the smallest real group with the monster that drops the item (up to a limit of members), rests between fights (`rest`) and, with no group at hand, advances the server's clock so that the defeated group returns; the cap of fights applies as in the test of 173. Result per item:
 - **384** (quests 14 and 25): comes from monster 101 (60 % at grade 1) in the real groups of 7607, 4 map changes from Astrub. 25 takes 1 from a group of four; 14 takes 5 (groups of up to eight). Done.
 - **6853** (quest 25): is the reward of step 102 of quest 39, which the speech with 485 on 7443 pays. 25 now starts 39 at the speech with 484 (rule written in the test, as in the test of 39) and receives the item from 485. Done.
 - **6849** (38) and **6853** (39) already came as step rewards in the tests themselves.
 - **6803, 6815, 6859, 6779, 6833, 6835, 6836, 6837, 6838** (quests 16, 8, 44, 7, 21): no source at all in the pack (no drop, shop, recipe, reward nor dialog action). They stay in the bag.
-- **88** (quest 25): only a recipe (trade 13, skill 15: 4 of 303 and 1 of 420, workbench of graphic 7013); requires learning the trade and gathering the ingredients. Not done, stays in the bag. T214: the 420 drops only at 0.1 to 0.2 % from six monsters far from Astrub (no gathering, shop or reward), out of reach of a test; and the start of 25, the fight with 472 and objective 155 have no behaviour in the reference (spec 50, T214).
-- **312** (quest 44): drop of 118 at 1 to 5 % in 1051 (11 map changes). Done in iteration T177 with the character set up as a player (below): level 200, the three generation-zero groups are of 1, 3 and 5 monsters 118 and those that return have 5 to 8; levels 60, 100 and 150 lose to those of 5 or more (118 has 120 to 180 life and three of them take about 130 per turn), level 200 with all the strength in the element of the three best spells wins and the drop comes in few fights.
-- **Test character set up (iteration T177).** The `LEVEL` console now pays each level's points (5 of capital and 1 of spell, as in the reference, which goes up one level at a time); before it only changed the level. The helper `leveled_session` seeds the character at level 1 and in the administration group, and `grow_character` raises the level through the console, spends the capital by `AB` packets on the attribute of the element of the class's three best damage spells (costs from `custos-capital.txt`; what is left goes to vitality) and raises those spells by `SB` packets as far as the points and `feiticos-nivel.txt` allow; the test's fighting player now casts those spells at the grades it gained and respects the limits of the spell's level (per turn, per target, wait) and the server's refusals (notices 1170 to 1176; limit with no reply), instead of repeating a refused cast. Life and sheet are never written.
-- **Diagnosis of iteration T178 (no engine defect).** Checked with numbers from a fight: level 100 of the class 8 template (class 8) has 545 life (50 + 5 per level, as the reference's `levelUp`), 7 AP (the extra point of level 100), 500 capital spent (5 per level) and 265 strength (costs 1/2/3 per point every 100 of `custos-capital.txt`); the blow of 160 (13d3) yields 87 to 95 against 118 (13 to 39 times 3.65), that of 158 51 and that of 159 up to 280 at level 200 (strength 398); against 666 (60 % earth resistance) the same 160 falls to about 52, as the formula says. The 118 of grade 2 takes about 39 per cast of 70 (11 to 25 plus the 242 bonus), twice per turn. Level 100 beats 118 alone and in a group of three and that of five narrowly (40 life at the end); levels 60 and 80 lose to the group of three and of five because the chosen element is fire (without the earth spells, which only come at levels 80 to 100) and the character has no equipment. What the test character lacks is not engine: `grow_character` puts all the capital into the element (the 60 % rule in the comment does not exist in the code: the step always fits) and no vitality, and the fighting player does not chase the monster that flees (200 keeps its distance) and spends turns. Groups of 1279 (4 or 5 monsters, with 666 grade 3 of 1700 life) kill the level 200 by attrition. The deliveries to 808 stay in the bag. T189: the pack reread; the only 100 % source of 7903 and 7904 is monster 670 (7000 to 8200 life, 10 AP), in a fixed group of seven on map 8965 with six 671, far from Astrub; the other sources are 2 to 15 % (10786, 10789 to 10791 only at 5 %, from monsters 748, 785, 755 and 746), and 2465 and 2379 (100 % of 10787 and 10788) are in no group. The four quests of 808 also have no script, answer nor script in the reference. Substitutes (items in the bag) remain for this reason, with no change.
+- **88** (quest 25): only a recipe (trade 13, skill 15: 4 of 303 and 1 of 420, workbench of graphic 7013); requires learning the trade and gathering the ingredients. Not done, stays in the bag. the 420 drops only at 0.1 to 0.2 % from six monsters far from Astrub (no gathering, shop or reward), out of reach of a test; and the start of 25, the fight with 472 and objective 155 have no behaviour in the reference (spec 50).
+- **312** (quest 44): drop of 118 at 1 to 5 % in 1051 (11 map changes). Done with the character set up as a player (below): level 200, the three generation-zero groups are of 1, 3 and 5 monsters 118 and those that return have 5 to 8; levels 60, 100 and 150 lose to those of 5 or more (118 has 120 to 180 life and three of them take about 130 per turn), level 200 with all the strength in the element of the three best spells wins and the drop comes in few fights.
+- **Test character set up.** The `LEVEL` console now pays each level's points (5 of capital and 1 of spell, as in the reference, which goes up one level at a time); before it only changed the level. The helper `leveled_session` seeds the character at level 1 and in the administration group, and `grow_character` raises the level through the console, spends the capital by `AB` packets on the attribute of the element of the class's three best damage spells (costs from `custos-capital.txt`; what is left goes to vitality) and raises those spells by `SB` packets as far as the points and `feiticos-nivel.txt` allow; the test's fighting player now casts those spells at the grades it gained and respects the limits of the spell's level (per turn, per target, wait) and the server's refusals (notices 1170 to 1176; limit with no reply), instead of repeating a refused cast. Life and sheet are never written.
+- **Diagnosis (no engine defect).** Checked with numbers from a fight: level 100 of the class 8 template (class 8) has 545 life (50 + 5 per level, as the reference's `levelUp`), 7 AP (the extra point of level 100), 500 capital spent (5 per level) and 265 strength; the blow of 160 (13d3) yields 87 to 95 against 118 (13 to 39 times 3.65), that of 158 51 and that of 159 up to 280 at level 200 (strength 398); against 666 (60 % earth resistance) the same 160 falls to about 52, as the formula says. The 118 of grade 2 takes about 39 per cast of 70 (11 to 25 plus the 242 bonus), twice per turn. Level 100 beats 118 alone and in a group of three and that of five narrowly (40 life at the end); levels 60 and 80 lose to the group of three and of five because the chosen element is fire (without the earth spells, which only come at levels 80 to 100) and the character has no equipment. What the test character lacks is not engine: `grow_character` puts all the capital into the element (the 60 % rule in the comment does not exist in the code: the step always fits) and no vitality, and the fighting player does not chase the monster that flees (200 keeps its distance) and spends turns. Groups of 1279 (4 or 5 monsters, with 666 grade 3 of 1700 life) kill the level 200 by attrition. The deliveries to 808 stay in the bag. the pack reread; the only 100 % source of 7903 and 7904 is monster 670 (7000 to 8200 life, 10 AP), in a fixed group of seven on map 8965 with six 671, far from Astrub; the other sources are 2 to 15 % (10786, 10789 to 10791 only at 5 %, from monsters 748, 785, 755 and 746), and 2465 and 2379 (100 % of 10787 and 10788) are in no group. The four quests of 808 also have no script, answer nor script in the reference. Substitutes (items in the bag) remain for this reason, with no change.
 - **Deliveries to 808 (quests 148, 149, 150, 493)**: 7904, 7903, 10786 (748, 25 map changes away, 5 %, the first two with a prospecting cap of 100), 10789 (785), 10790 (755), 10791 (746), 2598 and 10787 (200), 2599 and 10788 (171), 2179 (171 and 200), from 25 to 44 map changes from Astrub. The generation-zero groups with a single one of these monsters (171 grade 3, 200 grade 1) already kill the test character, so the fight does not fit in the test and the items stay in the bag.
 - **Trophies of the 606 board**: the drop is of action 4 (quest condition) that the server never draws and no group brings the wanted; they stay in the bag.
 
-**Stat sheets of monsters without cut (iteration T166).** The tests of quests 5 and 152 removed spells from the 47s (214, 241, 585) and from the 343 (632) so that the character would win. The cause was in the test session, not in the engine: it loaded `feiticos.txt` only with `feiticos-tipos.txt`, without `feiticos-alvos.txt`, and the monster cast the summon 214 twice per turn (the limit is one per turn and a wait of 5 turns), the 585 four times (one per turn, wait of 4) and the heal 241 every turn (wait of 15), so the summons piled up and the heal gave back all the life. The session now reads all the spell files with `spells::load`, as the server does. With that the per-turn limit, the per-target limit and the engine's wait (`monster_may_launch`) hold in the tests, the 47 falls with whole sheets and the engine did not need to change. The 343 of grade 1 is a boss (strength 120, damage 30, 30 %): one cast of 632 takes up to 105 and the test character (strength 40, spell 141 grade 5) beats it only with full life; the test of 152 sits the character until the clock returns the life between fights (two ten-minute rests, 600 points at 2 s each). The character seeded at level 120 brings no capital nor spell points (the `As` sheet opens at zero), so strength is not bought nor is 141 raised.
+**Stat sheets of monsters without cut.** The tests of quests 5 and 152 removed spells from the 47s (214, 241, 585) and from the 343 (632) so that the character would win. The cause was in the test session, not in the engine: it loaded `feiticos.txt` only with `feiticos-tipos.txt`, without `feiticos-alvos.txt`, and the monster cast the summon 214 twice per turn (the limit is one per turn and a wait of 5 turns), the 585 four times (one per turn, wait of 4) and the heal 241 every turn (wait of 15), so the summons piled up and the heal gave back all the life. The session now reads all the spell files with `spells::load`, as the server does. With that the per-turn limit, the per-target limit and the engine's wait (`monster_may_launch`) hold in the tests, the 47 falls with whole sheets and the engine did not need to change. The 343 of grade 1 is a boss (strength 120, damage 30, 30 %): one cast of 632 takes up to 105 and the test character (strength 40, spell 141 grade 5) beats it only with full life; the test of 152 sits the character until the clock returns the life between fights (two ten-minute rests, 600 points at 2 s each). The character seeded at level 120 brings no capital nor spell points (the `As` sheet opens at zero), so strength is not bought nor is 141 raised.
 
-**Minimum level of the quests (iteration T163).** In the reference the level sits in the quest's availability condition (`availableTo`), not in the dialog nor in the script: the board of 606 gives 1, 7, 20, 30, 32, 32, 41, 50, 61, 81 and 91 to quests 34, 30, 115, 33, 32, 119, 35, 117, 116, 29 and 118, and the only other quest with a level is 191 (7); no `PL>` condition appears in the pack's dialogs. Below the level the quest does not start and the reference says nothing (no message, the dialog just ends). Here `quests::min_levels()` lists the levels, `QuestBooks::set_min_levels` receives them in both binaries and in the socket tests, and `level_ok` applies at two points: the script's `avail:<missão>` rule stops applying, and `dialog_begin_quest` (action `M` and step `quest:`) does not start the quest, with no message at all. A quest not in the list has no level. Tests: `a_quest_below_its_minimum_level_does_not_start_and_says_nothing` (session: level 90 refuses 118, level 91 starts it and gives `Im054`) and, by socket, `character_below_the_minimum_level_is_refused_a_wanted_quest_over_sockets` (level 80 facing 118, which needs 91: answer 2553 starts nothing, the dialog ends and 118 does not enter the book).
+**Minimum level of the quests.** In the reference the level sits in the quest's availability condition (`availableTo`), not in the dialog nor in the script: the board of 606 gives 1, 7, 20, 30, 32, 32, 41, 50, 61, 81 and 91 to quests 34, 30, 115, 33, 32, 119, 35, 117, 116, 29 and 118, and the only other quest with a level is 191 (7); no `PL>` condition appears in the pack's dialogs. Below the level the quest does not start and the reference says nothing (no message, the dialog just ends). Here `quests::min_levels()` lists the levels, `QuestBooks::set_min_levels` receives them in both binaries and in the socket tests, and `level_ok` applies at two points: the script's `avail:<missão>` rule stops applying, and `dialog_begin_quest` (action `M` and step `quest:`) does not start the quest, with no message at all. A quest not in the list has no level. Tests: `a_quest_below_its_minimum_level_does_not_start_and_says_nothing` (session: level 90 refuses 118, level 91 starts it and gives `Im054`) and, by socket, `character_below_the_minimum_level_is_refused_a_wanted_quest_over_sockets` (level 80 facing 118, which needs 91: answer 2553 starts nothing, the dialog ends and 118 does not enter the book).
 
 ## 27. Monster aggression (iteration T190)
 
@@ -2165,7 +2164,7 @@ the counts above); `session/alignment.rs` carries the packets and the changes of
 <lado> [nome]`, `ADDHONOR <pontos> [nome]` (mercenary only, as in the reference) and `HONOR <pontos> [nome]` (any side; negative
 removes). New dialog action `Y<lado>[,<trocar>]` (spec 46 §6.17). Deviations: neutral has slice 0 (the reference counts the neutral
 sub-areas); `GP-` with the wings already closed does not charge again; leaving a side also shows the character again to the map.
-**Stand-in (T253; partly superseded in T284, §35b):** the server's pack had no table of sub-areas nor of prisms, so conquest started empty
+**Stand-in (partly superseded by §35b):** the server's pack had no table of sub-areas nor of prisms, so conquest started empty
 (all zero) and the map's sub-area was the map's area (`chat::area_of`); `Conquest::hold` puts a side in a sub-area. Today the table comes
 from `subareas.txt` and the map's sub-area from `mapas-posicao.txt`; the map's area only serves when the data has no sub-area.
 
@@ -2192,7 +2191,7 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Ours.** `crate::pvp` (pure rules: who can aggress whom, `honor_change`, `Duels` with `ask`, `accept` and `cancel`, the `GA` packets 900, 901, 902, 903 and 906); `fight::pvp` (`Fight::between_players`, teams 0 and 1, `hero_lost`, `places_of`, `pvp_end_for`, `PvpEnding`, `HonorEnd`); `session/pvp.rs` (the four commands, the fight from the connection of whoever aggresses or accepts, `settle_honor`) and the change in `session/combat.rs::conclude` (per hero: whoever is on the defeated side loses; the challenge takes no energy nor life). `Fight.pvp` keeps the type and `kind()` returns 0 or 1 from it. In the protocol: `ClientMessage::{AskDuel, AcceptDuel, CancelDuel, Aggress}` and the reading of the `GE` with honor entry (`PvpEnd`) and challenge loser. The other connection (that of whoever was attacked or accepted) receives its packets through presence and takes up the fight on the next line (`Session::take_up_fight`).
 
-**Deviations.** No IP check; no double honor for the subscriber; no aggression or challenge-forbidden map marks (the pack has no such data); no conversion of `GA900` into aggression in super-area 3; no area 42 rule; third-party entry and the `GQ` to cancel during placement were left for §30; no fight flag on the map (`Gc+`); the first to play is whoever opened the fight. The reference doubles the loss when the loser's honor reaches zero; here the loss stops at zero. **Stand-in:** a map with no placement cells uses the distance, where the reference refuses. **Known limit:** damage, resistances and buffs (`effects.rs`, `life.rs`, `buffs.rs`) treat team 0 as a character, so the character of team 1 is read there as a monster; this waits for the effects iteration.
+**Deviations.** No IP check; no double honor for the subscriber; no aggression or challenge-forbidden map marks (the pack has no such data); no conversion of `GA900` into aggression in super-area 3; no area 42 rule; third-party entry and the `GQ` to cancel during placement were left for §30; no fight flag on the map (`Gc+`); the first to play is whoever opened the fight. The reference doubles the loss when the loser's honor reaches zero; here the loss stops at zero. **Stand-in:** a map with no placement cells uses the distance, where the reference refuses. **Known limit:** damage, resistances and buffs (`effects.rs`, `life.rs`, `buffs.rs`) treat team 0 as a character, so the character of team 1 is read there as a monster; this waits for the effects step.
 
 **Tests.** Unit: pure rules and `honor_change` in `pvp`; engine in `fight::pvp` (teams, placement per team, `GJK` by type, start with both ready, no end by time in the challenge, who lost, the two formats of the `GE`); session in `session/pvp.rs` (ask, busy, off the map, refuse and cancel, leave the map, accept, take up the fight, end of the challenge, differing sides, neutral's dishonor, honor of the winner and of the loser, zero floor, dishonor returned, aggressor's defeat); protocol (`GA900` to `GA906`, `GE` of honor and of loser); socket session in `crates/server/tests/pvp.rs` (duel with request, cancellation, acceptance, placement and start; aggression of one side against a neutral).
 
@@ -2207,7 +2206,7 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Ours.** `fight::options` (`FightOptions`, `TeamOptions`, `FightOption`, `Departure`; `Fight::chief`, `team_heroes`, `toggle_option`, `listing`, `details`, `remove_hero`, `leave_placement`), `Fight::join_hero_in` (team 0 or 1), `session/fight_options.rs` (`fL`, `fD`, the four options, `GQ`) and the change in `session/combat.rs::join_fight` (target's team, blocks, side). The session of whoever left clears the fight at once; that of the other connections on the next line (`Session::handle` checks whether the character is still in the fight). In the protocol: `ClientMessage::{FightDetails, FightList, FightBlockJoiners, FightPartyOnly, FightAskHelp, FightBlockSpectators, LeaveFight}`, `ServerMessage::{FightList, FightDetails, FightOption, FightLeft}` and `FightListing`, `TeamListing`, `FightDetails`. In the client: `retro_game::fight_options` (19 templates, buttons per state, lines of the fights window, requests) and the state `GameState::fights`; `GV` returns to the map with `GC`.
 
-**Deviations.** The start in the `fL` list is that of the placement (the fight keeps no other); the cancelled aggression does not go through honor; no wings on for whoever enters the aggression, no IP check. (Spectator, the energy of whoever cancels, `Gc+` and `fC` were done in T293: §38.) The templates are a model (state, templates per button, requests): the drawing in `Ui` is left for later.
+**Deviations.** The start in the `fL` list is that of the placement (the fight keeps no other); the cancelled aggression does not go through honor; no wings on for whoever enters the aggression, no IP check. (Spectator, the energy of whoever cancels, `Gc+` and `fC` were done : §38.) The templates are a model (state, templates per button, requests): the drawing in `Ui` is left for later.
 
 **Tests.** Unit: `fight::options` (chief and options, list and details of a fight against monsters, leaving placement), `session/fight_options.rs` (list, sides in aggression, details, the four options with `Go` and notice, whoever is not chief, entry into a challenge and aggression team, block and group only, `GQ` leaving, expulsion, cancellation and started fight), protocol (`fL`, `fD`, `Go`, `GV`, the seven client requests) and client (`tests/fight_options.rs`: list, details, options per chief, requests, `GV`, the 19 templates in the real pack). Socket session in `crates/server/tests/fight_options.rs`: duel, list and details seen by a third party, block with `Go` to the map and refusal `f`, the chief's `GQ` with `GV` for both.
 
@@ -2257,7 +2256,7 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Missing.** `OD` (drop on the ground and pick up when walking) and `Ef` (stable and enclosure), the table of maps that forbid merchants (arena and maps with no vendor, `Im113`), saving the shortcuts and the public workshop between restarts, trade options (`JO`) in the book, accessories on the merchant's actor and in the book, obvijevan appearance on the actors.
 
-**Tests.** Unit: `merchants.rs` (limits per map, prices, fee, merchant per map and saved rows, actor, public workshop), `shortcuts.rs`, `obvijevans.rs` (types, removing, feeding, appearance), `session/merchant.rs` (open the windows, put and take, fee and refusals, pay and close the connection, buy, refusals, last object, return to play), `session/object.rs` (shortcuts, obvijevan, open window), `session/artisan.rs`, `store` (table `merchant_stands`), `retro-protocol` (round trip of the packets) and `retro-game` (`tests/stand.rs`).
+**Tests.** Unit: `merchants.rs` (limits per map, prices, fee, merchant per map and saved rows, actor, public workshop), `shortcuts.rs`, `obvijevans.rs` (types, removing, feeding, appearance), `session/merchant.rs` (open the windows, put and take, fee and refusals, pay and close the connection, buy, refusals, last object, return to play), `session/object.rs` (shortcuts, obvijevan, open window), `session/artisan.rs`, `store` (table `merchant_stands`), `retro-protocol` and `retro-game` (`tests/stand.rs`).
 
 ## 34. Account: queue, gifts, random name, revive, mimibiote and switch character (iteration T263)
 
@@ -2275,11 +2274,11 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Ours.** `gifts.rs` (gifts per account, `Presence::gifts`), `names.rs`, `mimibiotes.rs` (effects text and eaten objects, `Presence::eaten`), `session/account.rs` (the handlers). Protocol: `ClientMessage::{FriendServers, Gifts, GiftAttribute, Identity, KeyIndex, Revive, RandomName, MimibioteAssociate, MimibioteDissociate, SwitchCharacter}` and `ServerMessage::{FriendServers, Gifts, GiftsDone, RandomName, SwitchToken}`. Client: `retro_game::account` (`ChooseNickName`, `Register`, `Gifts`, only state and packets; texts in `retro_game::texts`).
 
-**Deviations.** (The gifts and the eaten objects have been saved since T281.) The reference revives any character of the account in heroic mode; here only the one dead by energy. A mimibiote on a worn object does not send the appearance change to the map: the server does not yet send the characters' worn accessories to the map (`GM`/`Oa`), nor when wearing; the change comes together with that. The name draw does not use the reference's syllable list.
+**Deviations.** (The gifts and the eaten objects have been saved .) The reference revives any character of the account in heroic mode; here only the one dead by energy. A mimibiote on a worn object does not send the appearance change to the map: the server does not yet send the characters' worn accessories to the map (`GM`/`Oa`), nor when wearing; the change comes together with that. The name draw does not use the reference's syllable list.
 
-**Missing.** Saving gifts and eaten objects; giving gifts by command or by quest; appearance change on the map for a worn object; drawing of the `Register`, `ChooseNickName` and `Gifts` templates; (the secret answer on deletion came into force in T294).
+**Missing.** Saving gifts and eaten objects; giving gifts by command or by quest; appearance change on the map for a worn object; drawing of the `Register`, `ChooseNickName` and `Gifts` templates; (the secret answer on deletion came into force).
 
-**Tests.** Unit, one per packet or rule: `session/account.rs` (`Af`, `Ai`/`Ak`, `Ag` with and without gifts, `AG` one at a time, `AG` refused, perfect gift, `AP`, `AR` and refusals, `HS`, mimibiote: associate, refusals, no mimibiote, dissociate), `gifts.rs`, `names.rs`, `mimibiotes.rs`, `retro-protocol/tests/messages.rs` (round trip of the packets), `retro_game::account`.
+**Tests.** Unit, one per packet or rule: `session/account.rs` (`Af`, `Ai`/`Ak`, `Ag` with and without gifts, `AG` one at a time, `AG` refused, perfect gift, `AP`, `AR` and refusals, `HS`, mimibiote: associate, refusals, no mimibiote, dissociate), `gifts.rs`, `names.rs`, `mimibiotes.rs`, `retro-protocol/tests/messages.rs`, `retro_game::account`.
 
 ## 35. Remaining game actions: prism, marriage, fight marks and cell actions (iteration T265)
 
@@ -2297,7 +2296,7 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Ours.** `session/prism.rs`, `session/wedding.rs`, `session/fight_marks.rs`, `session/cell_action.rs`, `marriages.rs`, `cell_actions.rs`, `Conquest::prisms_of`, `Fight::challenge_pointer`, texts in `retro_game::texts` (`wedding_*`). Protocol: `ClientMessage::{PrismMenu, WeddingAnswer, PrismAttack, ChallengeTarget, FlagCell}`, `ServerMessage::PrismMenu`.
 
-**Deviations.** The prism is named by its sub-area (the pack has no prism numbers) and the attack only goes through the checks; no 10-minute wait after the server starts, no `Im1154`/`Im1157` (no new prism state nor sub-area neighbourhood). Marriage: the priest's dialog opens the ceremony (action `W`, iteration T285), the two bridegroom and bride are held (`GA001` refused) until the yes of both, a no or the notice of already married, and `D` is the divorce (50 000 kamas, `Im047`, removal saved); the reference game has no ring. The answers in progress stay only in memory. The name that speaks for the priest and the texts are ours.
+**Deviations.** The prism is named by its sub-area (the pack has no prism numbers) and the attack only goes through the checks; no 10-minute wait after the server starts, no `Im1154`/`Im1157` (no new prism state nor sub-area neighbourhood). Marriage: the priest's dialog opens the ceremony (action `W`, step), the two bridegroom and bride are held (`GA001` refused) until the yes of both, a no or the notice of already married, and `D` is the divorce (50 000 kamas, `Im047`, removal saved); the reference game has no ring. The answers in progress stay only in memory. The name that speaks for the priest and the texts are ours.
 
 **Tests.** Unit, one per packet and rule: protocol (`tests/messages.rs`: the five requests, `Wp`, `GF`), `session/prism.rs` (list with cost, neutral and dishonor, attack passes and refusals), `session/wedding.rs` (yes, both yes, no, already married, no one on the cell, the priest opens and holds the two, held does not walk and the ceremony releases, priest refuses married, divorce with kamas and saved), `session/fight_marks.rs` (challenge target, outside a fight, team mark), `session/cell_action.rs` (step with kamas and notice, teleport, cell with no rule, lever by skill, busy), `cell_actions.rs`, `marriages.rs`, `conquest.rs`.
 
@@ -2325,7 +2324,7 @@ to whoever enters the map (`movement.rs`).
 
 **Deviations.** Not ported for lack of data in the pack: the map that forbids prisms, the minimum of two fight cells and the fixed monster
 (the refusal `Im1146` only applies to area 42, to sub-areas 9 and 95 and to a sub-area outside the table). The object that recalls the prism (action 23) and the fight
-entered in iteration T287 (§35c). The server's ten-minute wait before attacking does not exist. Without `subareas.txt` the prism cannot be placed (the sub-area stays out of the table: `Im1146`).
+entered (§35c). The server's ten-minute wait before attacking does not exist. Without `subareas.txt` the prism cannot be placed (the sub-area stays out of the table: `Im1146`).
 
 **Tests.** Unit, one per rule in `session/prism.rs` (menu with cost and with `*`, attack that passes and the refusals, `Im1154` and `Im1157`,
 the object that places the prism with `am`, `aM` and `GM`, each refusal with its notice, the rule of the most numerous, numbers and removal, new state and
@@ -2344,7 +2343,7 @@ busy, dead, fight already started). Without a prism fight it replies nothing. By
 the prism's team and every other (neutral too) the attackers'. 4. **End.** Prism alive: it becomes a map actor again, the side hears
 `CS<mapa>|<x>|<y>`, and the attackers lose energy as in any lost fight. Prism dead: the side hears `CD...`, the prism leaves the conquest
 (the area it took goes to no one, `aM`) and everyone receives `am` of the sub-area. The sub-area stays with no side and not conquerable for five
-minutes (T288, as the reference; T287 gave it to the attackers' side): `Conquest::remove(id, agora)` marks `neutral_until = agora + 300` (`NEUTRAL_SECONDS`),
+minutes (as the reference; gave it to the attackers' side): `Conquest::remove(id, agora)` marks `neutral_until = agora + 300` (`NEUTRAL_SECONDS`),
 `Conquest::place` refuses with `Held` (`Im1149`) before that, `is_waiting` says whether the wait is running, and after the five minutes it can be taken again
 by any side. Everyone receives `am` of the sub-area with side 0. The wait is not saved (the deadline is the match's clock, as in the reference game).
 5. **Honor.** Only the alliance fight counts: the prism enters the count as a
@@ -2360,7 +2359,7 @@ game or in a fight), `ServerMessage::PrismNotice` (`CA`, `CS`, `CD`, `Cp`, `CP`)
 fight), `session/zaap.rs` (dishonor limits). The defenders enter through the same function as the collector's defenders.
 
 **Deviations.** The placement deadline is ours (45 s, the reference 60 s), with no second deadline. The ten-minute wait after starting
-the server does not exist. The trip by `Wp` (`Wv`, dishonor 2), the dishonor limit of the bank (1) and of the enclosure (5) and aggression against whoever has dishonor
+The server does not exist. The trip by `Wp` (`Wv`, dishonor 2), the dishonor limit of the bank (1) and of the enclosure (5) and aggression against whoever has dishonor
 by duel request were not done. The colours of the `CP` lines go as `-1`.
 
 **Tests.** Unit, one per rule: `fight/prism.rs` (team 1 with life per level, the fighter's line, who enters which team),
@@ -2448,19 +2447,19 @@ object not from the bag; pick up when walking and join the stack; whoever enters
 
 ## 40. Turn order, real start, save point and accessories on the map (iteration T297)
 
-**Reference.** The turn order is born at the start of the fight: each team lists its fighters by initiative, from the largest to the smallest; the team with the largest initiative opens, the teams alternate and what is left of the larger team closes (tie between the two best: team 1 opens; tie between two of the same team: whoever is further ahead in the team's list plays first, because the reference picks the largest with "greater or equal" and the last equal wins; its table's iteration order is not copied, the fight's list applies, T305). The `fL` list shows the time the fight really began, not that of the placement, plus the raw offset of the machine's time zone (`Fight::listed_begin`, with `SERVER_UTC_OFFSET_HOURS`, today 0). Whoever cancels the fight and still has energy goes to the save point (with no energy, dies). What the character wears (weapon, hat, cape, pet, shield; hat and cape can show another object through the mimibiote) goes in the map's `GM` and, when wearing, when taking off and when removing the mimibiote's appearance from a worn object, in `Oa<personagem>|<arma>,<chapéu>,<capa>,<mascote>,<escudo>` to the whole map.
+**Reference.** The turn order is born at the start of the fight: each team lists its fighters by initiative, from the largest to the smallest; the team with the largest initiative opens, the teams alternate and what is left of the larger team closes (tie between the two best: team 1 opens; tie between two of the same team: whoever is further ahead in the team's list plays first, because the reference picks the largest with "greater or equal" and the last equal wins; its table's iteration order is not copied, the fight's list applies). The `fL` list shows the time the fight really began, not that of the placement, plus the raw offset of the machine's time zone (`Fight::listed_begin`, with `SERVER_UTC_OFFSET_HOURS`, today 0). Whoever cancels the fight and still has energy goes to the save point (with no energy, dies). What the character wears (weapon, hat, cape, pet, shield; hat and cape can show another object through the mimibiote) goes in the map's `GM` and, when wearing, when taking off and when removing the mimibiote's appearance from a worn object, in `Oa<personagem>|<arma>,<chapéu>,<capa>,<mascote>,<escudo>` to the whole map.
 
 **Ours.** `fight::alternating_order` and `Fight::with_initiative_order` (the order is redone in `start_messages`; if a monster opens, `Fight::play_opening` plays its turn and the following ones up to the character, called by the clock, by `GR` and by `STARTFIGHT`; the character takes the initiative from the sheet, statistic 174, and the monster the one from its sheet); the world turns this on with `World::fight_by_initiative` (on in the server, off in most tests, which play the character first, like `fight_challenges`). `Fight::started_at` (marked in `mark_clock`) enters `listing`. `session/fight_options.rs`: whoever leaves or cancels, paying energy and alive, goes to the save point and receives the `MapData`. `session::login::{worn_looks, show_worn}` and `Presence::wear`.
 
-**Deviations.** Initiative tie within the team follows the list's order (the reference takes the last of the map's fighters). The time of `fL` is in UTC (the reference adds the machine's time zone). The delay of the monster's turn remains unported (without a real client there is no way to check the order of the packets). Hat and cape with a live look (effect 970) only come out with the model or with the mimibiote's appearance.
+**Deviations.** Initiative tie within the team follows the list's order (the reference takes the last of the map's fighters). The time of `fL` is in UTC (the reference adds the machine's time zone). The delay of the monster's turn remains unported (without a real client there is no way not yet checked the order of the packets). Hat and cape with a live look (effect 970) only come out with the model or with the mimibiote's appearance.
 
 **Tests.** `fight/mod.rs` (teams that alternate, order redone only when asked), `fight/clock.rs` (real start noted once), `session/fight_options.rs` (save point of whoever cancels, duel with no notice), `presence.rs` (`Oa` and the next entry), `session/account.rs` (worn model, mimibiote appearance).
 
 ## 41. Reconnection checked and the delay of the monster's turn (iteration T301)
 
-**Reference.** On reconnecting to the fight the server sends the team packet (`Gt`), the states and, in buff order, action 149 (morph) and 150 (invisibility) before each one's `GIE`; in placement, places and the states of carried and carrier. Our code already did all this since T133 (`Fight::rejoin`, `resent_buffs`, `team_packet`, `placement_states`); the "what is missing" list was out of date. The turn clock comes back with the time that remains (`turn_time_left`).
+**Reference.** On reconnecting to the fight the server sends the team packet (`Gt`), the states and, in buff order, action 149 (morph) and 150 (invisibility) before each one's `GIE`; in placement, places and the states of carried and carrier. Our code already did all this (`Fight::rejoin`, `resent_buffs`, `team_packet`, `placement_states`); the "what is missing" list was out of date. The turn clock comes back with the time that remains (`turn_time_left`).
 
-**Delay of the monster's turn, unported.** In the reference the only delay of 2,100 ms before the next turn depends on `onAction` being true, and every call passes false: it never applies. The delay the player sees is the spacing per step of the AI: 250 ms before the first step, 100 ms of wait while an action is in progress, the time of each step (each AI computes its own) and 1,000 ms when AP and MP reach zero. The engine plays the monster's turn in a single call; putting this spacing in requires a packet scheduler on the server and a real client to check the order.
+**Delay of the monster's turn, unported.** In the reference the only delay of 2,100 ms before the next turn depends on `onAction` being true, and every call passes false: it never applies. The delay the player sees is the spacing per step of the AI: 250 ms before the first step, 100 ms of wait while an action is in progress, the time of each step (each AI computes its own) and 1,000 ms when AP and MP reach zero. The engine plays the monster's turn in a single call; putting this spacing in requires a packet scheduler on the server and a real client not yet checked the order.
 
 **Complete morph.** See §30 and §33 of 46 (`Character::full_morph`, `hero_of` and `sheet` read the imposed sheet).
 

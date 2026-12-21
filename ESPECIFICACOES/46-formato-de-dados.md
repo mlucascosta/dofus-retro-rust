@@ -5,7 +5,7 @@ Today the server reads text tables that an external generator, outside the repos
 The new rule is: the laboratory defines its own format, documented here; whoever produces the files is an importer in Rust
 that reads the user's own data, and the repository keeps only the format, the validator and an invented synthetic sample.
 
-This round has no code. The text has four parts: the inventory of what the server reads today (§1), the format
+This step has no code. The text has four parts: the inventory of what the server reads today (§1), the format
 proposal (§2), the synthetic sample for tests (§3) and the work order (§4). At the end there is the list of pending items (§5).
 
 Conventions: "reader" is the function that reads the file, with `arquivo.rs:linha` from our repository. "Mandatory" means
@@ -40,7 +40,7 @@ integers; `min` and `max` may be lists with `:` (effect 181). `dado` is `<n>d<fa
 The readers are in `parse_effects` (`spells.rs:494`) and `Dice::parse` (`spells.rs:86`). Without the third field, the value
 `terceiro` is 0.
 
-The sister tables (`feiticos-criticos.txt`, `feiticos-alvos.txt`, `feiticos-nivel.txt`) only carry the levels that `feiticos.txt` carries: the generator leaves out the level without AP in the dump (spell 365, for example) and the readers refuse the line of a level that `feiticos.txt` does not have (round T166).
+The sister tables (`feiticos-criticos.txt`, `feiticos-alvos.txt`, `feiticos-nivel.txt`) only carry the levels that `feiticos.txt` carries: the generator leaves out the level without AP in the dump (spell 365, for example) and the readers refuse the line of a level that `feiticos.txt` does not have.
 
 **`feiticos-criticos.txt`** (optional) — `SpellTable::with_criticals` (`spells.rs:296`). One line per spell and level,
 with nine fields separated by `:` (only the first eight `:` separate, because the critical effects may have `:`).
@@ -84,7 +84,7 @@ The two state fields are optional: without them (four or ten fields), the lists 
 empty). Four fields: `breed` (class number), `spell`, `level` and `place` (position on the bar, from 1 to 30). The order
 of a class's lines is the order of the positions. A line with a fifth field, `breed:spell:1:126:from`, is a spell
 learned on reaching level `from` of the character (position 126, no shortcut, as the game sends); the server includes it in the
-`SL` list of the character from that level onward and resends the list when a level-up teaches it (T125).
+`SL` list of the character from that level onward and resends the list when a level-up teaches it.
 
 **`monstros.txt`** — `Table::parse` (`crates/game-server/src/monsters.rs:193`), loaded by `Table::load`
 (`monsters.rs:265`, read at `:273`). Mandatory. Eight fields, or nine with the optional ninth.
@@ -171,7 +171,7 @@ is a pending item (§5).
 
 ### 1.2 State written by the server (not game data)
 
-These data do not come from the generator. Since 27/11 the players' state (accounts, characters, professions, bags, bank of kamas
+These data do not come from the generator. the players' state (accounts, characters, professions, bags, bank of kamas
 and items, known zaaps) lives in the embedded database of `--store` (redb, spec 49), and the server neither reads it nor writes it
 as text. The texts below only enter through `server --import-text DIR`, once (spec 49, §7); there is no more writing to them.
 
@@ -344,15 +344,15 @@ Notes on the sample:
 - The `drops.txt` line cites item `20001`, which does not exist in the sample. The validator must give a warning, not an error, when
   `itens.txt` is not in the folder.
 - The skill cites item `9401` and object `9301`, which also are not in the sample. The same warning applies.
-- The sample has no `itens.txt`, `lojas.txt`, `npcs.txt`, `dialogos` nor map pack. These are left for round 2,
+- The sample has no `itens.txt`, `lojas.txt`, `npcs.txt`, `dialogos` nor map pack. These are left for step 2,
   if they need their own test.
 
 ## 4. Work order
 
-Each item is its own round, with test, commit and gates. No user data enters the repository in any round.
+Each item is its own step, with test, commit and gates. No user data enters the repository in any step.
 
 1. **Validator.** Command-line tool that reads a data folder and follows §2.2 to §2.6. It uses the same field rules as the
-   readers (without copying the rules in two places: the round decides whether it extracts the fields or calls the readers).
+   readers (without copying the rules in two places: the step decides whether it extracts the fields or calls the readers).
    Tests with the sample of §3 (must pass) and with wrong lines, one per rule (each one must come out as
    `arquivo:linha:campo`).
 2. **Synthetic fixtures.** Create the folder of §3 in the repository, with the same bytes, and make the current readers
@@ -373,7 +373,7 @@ Order between 2 and 3: the sample comes before the importer, because the importe
 - **P6.** The origin of the exits file (`--exits`) has no generator. Define who writes it.
 - **P7.** Confirm that the number of cells of `mapData` is `width` times `height` before the rule enters the validator (§2.6).
 - **P8.** Decide whether the importer reuses the repository's converter for the map pack, or replaces it.
-- **P9.** The validator repeats or calls the readers' rules (§4, item 1). Decide in round 1.
+- **P9.** The validator repeats or calls the readers' rules (§4, item 1). Decide.
 
 ## 6. Importer
 
@@ -382,7 +382,7 @@ user owns and writes the tables of §1 and §2. The repository keeps no game dat
 written by hand, and the real reading only runs with the variable `DOFUS_RETRO_SERVER_DATA_DUMP`, which points to an
 output folder outside the repository.
 
-The text is the contract. Each code round follows the order of §6.8 and only enters the code after being described here.
+The text is the contract. Each code step follows the order of §6.8 and only enters the code after being described here.
 
 ### 6.1 Input
 
@@ -428,7 +428,7 @@ A level `-1` in levels 5 and 6 means that the level does not exist; in levels 1 
 
 Level text: at least 20 fields, separated by `,`. Fields 0 to 15 are read by position, and 19 is the end-of-turn flag, also by
 position (the reference reads it this way, whatever the size of the text). The next-to-last field is the required character level (written in
-`feiticos-nivel.txt`, P-S1, T302). Fields 11 and 16 and what lies between 16 and the end are not read (T303: field 16 no longer needs to be `-1`; a
+`feiticos-nivel.txt`, P-S1). Fields 11 and 16 and what lies between 16 and the end are not read (field 16 no longer needs to be `-1`; a
 text with a comma inside the effects is read shifted, exactly as the reference reads it). AP that is not a number is worth 6, as in the reference. Text
 that the reference itself cannot read (fewer than 20 fields, or a range, rate, limit, cooldown or level that is not a number) leaves the level
 empty there too: it is not an error; the level is left out and counted as an expected skip (P-S6).
@@ -499,7 +499,7 @@ report as an error.
 ### 6.5 Experience (round 4)
 
 The character's experience table is not in the dump: the update script that removed it (`DROP TABLE`) replaced it
-with a table in the script data. Round 4 reads it from there (§6.11, which closes P-S3). The profession experience
+with a table in the script data. Step 4 reads it from there (§6.11, which closes P-S3). The profession experience
 already comes out through the same reading, in `experiencia-oficios.txt` (§8).
 
 ### 6.6 Applying the updates
@@ -512,12 +512,12 @@ what changed.
 ### 6.7 Report and refusal
 
 The importer prints a summary per table (rows read, rows written, grade or spell skipped with reason) and exits with
-code `1` when there is an error. With an error, it does not write the affected file. A final check, when round 2 enters,
+code `1` when there is an error. With an error, it does not write the affected file. A final check, when step 2 enters,
 calls the server's readers over the output and refuses if any of them fails.
 
 ### 6.8 Work order and status
 
-| Round | Scope | Status |
+| Step | Scope | Status |
 |---|---|---|
 | 1 | Generic SQL reader with synthetic tests (§6.2) | done |
 | 2 | Spells: `feiticos*.txt` with `feiticos-classe.txt` empty (§6.3) | done; the server loads the real output |
@@ -527,12 +527,12 @@ calls the server's readers over the output and refuses if any of them fails.
 
 ### 6.9 Pending items
 
-- **P-S1 (resolved, T302).** The character's required level (next-to-last field of the level text) goes to `feiticos-nivel.txt`, one line
+- **P-S1 (resolved).** The character's required level (next-to-last field of the level text) goes to `feiticos-nivel.txt`, one line
   `feitiço:grau:nível` per level written (the table the server already read; `SB` refuses the grade the character does not yet reach).
 - **P-S2.** Find the table that links class to spell, to write `feiticos-classe.txt`.
 - **P-S3 (resolved).** Experience: the character's curve is read from the literal table of the script data, without a formula (§6.11).
-- **P-S4 (resolved, T302).** Map groups and gathering skills came out in their own rounds; the drops now come out in `drops.txt` (§34).
-- **P-S6 (resolved, T303).** The 57 levels of the dump, in which the effects have commas between groups, are now read by position, as the
+- **P-S4 (resolved).** Map groups and gathering skills came out in their own rounds; the drops now come out in `drops.txt` (§34).
+- **P-S6 (resolved).** The 57 levels of the dump, in which the effects have commas between groups, are now read by position, as the
   reference reads them. Only the level that the reference itself does not read (fewer than 20 fields, or a number that does not read) stays out, counted as an
   expected skip; in the real dump there is none.
 - **P-S7.** Negative spell type (there are `-1` and `-2` in the dump) is treated as "no type". The reference code keeps the
@@ -574,7 +574,7 @@ error (unclosed quotes) refuses the whole file.
 **Known limit**: the reader does not run functions, so a value that exists only after a function call is not
 read: it is worth `desconhecido`.
 
-**Pending items of this round**
+**Pending items of this step**
 - The data files come from a copy of the game outside the repository: the importer decides which files to load and in
   what order. The order will be confirmed in the game's own startup script.
 - The value `-1` as color (P2) is not handled here; the reader only reads the number.
@@ -611,13 +611,13 @@ separated by `:`, no spaces.
 - The same form as `experiencia.txt` (§1.1), read by the same reader. Levels from 1 to 100, `xp` is the total experience
   that the level requires (the same convention as the character table).
 
-**Pending items of this round**
+**Pending items of this step**
 - **P10.** The alchemist has no tool check in gathering (spec 45, §9, pending item 3).
 - **P11.** The respawn and reward lists of the woodcutter carry a "fix" comment in the data itself; the
   table comes out as it is, and the check in the game is left for later.
 - **P12.** The fisherman stays out of `coleta-pericias.txt`: his skills have another rule (success chance and time
   halved on a hit) that has not yet been ported.
-- **P13.** The items and objects that the table cites are not checked against `itens.txt` in this round (the cross-file validation is in §2.5).
+- **P13.** The items and objects that the table cites are not checked against `itens.txt` in this step (the cross-file validation is in §2.5).
 - **P14.** Object names that do not match the skill list (spec 45, §9, pending item 6). The generator follows the object's list
   and warns in each case; the table should only be used after the check in the game.
 - **P15.** Object without animation time (spec 45, §9, pending item 7): the generator warns.
@@ -643,7 +643,7 @@ with 8 fields, remain valid: the reader accepts from 8 to 11 fields.
 **Writing by the importer.** The importer writes the new fields only on the fishing lines. The gathering lines come out with
 8 fields, as before, and the tests of §8 remain valid.
 
-**Pending items of this round**
+**Pending items of this step**
 - **P16.** Reading order of the data. The fishing and gathering files use the same local names (the skill list and the
   rod list). The reading keeps only the last value of each name, so the fishing file has to be the last among those that
   define these names. The importer checks by the data field and warns if the fishing does not appear. Adjust when the
@@ -658,7 +658,7 @@ with 8 fields, remain valid: the reader accepts from 8 to 11 fields.
   shadow, graphic 7543). No animation is recorded for these graphics; the importer warns (as P15). Without the time,
   the transition does not return by itself: what the game does is pending.
 
-**Real reading (checked on 27/11).** The importer read the game's script data, with the animation, profession
+**Real reading.** The importer read the game's script data, with the animation, profession
 and object files, and the fishing last. It produced 10 fishing lines (nine `fish`, one `fish-sure`), each one with the
 list of items and rods from the data; the server's gathering reader opened the four files without error. The fishing warnings
 are only those of P22; object 39 keeps the warning of P15.
@@ -707,18 +707,18 @@ necessarily the source item.
 
 The three files come out together or not at all. A monster with no grade written does not enter any of them.
 
-**Pending items of this round**
-- **P-M1.** The server still requires `grupos-mapas.txt` when loading `monstros.txt`. It is not written in this round (P-S4).
+**Pending items of this step**
+- **P-M1.** The server still requires `grupos-mapas.txt` when loading `monstros.txt`. It is not written in this step (P-S4).
   The load test reads the three monster files with the readers of parts, without that file, and says so.
 - **P-M2.** Capture, boss, archmonster fields and the monster type (`type`) are not written.
 - **P-M6.** Monster spell pairs that point to spell levels left out by §6.3 (P-S6) also come out
   for lack of a spell; when P-S6 is resolved, these pairs come back without a code change.
 - **P-M4.** The reference swaps the monster's wisdom for the sixth resistance value times three, when there are seven
-  resistances. The importer writes `c1..c5` and `r1..r7` as they are; the rule is left for the server round that applies
+  resistances. The importer writes `c1..c5` and `r1..r7` as they are; the rule is left for the server step that applies
   the monster attributes.
 - **P-M5.** The reference has a short form of resistance (one, two or three entries, with commas and with effects
   of their own). The seven-value form of §6.10 does not represent it; the grades that use it are left out. Confirm
-  with the data's owner what these grades are.
+  what these grades are (to be confirmed against the reference data).
 
 ## 6.11 Character experience (round 4 of imp3)
 
@@ -754,11 +754,11 @@ is a usage error.
 **Errors.** Each table is written or refused on its own. A table with an error writes none of its files,
 but the others go on. If any table had an error, the command exits with code `1`.
 
-**Pending items of this round**
+**Pending items of this step**
 - **P-I1.** The order of the files of a whole loaded folder (`loadPack`) is by name. Confirm with the game; the
   order of `requireReload` is that of the startup file.
 - **P-I2.** The command does not accept choosing the origin of the experience: the script table is the only one. If another origin
-  is needed, a new round.
+  is needed, a new step.
 
 ## 6.13 Report of the imp3 rounds
 
@@ -803,27 +803,27 @@ Rules:
 it is written together with `spells` and `monsters` when there is `--dump`. It needs `monsters` in the same run, for the
 grade numbering, even if `monsters` is not written in it.
 
-**Pending items of this round**
+**Pending items of this step**
 - **P-M1 (part closed).** The file is written and the server reads it together with `monstros.txt`. Fixed-position groups stay out,
   which the `mobgroups_fix` table of the dump gives (map, cell, composition by monster,grade and level, and respawn
   time). The format above has no cell field nor fixed composition field; that calls for an extension of the format,
   with the server and with this section. Pending as **P-G1**.
 - **P-G2.** Number of groups zero or `-1`. The reference does not create a group when the number is zero (and not when it is
   less than one either). The server, today, puts a group when the number is less than one. The importer writes the number from the dump
-  as it is, and the decision stays with the server. Divergence of the server, for a round of its own.
+  as it is, and the decision stays with the server. Divergence of the server, for a step of its own.
 - **P-G3.** Fixed size. The reference draws the size of the groups that appear on the maps between `minSize` and `maxSize`,
   and does not use `fixSize` in that draw. Moreover, the group size is only taken as data when it is between 1 and 8; outside
   that it draws another. The server uses `fixSize` whenever it is at least one, up to 12. Divergence of the server,
-  for a round of its own.
+  for a step of its own.
 - **P-G4.** Origin of the data. The reference reads the number of groups, the size and the candidate list from the map
   data scripts, not from the `maps` table of the dump. This importer uses the table of the
-  dump, which is the data the owner has. The two may differ; confirm with the data's owner which one counts.
+  dump, which is the data the project has. The two may differ; confirm with the reference data which one counts.
 - **P-G6.** Candidate grade. In the real dump, the second part of each candidate (`monstro,grau`) is the grade's position
   in the monster's list in 19 560 of the 114 373 pairs. In the other 94 813 the number does not exist as a grade: monster 287, for
   example, has grades 1 to 5 and its candidates are 60, 65, 70, 75 and 80, which are the levels of the grades. The reference
   also leaves these pairs out (the grade is the position, from 1), so the output follows the reference. The
   consequence is large: 3 124 maps are left without any candidate and have no line, out of 9 360 maps in the dump. Confirm with the
-  data's owner whether the column stores a level for these monsters; if it does, the conversion changes, and that is resolved together with
+  reference data whether the column stores a level for these monsters; if it does, the conversion changes, and that is resolved together with
   P-G4.
 - **P-G5.** Extra monsters. The reference adds monsters to the group by draw, with a chance per monster, and these
   monsters are not in the dump. Left out.
@@ -838,7 +838,7 @@ a line and 19 560 candidates written. Monsters: 1349 monsters and 6825 grades, a
 **P-M4 (closed).** The rule is that of the reference: when the grade has resistances in the form of seven values, the grade's
 wisdom is worth the sixth resistance value times three, and the value that came from the characteristic list is swapped. The server
 already applies it in the calculation of the grade's attributes (`FightStats::of_monster_grade`, in the server's crate), coming from the
-monster sheet round. The importer keeps writing `c1..c5` and `r1..r7` as they are. The test of
+monster sheet step. The importer keeps writing `c1..c5` and `r1..r7` as they are. The test of
 `crates/game-server/src/monsters.rs` (sheet with characteristics and numbers, and sheet without the two fields) confirms the value:
 with the sixth value equal to 6, the wisdom gives 18, with or without characteristic.
 
@@ -848,7 +848,7 @@ server, and this section. Without use in the server, there is nothing to write.
 
 **P-M5 (stays pending).** The short resistance form (one, two or three entries) does not fit the server's seven-value
 format, and the reference gives these entries a meaning of their own that the server does not yet model. The three grades
-of the dump that use it stay out, as in §6.10, until the data's owner confirms what they are.
+of the dump that use it stay out, as in §6.10, until the reference data confirms what they are.
 
 ## 6.16 Groups from the map scripts (round 3 of imp4)
 
@@ -898,15 +898,15 @@ come out the same with the new reading (checked against the previous output).
 level values of the dump (60, 65, 70...) do not appear in the scripts. Therefore the problem of P-G6 ceases to exist for the output:
 the conversion made from the dump is replaced by the reading of the scripts. Result with the real scripts: see below.
 
-**Pending items of this round**
+**Pending items of this step**
 - **P-G1 (open part).** The format reads and writes the fixed group, but the server does not yet place it on the map (it stays for
-  the server's next round). The respawn time of a fixed group stays out, which the scripts do not carry.
+  the server's next step). The respawn time of a fixed group stays out, which the scripts do not carry.
 - **P-G5 (stays pending).** Extra monsters of the map are not in the map scripts; they stay out.
 - **Alignment (pending, new).** The game only draws, for a random group, a monster of neutral alignment, and a group
   with no neutral candidate stays empty and does not appear. `monstros.txt` does not carry the alignment; it stays pending until it
   enters the format, with this section.
 - **Fixed group at the group limit (pending, new).** When checking the map's group limit, the game adds the fixed
-  groups twice. The server does not model this yet; it stays for the server's fixed-group round.
+  groups twice. The server does not model this yet; it stays for the server's fixed-group step.
 
 **Result with the real scripts (laboratory, outside the repository).** Map scripts of 9 066 files, with the dump
 (and updates 05 to 09) for the monsters: 4 750 lines, 136 652 candidates and 40 fixed groups in 25 lines (7 fields).
@@ -977,8 +977,8 @@ monster come out with an error, as already happens with the AI or with the color
 **Fixed group.** The game does not filter the monsters of a fixed group by alignment: each monster comes out of its own list of grades.
 The alignment applies only to the random draw.
 
-**Pending items of this round**
-- **P-A1 (done on 18/12).** After the neutral groups the server creates a Bontarian guard group and a Brakmarian one, from the candidates of alignment 1 and 2 of the map, each one only below the group limit (the fixed one counts double); ids after the fixed ones (`monsters::guard_alignments`). As the neutral fills the limit, the guard only appears on a map with no neutral candidate. Old text:
+**Pending items of this step**
+- **P-A1.** After the neutral groups the server creates a Bontarian guard group and a Brakmarian one, from the candidates of alignment 1 and 2 of the map, each one only below the group limit (the fixed one counts double); ids after the fixed ones (`monsters::guard_alignments`). As the neutral fills the limit, the guard only appears on a map with no neutral candidate. Old text:
   The game also creates Bontarian and Brakmarian guard groups (one group each, drawn from the
   candidates of alignment 1 and 2 of the map), in addition to the neutral groups. The server does not yet create these groups: the format
   does not say which maps have a guard, and the guard also passes through the group limit of the map, which is only complete with the fixed group (§6.19). It stays for later.
@@ -1021,26 +1021,26 @@ do not carry time. When the dump has no line for the pair, the importer uses **3
 - **Return.** Once a fixed group is defeated, it returns after the time in another composition (the grades are drawn again), as the
   game does when respawning. A group that did not keep a monster is not placed and does not count toward the limit.
 
-**Pending items of this round**
+**Pending items of this step**
 - **P-G1 (closed).** Data (time from the dump, default of 30 000 ms) and format (`!tempo`) are here; the placement and the limit
   are in `41-servidor-jogo.md` §17.
 - **P-G1b (pending).** In the game, the time of a fixed group of a drawn cell (`-1`) is looked up by the drawn cell, which
   has no line in `mobgroups_fix`. By what the game's code does, that group never returns. Here it returns with the default
-  of 30 000 ms, because the owner asked for the game's default when the data does not carry the time. Confirm with the owner.
+  of 30 000 ms, because the project chose the game's default when the data does not carry the time. To be confirmed.
 - **P-G1c (pending).** The same holds for a group of a given cell without a line in `mobgroups_fix` (the case of the scripts that do not
   have a pair in the dump): the game finds no time and does not bring the group back. Here it returns with 30 000 ms. Confirm
-  with the owner whether the default applies, or whether the group should stay defeated.
+  whether the default applies, or whether the group should stay defeated.
 - **P-G7 (pending, of the server).** The orientation of random groups today draws from 0 to 7; the game gives only odd. The
-  fixed groups already follow the game; the random ones stay for their own round, so as not to change today's output without a test.
+  fixed groups already follow the game; the random ones stay for their own step, so as not to change today's output without a test.
 - **Distinct cells (server rule, §4i).** The server does not allow two groups on the same cell. The game does not check this
-  at placement; it stays as our rule until the owner decides.
+  at placement; it stays as our rule until a decision is made.
 - **Alignment and guards (P-A1, §6.18).** The Bontarian and Brakmarian guard groups stay out.
 
 ## 6.20 Fixed groups with a real cell (`grupos-fixos.txt`, round T081)
 
 The `mobgroups_fix` table of the dump carries the fixed groups of the dungeon rooms (for example 10360 to 10363, spec 50 §3), with the
 cell, the composition and the return time; the reference server does not read this table. What it places on the maps is the
-`staticGroups` of the map scripts and of the dungeons (T165): the server tables generator (`gerar_tabelas_servidor.py`,
+`staticGroups` of the map scripts and of the dungeons: the server tables generator (`gerar_tabelas_servidor.py`,
 outside the repository) adds these groups to those of the table, and the script's one is worth more than the table's one on the same (map, cell), with the
 grades written in the script (the return time is that of the table, or 30000 if the cell was not in it). The generator also gives the
 candidates of `allowedMobGrades` to the map that the dump's monster column left with none (71 maps). The file is separate,
@@ -1063,7 +1063,7 @@ candidates of `allowedMobGrades` to the map that the dump's monster column left 
 **The server** (`Table::with_fixed_groups`) reads the lines after `grupos-mapas.txt` and puts each group among the
 fixed groups of the map, on the given cell and with the given time. A map without a line in `grupos-mapas.txt` gets one with only the fixed groups
 (zero random groups, no candidates). An existing group on the same cell of the same map is replaced by the file's. A line
-that does not read is refused with its number (`grupos-fixos line N`). The round follows §6.19 and `41-servidor-jogo.md` §21.
+that does not read is refused with its number (`grupos-fixos line N`). The step follows §6.19 and `41-servidor-jogo.md` §21.
 
 ## 6.21 Capital costs per class (`custos-capital.txt`, round T089)
 
@@ -1092,13 +1092,13 @@ cost (or if the class and the attribute have no line, or in a fight), and otherw
 answers the sheet (`As`) with the base part of the attribute. The base value is kept in the character's record in the bank (version
 6 of the record: six numbers in the order of the groups of the `As` sheet, with the bought vitality in slot 1; an old record loads with
 zeros); the character's text line does not keep it. Vitality follows the usual rule (one point per one, except class 11)
-and does not read the file. The characteristic and spell points **not yet spent** are kept in the record (version 7: two more numbers, `capital` and `spell_points`; an older record loads with zeros), so that leaving the game with points left over does not lose them (T229).
+and does not read the file. The characteristic and spell points **not yet spent** are kept in the record (version 7: two more numbers, `capital` and `spell_points`; an older record loads with zeros), so that leaving the game with points left over does not lose them.
 At the start of the fight, the base value of strength, wisdom, luck, agility and intelligence adds to what the worn objects give (the hero's `FightStats`), so the bought intelligence raises fire damage by the usual formula.
 
 ## 10. Profession recipes (craft round)
 
 The creation of objects (spec 45, §18) reads the recipes from a text file. The importer writes it from the game's tables;
-the server reads it. No real data enters the repository: the sample is synthetic.
+The server reads it. No real data enters the repository: the sample is synthetic.
 
 ### 10.1 File `receitas.txt`
 
@@ -1206,7 +1206,7 @@ Sample (synthetic, no real data):
 
 - **P-Z-T1.** The table's cell comes from the map script (field `zaapCell`), which is what the game uses for the destination of the
   trip. The map's interactive zaap object does not enter the count; if the object's cell and the script's differ on
-  some map, the difference is left to check.
+  some map, the difference is not yet checked.
 - **P-Z-T2.** Zaapis (small object with alignment, table `zaapi`) do not enter `zaaps.txt`: they go to `zaapi.txt`,
   `mapa:alinhamento`, written by the same `zaaps` step of the importer (spec 41, §24, "Zaapi").
 
@@ -1225,11 +1225,11 @@ One line per rule, four fields separated by `|`, only numbers and the words belo
 | `npc` | NPC model (the NPC's numeric name, as in `N<modelo>` of `dialogos`) |
 | `estado` | `-` (any), `avail:<missão>`, `open:<missão>`, `done:<missão>`, `todo:<missão>:<objetivo>`, `has:<missão>:<objetivo>`, `step:<missão>:<etapa>`, `breed:<classe>`, `item:<modelo>` (the bag has at least one), `friends:<n>` (the character's account has at least `n` friends, spec 23 §4); several conditions together joined by `+` (all hold) and `!` in front of one negates it (`open:181+has:181:1811+!has:181:1812`) |
 | `resposta` | `-` (any), `0` (conversation just opened) or the number of the clicked answer |
-| `passos` | list separated by `;` of `ask:<pergunta>[:<resp>,<resp>...]`, `quest:<missão>`, `bring:<missão>`, `end`, `obj:<missão>:<objetivo>`, `take:<modelo>:<quantidade>`, `xp:<pontos>`, `tp:<mapa>:<célula>`, `give:<modelo>:<quantidade>`, `compass:<x>:<y>`, `fight:<monstro>:<grau>[,<monstro>:<grau>...]`, `ask:<pergunta>:<resp>,...:name`, `ask:<pergunta>:<resp>=<modelo>,...:held` (shows only the answers whose item model the bag has, in the order given: the wanted board of 606, round T164), `end`, and at most one `else` (only after a `bring` or `take`), whose following steps run if it fails |
+| `passos` | list separated by `;` of `ask:<pergunta>[:<resp>,<resp>...]`, `quest:<missão>`, `bring:<missão>`, `end`, `obj:<missão>:<objetivo>`, `take:<modelo>:<quantidade>`, `xp:<pontos>`, `tp:<mapa>:<célula>`, `give:<modelo>:<quantidade>`, `compass:<x>:<y>`, `fight:<monstro>:<grau>[,<monstro>:<grau>...]`, `ask:<pergunta>:<resp>,...:name`, `ask:<pergunta>:<resp>=<modelo>,...:held` (shows only the answers whose item model the bag has, in the order given: the wanted board of 606, step), `end`, and at most one `else` (only after a `bring` or `take`), whose following steps run if it fails |
 
-The objective and step numbers are those of the server's mission catalog (`quests::incarnam`), which uses its own numbers in several cases; the generator translates those of the reference game through a table. Example with the new states and steps (round T061): `848|open:180+todo:180:1803|0|obj:180:1803;ask:3683` completes the objective and shows the thank-you line; `858|open:181+has:181:1811+!has:181:1812|0|take:8528:1;obj:181:1812;ask:3659;else;ask:3659` takes the item, completes and speaks, or only speaks if it is missing; `868|open:183|3250|xp:5;obj:183:1831;end` gives experience, completes and ends; `872|-|3286|tp:10302:296` ends and takes to the map.
+The objective and step numbers are those of the server's mission catalog (`quests::incarnam`), which uses its own numbers in several cases; the generator translates those of the reference game through a table. Example with the new states and steps: `848|open:180+todo:180:1803|0|obj:180:1803;ask:3683` completes the objective and shows the thank-you line; `858|open:181+has:181:1811+!has:181:1812|0|take:8528:1;obj:181:1812;ask:3659;else;ask:3659` takes the item, completes and speaks, or only speaks if it is missing; `868|open:183|3250|xp:5;obj:183:1831;end` gives experience, completes and ends; `872|-|3286|tp:10302:296` ends and takes to the map.
 
-Primitives of round T062: `857|open:181+has:181:1811+!item:8528|0|give:8528:1;compass:1:1;ask:3653` puts the item in the bag (only when it does not yet have it, by the state `!item`), points the client's compass to the world coordinates (`IC<x>|<y>`) and speaks; `880|-|3333|fight:1002:2` ends the dialogue and starts the fight against a monster of the given grade (`524|avail:43|1878|quest:43;fight:469:2,469:3,469:4`: a list separated by commas puts an enemy of each model and grade, T151, mission 43 on map 7423); `875|-|0|ask:3766:3397,7659:name` shows the question with the character's name as a parameter (`DQ3766;<nome>|3397;7659`; `ask:<pergunta>::name` is the form without answers). The compass takes coordinates because the server has no map position; the generator reads them from the `maps` language.
+Primitives: `857|open:181+has:181:1811+!item:8528|0|give:8528:1;compass:1:1;ask:3653` puts the item in the bag (only when it does not yet have it, by the state `!item`), points the client's compass to the world coordinates (`IC<x>|<y>`) and speaks; `880|-|3333|fight:1002:2` ends the dialogue and starts the fight against a monster of the given grade (`524|avail:43|1878|quest:43;fight:469:2,469:3,469:4`: a list separated by commas puts an enemy of each model and grade, , mission 43 on map 7423); `875|-|0|ask:3766:3397,7659:name` shows the question with the character's name as a parameter (`DQ3766;<nome>|3397;7659`; `ask:<pergunta>::name` is the form without answers). The compass takes coordinates because the server has no map position; the generator reads them from the `maps` language.
 
 Example (NPC 870, mission 185):
 
@@ -1275,7 +1275,7 @@ The generator is `ferramentas/servidor/gerar_missoes.py` (dirty room). Differenc
 
 ### 28.1. Missions without a start (`missoes-inicio.txt`)
 
-A rule of this port, a decision of the owner on 20/12/2026. It is not a rule of the reference. The generator `ferramentas/servidor/gerar_inicio_missoes.py` (dirty room, lines 1–10 and 23–57) lists the missions that the dialogue (`M`), the script (`quest:`) and the documents (`missao:`) do not start; the file's comment says that the reference server does not start them. The port starts them.
+A rule of this port, a project decision. It is not a rule of the reference. The generator `ferramentas/servidor/gerar_inicio_missoes.py` (dirty room, lines 1–10 and 23–57) lists the missions that the dialogue (`M`), the script (`quest:`) and the documents (`missao:`) do not start; the file's comment says that the reference server does not start them. The port starts them.
 
 Sibling file of `missoes.txt`, read by `QuestOpenings::load`. Absent: nothing starts by this rule. Empty line or `#` is ignored. Format: `<missão>:npc:<modelo>` or `<missão>:auto`. Repeated mission or a line that does not read: the server refuses the file with the line number. The file's order is the order of choice.
 
@@ -1314,7 +1314,7 @@ The importer (`retro-importer --only catalogs`, `crates/importer/src/catalogs.rs
 
 Synthetic sample of `monstros-extras.txt`: `253::4,5:-1`.
 
-How the game applies each one is in §32. Still out: output generator (P6). The `.auction` queue is not one of these twelve. The count check against the dump left in T302 (§34).
+How the game applies each one is in §32. Still out: output generator (P6). The `.auction` queue is not one of these twelve. The count check against the dump left (§34).
 
 ## 31. Map position and subarea (round T283)
 
@@ -1323,7 +1323,7 @@ How the game applies each one is in §32. Still out: output generator (P6). The 
 subarea 0 means no subarea). The server reads the file in the `--gather` folder (`collectors::load_map_positions`): an absent file
 is worth empty, a bad line refuses the file. It serves the guild's one-collector-per-subarea limit (spec 53 §6.5), the
 coordinates of the collector's warnings and of the house list and the `LISTMAP` (spec 51). Command to regenerate in the pack:
-`retro-importer --only catalogs --dump 04-game.sql --dump 05-update_game_16.04.23.sql ... --out ~/DofusDados/servidor` (the
+`retro-importer --only catalogs --dump 04-game.sql --dump 05-update_game_16.04.23.sql ... --out <data-pack>/servidor/` (the
 same dumps as the other tables of the database, in order 04 to 09).
 
 ## 32. Subarea table (round T284)
@@ -1336,7 +1336,7 @@ side). The first line of a subarea counts; a line that does not read is left out
 `--gather` folder (`Conquest::load`): an absent file is worth empty (the conquest starts empty and the map's area acts as subarea, as
 before), a bad line refuses the file. **Command to regenerate in the pack** (the login dump goes in besides the game's, because the
 subarea and neighbor table lives in it):
-`retro-importer --only catalogs --dump 02-login.sql --dump 04-game.sql --dump 05-update_game_16.04.23.sql ... --out ~/DofusDados/servidor`
+`retro-importer --only catalogs --dump 02-login.sql --dump 04-game.sql --dump 05-update_game_16.04.23.sql ... --out <data-pack>/servidor/`
 (order 02, 04 to 09, the same dumps as the other tables). Regenerating also rewrites `mapas-posicao.txt`, which is the link
 of the map to the subarea.
 
@@ -1367,14 +1367,14 @@ also before the monster table (`Table::with_catalog`), because three tables put 
   and of its type (0 duel, 1 aggression, 4 monsters, 5 collector) whose condition holds, in table order: 0 and 2 teleport, 4 kamas,
   5 objects, 7 save point, 24 and 25 morph and return, 40 and 42 start and advance mission. A number outside this list does nothing.
 - **Object action (`acoes-objeto.txt`).** `OU` of a model that has lines runs their types (separated by `;`, arguments by `|`):
-  0 teleport, 1 save point, 2 kamas, 26 objects; spends an object. Since T302 also 6 (learns the spell, at grade 6 on
+  0 teleport, 1 save point, 2 kamas, 26 objects; spends an object. Since also 6 (learns the spell, at grade 6 on
   map 10129 and at 1 on the others; refuses the spell that does not exist or that is already known), 9 (forgets a profession; refuses what is not known, `Im149<ofício>`
   and `JR<ofício>`), 13 (learns the emote; refuses the known one), 14 (learns the profession, with the rules of the profession master, and 27 asks for object 966 in the bag)
   and 24 (teleports only whoever has a side and only to a map whose subarea the side holds). A refusal does not spend the object and stops the following types. Types 22
   and 23 (prism) are served before the table (`prism_place`, `prism_recall`). 25 (monster group) is not read: the reference reads the group after
   an `@` that none of the package's 50 lines carries. The other types do nothing yet; the consumable without a line goes by the object's own life and energy
   effect.
-- **Morphs (`morfos.txt`).** Action 24 (`morfo <id>`) is the full morph (T301, `catalog_actions::wear_full_morph`): swaps the character's figure for the morph's (`Presence::show_morph`, kept
+- **Morphs (`morfos.txt`).** Action 24 (`morfo <id>`) is the full morph (`catalog_actions::wear_full_morph`): swaps the character's figure for the morph's (`Presence::show_morph`, kept
   in memory, valid at the map entry and notifies the map), keeps on the character (`Character::full_morph`) the morph's spell list (`Morph::spell_list`: the place is a letter of the 64-letter alphabet, `_` without a place, or a decimal number when it has more than one character or the letter goes past 30) and, when the line has the twelve characteristics (`Morph::imposed_stats`: life, AP, MP, vitality, wisdom, earth, fire, water, air, initiative, own-sheet mark, dungeon mark), the imposed sheet; sends new `SL` and `As`. With the own sheet the objects do not count, life is full, initiative adds the characteristics and prospecting is 100. A ghost is refused with `Im1185`. 25 and `UNFULLMORPH` return figure, spells (the class list was never touched) and sheet. The morph stays only in memory (the reference keeps it on the character) and the dungeon mark does not yet end the morph at the end of the fight; a sheet with mark 0 does not change the sheet.
 
 Inside the package folder the seed of announcements is still missing (`anuncios-mercado.txt`, empty in the dump; the object's field points to a stored object that the laboratory does not import, so there is no way to put the line on the market).
@@ -1397,9 +1397,9 @@ of monsters without a sheet in Rust (see below).
 
 **`--check`.** `retro-importer --dump ... [--scripts ...] --check` reads the same tables and prints, for each table of the dump with a file of one line
 per line, how many lines it read, how many it wrote and whether it lost any (`check: <tabela> read N written M ok|DROPS k`), and at the end the ones that lose. It
-does not count the item rules (the file keeps only the item that has a rule), the recipes (two tables together) nor the script tables. Since T303 the
+does not count the item rules (the file keeps only the item that has a rule), the recipes (two tables together) nor the script tables. Since the
 line also carries the **expected skips** (`expected skips N (motivo)`): lines that the reference itself leaves out, which do not count as loss.
-At the end of T302 the real dump had 10 tables with loss; T303 found the cause of each one (§35). Current state: no table loses lines.
+At the end the real dump had 10 tables with loss; found the cause of each one (§35). Current state: no table loses lines.
 Comparison with the package in §35.
 
 **Script scene (`TC`, `TV`).** The server sends `TC<cena>|<data>`; the client plays the scene and answers `TV<0 or 1>|<casa>|<direção>`; the server puts the
@@ -1410,9 +1410,9 @@ character to map 1113, cell 199. 7696 takes to the same map without a scene. A s
 
 ## 35. `--check` losses: cause of each table (round T303)
 
-In the real dump (9 files of `db-init`, in order) T302 showed 10 tables that lost lines. Each one was read against what the reference does with the table;
+In the real dump (9 files of `db-init`, in order) showed 10 tables that lost lines. Each one was read against what the reference does with the table;
 the importer now keeps everything the reference keeps, and what the reference also leaves out becomes an **expected skip** in the `--check` output,
-with the reason. Result of `--check` after the round: no table loses lines; three have expected skips.
+with the reason. Result of `--check` after the step: no table loses lines; three have expected skips.
 
 | Table | Cause | Result |
 |---|---|---|
