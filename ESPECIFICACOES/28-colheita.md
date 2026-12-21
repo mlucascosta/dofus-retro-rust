@@ -11,12 +11,12 @@ the behavior of the real server and from the language data. Messages in `retro-p
   type) and the **graphic → type** link. The graphic is the one from the map cell's second object layer.
 - A cell has an interactive object when its second-layer graphic is in the table. The name and the skills come from the
   type.
-- The state of each object arrives through `GDF|casa;quadro;interativo`. The states: 1 ready, 2 locked (someone started
+- The state of each object arrives through `GDF|cell;frame;interactive`. The states: 1 ready, 2 locked (someone started
   using it), 3 in use (the gathering animation), 4 spent, 5 returning. Without a `GDF` for the cell, the object is ready.
 
 ## 2. Request
 
-- `GA500<casa>;<habilidade>`: the client asks to use the skill on the cell's object.
+- `GA500<cell>;<skill>`: the client asks to use the skill on the cell's object.
 - The client only asks when: the object is ready (state 1 and not marked as non-interactive) and one of the object's
   skills is among the character's craft skills (the ones that arrived in `JS`).
 - The character must be adjacent. If not, the client walks to the nearest walkable neighboring cell by the shortest path and
@@ -27,15 +27,15 @@ the behavior of the real server and from the language data. Messages in `retro-p
 ## 3. Use
 
 - The server locks the object (`GDF` state 2) and announces the start with a game action of type 501:
-  `GA<ação>;501;<ator>;<casa>,<tempo em ms>[,<animação do ator>]`. On the real server the action comes with number 0.
+  `GA<action>;501;<actor>;<cell>,<time in ms>[,<actor animation>]`. On the real server the action comes with number 0.
 - The base time is 12 s and drops 0.1 s per craft level above the skill's minimum.
 - While the time runs, the character does not move: clicks on the map do nothing.
-- When the time is up, the client sends `GKK<ação>`. It is this notice that makes the server hand out the result.
+- When the time is up, the client sends `GKK<action>`. It is this notice that makes the server hand out the result.
 
 ## 4. Result
 
 - Items: `OAKO` (new stack) or `OQ` (more of the stack), and the pods.
-- `IQ<ator>|<quantidade>`: how much came, to show above the actor's head.
+- `IQ<actor>|<quantity>`: how much came, to show above the actor's head.
 - `JX`: the craft experience; `JN` when it levels up (already handled in `22-oficios.md`).
 - The object goes through "in use" (state 3) and stays "spent" (state 4); after a random time it returns (state 5 and
   then ready), for everyone on the map.
