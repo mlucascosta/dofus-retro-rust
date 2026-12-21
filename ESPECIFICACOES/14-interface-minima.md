@@ -28,7 +28,7 @@ uses the port's own layout. Without a template, everything uses the port's own l
 
 ## 3. Game panel (minimum of C18)
 
-- Chat: the last 6 lines (`nome: texto`); a typing field that gets focus on click; Confirm sends to the
+- Chat: the last 6 lines (`name: text`); a typing field that gets focus on click; Confirm sends to the
   general channel.
 - Attributes: current/maximum life, AP and MP, kamas and load (used/maximum), from the attribute and load messages.
 - Spell bar: the learned spells with their position on the bar, by the name from the typed language.
