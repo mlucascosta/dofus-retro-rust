@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The draw of the damage of a blocked push (one per push, see `push_blocked`).
+const PUSH_DRAW: u64 = 0x0105_0000;
+/// The draw of the damage of a blocked push above 200 (189 to 211).
+const PUSH_SPREAD: u64 = 0x0105_1000;
+
 /// (spec 44 §76): the two cells are neighbours on one of the four diagonal directions `b`, `d`,
 /// `f` and `h`, the only ones a fight walks on.
 pub(super) fn is_next_to(grid: &Grid, a: i32, b: i32) -> bool {
@@ -366,14 +371,17 @@ impl Fight {
         }
     }
 
-    /// The cell a fighter reaches from `start` by sliding up to `steps` cells along `dir`: it stops before a cell that
-    /// is not walkable in the fight or that a living fighter holds (as the game does, and a cell in the zone of a trap ends it, spec 43 R16).
-    pub(super) fn slide(&self, grid: &Grid, start: i32, dir: u8, steps: i64) -> i32 {
+    /// The cell a fighter reaches from `start` by sliding up to `steps` cells along `dir` (the cell, and the cells the
+    /// slide could not walk, see below): it stops before a cell that is not walkable in the fight or that a living fighter
+    /// holds (as the game does, and a cell in the zone of a trap ends it, spec 43 R16). The second value is the cells the
+    /// obstacle stopped (`steps` minus the cells walked: the blocked cells of a push, `PathFinding.newCaseAfterPush`); a
+    /// trap zone that ends the slide blocks nothing.
+    pub(super) fn slide_blocked(&self, grid: &Grid, start: i32, dir: u8, steps: i64) -> (i32, i64) {
         let mut at = start;
-        for _ in 0..steps.max(0) {
+        for walked in 0..steps.max(0) {
             let next = grid.neighbor(at, dir, true);
             if next < 0 || !grid.walkable(next, true) || self.fighters.iter().any(|f| f.life > 0 && f.cell == next) {
-                break;
+                return (at, steps - walked);
             }
             at = next;
             // a cell in the zone of a trap ends the slide (spec 43 R16)
@@ -388,10 +396,10 @@ impl Fight {
                         at = extra;
                     }
                 }
-                break;
+                return (at, 0);
             }
         }
-        at
+        (at, 0)
     }
 
     /// Whether `b` is `a` itself or lies up to 15 cells from it on one of the four fight directions.
@@ -409,6 +417,9 @@ impl Fight {
     /// Push (5) or pull (6) of `target`, `steps` cells: away from the caster, or towards it when `pull`. The target moves
     /// to the cell it reaches (no message when it cannot move). The message is `GA;5` from the target (push) or from the
     /// caster (pull), as the game sends it. The origin is the caster's cell (the target stands on the spell's cell).
+    /// A push (`push`: its spell and the seed of its draws) blocked before all its cells hurts the target and the
+    /// fighter behind it first (`push_blocked`); a pull is never blocked into damage.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn displace_target(
         &mut self,
         grid: &Grid,
@@ -417,6 +428,7 @@ impl Fight {
         steps: i64,
         pull: bool,
         n: u32,
+        push: Option<(u32, u64)>,
     ) -> Vec<ServerMessage> {
         // a rooted target does not move, by push or by pull (spec 47 §10): no cell is worked out, no packet goes out
         if self.fighters.iter().any(|f| f.id == target && f.states.contains_key(&ROOTED_STATE)) {
@@ -429,21 +441,90 @@ impl Fight {
         if pull {
             dir = grid::opposite(dir);
         }
-        let to = self.slide(grid, from, dir, steps);
+        let (to, blocked) = self.slide_blocked(grid, from, dir, steps);
+        let mut out = Vec::new();
+        if let Some((spell, seed)) = push.filter(|_| !pull) {
+            if blocked > 0 {
+                let beyond = grid.neighbor(from, dir, true);
+                out = self.push_blocked(caster, target, beyond, blocked, spell, seed, n);
+                // a target that dies does not move, and the fighter behind it takes nothing
+                if self.fighters.iter().any(|f| f.id == target && f.life <= 0) {
+                    return out;
+                }
+            }
+        }
         if to == from {
-            return Vec::new();
+            return out;
         }
         if let Some(f) = self.fighter_mut(target) {
             f.cell = to;
         }
         let actor = if pull { caster } else { target };
-        let mut out = vec![game(Some(n), FightAction::Displace { kind: 5, actor, target, cell: CellId(to as u16) })];
+        out.push(game(Some(n), FightAction::Displace { kind: 5, actor, target, cell: CellId(to as u16) }));
         // a carrier that moves sets the one it carries down on the cell it left (spec 47 §27)
         let carried = self.fighters.iter().find(|f| f.id == target).and_then(|f| f.carrying);
         out.extend(self.set_down(target, from, n));
         // the fall checks the traps of that cell, as a throw does (spec 43 R12)
         if let Some(c) = carried.filter(|c| self.fighters.iter().any(|f| f.id == *c && f.carried_by.is_none())) {
             out.extend(self.after_move(grid, c));
+        }
+        out
+    }
+
+    /// The damage of a push that `blocked` cells stopped (the game's push of spell `spell`, draws from `seed`): per
+    /// blocked cell, 8 plus 1d8 times the caster's level over 50 (the summoner's level for a summon, at least 0.1), at
+    /// least 1 and at most the target's life. Buff 184 cuts it, and buff 105 too unless the spell is one of the poison
+    /// spells 66, 71, 196, 213, 181 or 200. Above 200 it is a draw from 189 to 211. Then the fighter on `beyond`, the
+    /// cell after the target, takes half of it, at least 1. The target is not moved here.
+    #[allow(clippy::too_many_arguments)]
+    fn push_blocked(
+        &mut self,
+        caster: i64,
+        target: i64,
+        beyond: i32,
+        blocked: i64,
+        spell: u32,
+        seed: u64,
+        n: u32,
+    ) -> Vec<ServerMessage> {
+        let level = match self.fighters.iter().find(|f| f.id == caster) {
+            Some(f) => f.summoner.and_then(|s| self.fighters.iter().find(|g| g.id == s)).unwrap_or(f).level,
+            None => 0,
+        };
+        let per_level = (f64::from(level) / 50.0).max(0.1);
+        let draw = 1 + (roll(seed, PUSH_DRAW) % 8) as i64;
+        let mut dmg = ((8.0 + draw as f64 * per_level) * blocked as f64) as i64;
+        let life = self.fighters.iter().find(|f| f.id == target).map_or(0, |f| f.life);
+        dmg = dmg.max(1).min(life);
+        let mut out = Vec::new();
+        if let Some(cut) = self.active_value(target, 184) {
+            out.push(game(Some(n), FightAction::Armour { caster, target, amount: cut }));
+            dmg -= cut;
+        }
+        if !matches!(spell, 66 | 71 | 196 | 213 | 181 | 200) {
+            if let Some(cut) = self.active_value(target, REDUCTION_BUFF) {
+                out.push(game(Some(n), FightAction::Armour { caster, target, amount: cut }));
+                dmg -= cut;
+            }
+        }
+        if dmg > 200 {
+            dmg = 189 + (roll(seed, PUSH_SPREAD) % 23) as i64;
+        }
+        if dmg > 0 {
+            let taken = self.take_life(target, dmg);
+            out.push(game(Some(n), FightAction::Life { source: caster, target, delta: -taken }));
+            if self.fighters.iter().any(|f| f.id == target && f.life <= 0) {
+                // a death by damage frees what it carried and drops its zones, as a hit does
+                out.extend(self.free_dead_carriers(n));
+                return out;
+            }
+        }
+        if beyond >= 0 {
+            if let Some(wall) = self.fighters.iter().find(|f| f.life > 0 && f.cell == beyond).map(|f| f.id) {
+                let taken = self.take_life(wall, (dmg / 2).max(1));
+                out.push(game(Some(n), FightAction::Life { source: caster, target: wall, delta: -taken }));
+                out.extend(self.free_dead_carriers(n));
+            }
         }
         out
     }

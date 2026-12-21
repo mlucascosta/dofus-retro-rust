@@ -903,3 +903,85 @@ fn a_hidden_fighter_does_not_block_the_sight_of_a_cast_and_a_visible_one_does() 
     assert!(fight.is_fighter_hidden(MONSTER));
     assert!(fight.sight_clear_from(&g, 1, from, to), "a hidden one does not");
 }
+
+#[test]
+fn a_push_blocked_before_its_first_cell_hurts_the_target_for_three_cells() {
+    // the monster stands next to the caster and the cell behind it is taken: none of the 3 cells is walked. The hero's
+    // level is 0, so each blocked cell takes 8 (8 plus the draw of 1 to 8 times 0.1)
+    let table = SpellTable::parse("7:1:2:1:1:0:5,3,3\n").unwrap();
+    let known = [Starting { spell: 7, level: 1, place: 1 }];
+    let (g, mut fight) = started();
+    let c1 = next_to(&g, 200);
+    set_cell(&mut fight, MONSTER, c1);
+    set_life(&mut fight, MONSTER, 50);
+    set_cell(&mut fight, MONSTER - 1, step(&g, c1, 1));
+    fight.cast(1, &g, 7, c1, &table, &known);
+    assert_eq!(fight.cell_of(MONSTER), c1, "no cell is free, so the target does not move");
+    let lost = 50 - life_of(&fight, MONSTER);
+    assert!((24..=26).contains(&lost), "three blocked cells take 24 to 26, took {lost}");
+}
+
+#[test]
+fn a_push_blocked_after_two_of_three_cells_hurts_for_one_cell_and_moves_the_target_two() {
+    let table = SpellTable::parse("7:1:2:1:1:0:5,3,3\n").unwrap();
+    let known = [Starting { spell: 7, level: 1, place: 1 }];
+    let (g, mut fight) = started();
+    let c1 = next_to(&g, 200);
+    set_cell(&mut fight, MONSTER, c1);
+    set_life(&mut fight, MONSTER, 50);
+    set_cell(&mut fight, MONSTER - 1, along(&g, c1, 1, 3));
+    fight.cast(1, &g, 7, c1, &table, &known);
+    assert_eq!(fight.cell_of(MONSTER), along(&g, c1, 1, 2), "two free cells are walked");
+    assert_eq!(life_of(&fight, MONSTER), 42, "one blocked cell takes 8 with the hero's level 0");
+}
+
+#[test]
+fn a_blocked_push_of_a_summon_uses_its_summoners_level() {
+    let (g, mut fight) = started();
+    // the summoner is at level 100: each blocked cell takes 8 plus 1d8 times 2, so 10 to 24 for one cell
+    fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().level = 100;
+    let sheet = members()[0].2.clone();
+    let origin = g.neighbor(200, 5, true);
+    let summon = fight.summon(1, &sheet, origin).expect("the summon takes its cell");
+    fight.fighters.iter_mut().find(|f| f.id == summon).unwrap().level = 1;
+    let c1 = g.neighbor(origin, 5, true);
+    set_cell(&mut fight, MONSTER, c1);
+    set_life(&mut fight, MONSTER, 50);
+    set_cell(&mut fight, MONSTER - 1, along(&g, c1, 5, 1));
+    fight.displace_target(&g, summon, MONSTER, 1, false, 1, Some((7, 1)));
+    let lost = 50 - life_of(&fight, MONSTER);
+    assert!((10..=24).contains(&lost), "the summoner's level 100 takes 10 to 24, took {lost}");
+}
+
+#[test]
+fn the_fighter_behind_a_blocked_push_takes_half_the_damage() {
+    let (g, mut fight) = started();
+    let c1 = next_to(&g, 200);
+    set_cell(&mut fight, MONSTER, c1);
+    set_life(&mut fight, MONSTER, 50);
+    set_cell(&mut fight, MONSTER - 1, step(&g, c1, 1));
+    set_life(&mut fight, MONSTER - 1, 50);
+    fight.displace_target(&g, 1, MONSTER, 3, false, 1, Some((7, 1)));
+    let lost = 50 - life_of(&fight, MONSTER);
+    assert!((24..=26).contains(&lost), "three blocked cells take 24 to 26, took {lost}");
+    assert_eq!(50 - life_of(&fight, MONSTER - 1), lost / 2, "the fighter behind takes half");
+}
+
+#[test]
+fn buff_184_cuts_the_damage_of_a_blocked_push() {
+    // one blocked cell takes 8 with the hero's level 0; buff 184 of 7 leaves 1
+    let (g, mut fight) = started();
+    let c1 = next_to(&g, 200);
+    set_cell(&mut fight, MONSTER, c1);
+    set_life(&mut fight, MONSTER, 50);
+    set_cell(&mut fight, MONSTER - 1, step(&g, c1, 1));
+    fight.displace_target(&g, 1, MONSTER, 1, false, 1, Some((7, 1)));
+    assert_eq!(life_of(&fight, MONSTER), 42, "without the buff one blocked cell takes 8");
+    let (g, mut fight) = started();
+    set_cell(&mut fight, MONSTER, c1);
+    set_life(&mut fight, MONSTER, 50);
+    set_cell(&mut fight, MONSTER - 1, step(&g, c1, 1));
+    let _ = fight.add_buff(MONSTER, 1, 184, 7, 2, 7);
+    fight.displace_target(&g, 1, MONSTER, 1, false, 1, Some((7, 1)));
+    assert_eq!(life_of(&fight, MONSTER), 49, "buff 184 of 7 leaves 1 of the 8");
+}

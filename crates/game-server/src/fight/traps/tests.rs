@@ -364,10 +364,14 @@ fn a_push_ends_on_the_first_cell_of_a_trap_zone() {
         color: 7,
         revealed_to: None,
     });
-    assert_eq!(fight.slide(&g, victim, 3, 5), along(&g, 200, 3, 4), "the zone starts four cells from the origin");
+    assert_eq!(
+        fight.slide_blocked(&g, victim, 3, 5).0,
+        along(&g, 200, 3, 4),
+        "the zone starts four cells from the origin"
+    );
     // the same push without the trap goes the whole way
     fight.traps.clear();
-    assert_eq!(fight.slide(&g, victim, 3, 5), along(&g, 200, 3, 6));
+    assert_eq!(fight.slide_blocked(&g, victim, 3, 5).0, along(&g, 200, 3, 6));
 }
 
 fn odd_even_setup() -> (Grid, Fight, SpellTable, [Starting; 2]) {

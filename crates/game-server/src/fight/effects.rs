@@ -602,8 +602,12 @@ impl Fight {
                 out
             }
             spells::PUSH_EFFECT | spells::PULL_EFFECT => {
-                let mut out = self.displace_target(grid, caster, target, e.min, e.id == spells::PULL_EFFECT, n);
-                out.extend(self.after_move(grid, target));
+                let push = Some((spell, seed));
+                let mut out = self.displace_target(grid, caster, target, e.min, e.id == spells::PULL_EFFECT, n, push);
+                // a target that a blocked push killed stands on its cell dead: no trap springs for it
+                if self.fighters.iter().any(|f| f.id == target && f.life > 0) {
+                    out.extend(self.after_move(grid, target));
+                }
                 out
             }
             spells::AP_REMOVAL => self.remove_points(caster, target, roll, seed, n, false, e.turns, spell, e.min),

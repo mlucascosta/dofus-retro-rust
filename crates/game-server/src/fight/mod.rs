@@ -195,6 +195,9 @@ pub struct Fighter {
     pub mp: i64,
     pub max_mp: i64,
     pub cell: i32,
+    /// The level of the fighter: a character's, a monster grade's or a summon's grade. A push blocked before all its
+    /// cells reads the caster's level, the summoner's for a summon.
+    pub level: u32,
     pub spells: Vec<(u32, u8)>,
     /// Characteristics, damage and resistances by effect id, read by the formulas (`formulas::damage`).
     pub stats: FightStats,
@@ -836,6 +839,7 @@ impl Fight {
             carried_by: None,
             kamas: 0,
             ap_opened: hero.ap,
+            level: hero.line.level.max(0) as u32,
             ap_used: 0,
         }];
         for (i, (monster, _, sheet)) in members.iter().take(team1.len()).enumerate() {
@@ -864,6 +868,7 @@ impl Fight {
                 carried_by: None,
                 kamas: 0,
                 ap_opened: sheet.ap,
+                level: sheet.level,
                 ap_used: 0,
             });
         }
@@ -987,6 +992,7 @@ impl Fight {
             carried_by: None,
             kamas: 0,
             ap_opened: stats.ap,
+            level: stats.line.level.max(0) as u32,
             ap_used: 0,
         });
         self.prospects.push((hero, stats.prospecting));

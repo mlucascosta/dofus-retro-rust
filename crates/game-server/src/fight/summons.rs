@@ -115,6 +115,7 @@ impl Fight {
             carried_by: None,
             kamas: 0,
             ap_opened: sheet.ap,
+            level: sheet.level,
             ap_used: 0,
         });
         let at = self.order.iter().position(|&o| o == owner)?;
@@ -166,6 +167,7 @@ impl Fight {
             carried_by: None,
             kamas: 0,
             ap_opened: sheet.ap,
+            level: sheet.level,
             ap_used: 0,
         });
         let body = monster_line(self.fighters.last().expect("the copy was just added"), &look);
@@ -182,7 +184,8 @@ impl Fight {
             return None;
         }
         let me = self.fighters.iter().find(|f| f.id == caster)?;
-        let (team, max_life, max_ap, max_mp, stats) = (me.team, me.max_life, me.max_ap, me.max_mp, me.stats.clone());
+        let (team, level, max_life, max_ap, max_mp, stats) =
+            (me.team, me.level, me.max_life, me.max_ap, me.max_mp, me.stats.clone());
         let id = self.fighters.iter().map(|f| f.id).min().unwrap_or(FIRST_MONSTER_ID).min(FIRST_MONSTER_ID) - 1;
         self.fighters.push(Fighter {
             id,
@@ -209,6 +212,7 @@ impl Fight {
             carried_by: None,
             kamas: 0,
             ap_opened: max_ap,
+            level,
             ap_used: 0,
         });
         let at = self.order.iter().position(|&o| o == caster)?;

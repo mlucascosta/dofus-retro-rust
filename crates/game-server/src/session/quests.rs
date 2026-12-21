@@ -1388,6 +1388,19 @@ mod tests {
         assert_eq!(hero.xp, Some(xp_before + 105), "the 105 XP of the reward is added");
     }
 
+    /// Whether the push of spell 143 from `from` onto the foe on `foe` is blocked: the one cell beyond the foe is off
+    /// the map, not walkable, or held by a living fighter (the fight's push of one cell).
+    fn push_143_blocked(
+        fighters: &[crate::fight::Fighter],
+        grid: &retro_game::grid::Grid,
+        from: i32,
+        foe: i32,
+    ) -> bool {
+        let Some(d) = [1u8, 3, 5, 7].into_iter().find(|&d| grid.neighbor(from, d, true) == foe) else { return false };
+        let beyond = grid.neighbor(foe, d, true);
+        beyond < 0 || !grid.walkable(beyond, true) || fighters.iter().any(|f| f.life > 0 && f.cell == beyond)
+    }
+
     /// One fight step toward `foe` that the character can pay with `mp`, closer than `from` (spec 41 §4k).
     fn fight_step(
         grid: &retro_game::grid::Grid,
@@ -1518,6 +1531,12 @@ mod tests {
             let fight_id = warrior.fight.expect("the fight goes on");
             let (mine, _, foe, life, _) = snapshot(&realm, fight_id);
             if grid.distance(mine, foe) == 1 {
+                let pushed = push_143_blocked(
+                    &realm.fights.get(fight_id).expect("the fight goes on").fighters,
+                    &grid,
+                    mine,
+                    foe,
+                );
                 let cast = realm.handle(&mut warrior, &format!("GA300143;{foe}")).messages;
                 if warrior.fight.is_none() {
                     assert!(
@@ -1527,7 +1546,12 @@ mod tests {
                     break;
                 }
                 let now = snapshot(&realm, warrior.fight.expect("the fight goes on")).3;
-                assert_eq!(now, life - 1, "spell 143 takes 1 of the sheet's life: {cast:?}");
+                // blocked push: (8 + 1d8 * 5/50) * 1 cell = 8.1 to 8.8, which is 8 after the truncation at level 5
+                let expected = (life - 1 - if pushed { 8 } else { 0 }).max(0);
+                assert_eq!(
+                    now, expected,
+                    "spell 143 takes 1 of the sheet's life, and 8 more when its push is blocked: {cast:?}"
+                );
             }
             if warrior.fight.is_some() {
                 realm.handle(&mut warrior, "Gt");
@@ -2095,6 +2119,12 @@ mod tests {
             let fight_id = warrior.fight.expect("the fight goes on");
             let (mine, _, foe, life, _) = snapshot(&realm, fight_id);
             if grid.distance(mine, foe) == 1 {
+                let pushed = push_143_blocked(
+                    &realm.fights.get(fight_id).expect("the fight goes on").fighters,
+                    &grid,
+                    mine,
+                    foe,
+                );
                 let cast = realm.handle(&mut warrior, &format!("GA300143;{foe}")).messages;
                 if warrior.fight.is_none() {
                     assert!(
@@ -2104,7 +2134,12 @@ mod tests {
                     break;
                 }
                 let now = snapshot(&realm, warrior.fight.expect("the fight goes on")).3;
-                assert_eq!(now, life - 1, "spell 143 takes 1 of the sheet's life: {cast:?}");
+                // blocked push: (8 + 1d8 * 5/50) * 1 cell = 8.1 to 8.8, which is 8 after the truncation at level 5
+                let expected = (life - 1 - if pushed { 8 } else { 0 }).max(0);
+                assert_eq!(
+                    now, expected,
+                    "spell 143 takes 1 of the sheet's life, and 8 more when its push is blocked: {cast:?}"
+                );
             }
             if warrior.fight.is_some() {
                 realm.handle(&mut warrior, "Gt");
@@ -2325,6 +2360,12 @@ mod tests {
             let fight_id = warrior.fight.expect("the fight goes on");
             let (mine, _, foe, life, _) = snapshot(&realm, fight_id);
             if grid.distance(mine, foe) == 1 {
+                let pushed = push_143_blocked(
+                    &realm.fights.get(fight_id).expect("the fight goes on").fighters,
+                    &grid,
+                    mine,
+                    foe,
+                );
                 let cast = realm.handle(&mut warrior, &format!("GA300143;{foe}")).messages;
                 if warrior.fight.is_none() {
                     assert!(
@@ -2334,7 +2375,12 @@ mod tests {
                     break;
                 }
                 let now = snapshot(&realm, warrior.fight.expect("the fight goes on")).3;
-                assert_eq!(now, life - 1, "spell 143 takes 1 of the sheet's life: {cast:?}");
+                // blocked push: (8 + 1d8 * 5/50) * 1 cell = 8.1 to 8.8, which is 8 after the truncation at level 5
+                let expected = (life - 1 - if pushed { 8 } else { 0 }).max(0);
+                assert_eq!(
+                    now, expected,
+                    "spell 143 takes 1 of the sheet's life, and 8 more when its push is blocked: {cast:?}"
+                );
             }
             if warrior.fight.is_some() {
                 realm.handle(&mut warrior, "Gt");
@@ -2553,6 +2599,12 @@ mod tests {
             let fight_id = warrior.fight.expect("the fight goes on");
             let (mine, _, foe, life, _) = snapshot(&realm, fight_id);
             if grid.distance(mine, foe) == 1 {
+                let pushed = push_143_blocked(
+                    &realm.fights.get(fight_id).expect("the fight goes on").fighters,
+                    &grid,
+                    mine,
+                    foe,
+                );
                 let cast = realm.handle(&mut warrior, &format!("GA300143;{foe}")).messages;
                 if warrior.fight.is_none() {
                     assert!(
@@ -2562,7 +2614,12 @@ mod tests {
                     break;
                 }
                 let now = snapshot(&realm, warrior.fight.expect("the fight goes on")).3;
-                assert_eq!(now, life - 1, "spell 143 takes 1 of the sheet's life: {cast:?}");
+                // blocked push: (8 + 1d8 * 5/50) * 1 cell = 8.1 to 8.8, which is 8 after the truncation at level 5
+                let expected = (life - 1 - if pushed { 8 } else { 0 }).max(0);
+                assert_eq!(
+                    now, expected,
+                    "spell 143 takes 1 of the sheet's life, and 8 more when its push is blocked: {cast:?}"
+                );
             }
             if warrior.fight.is_some() {
                 realm.handle(&mut warrior, "Gt");
@@ -2768,6 +2825,12 @@ mod tests {
             let fight_id = warrior.fight.expect("the fight goes on");
             let (mine, _, foe, life, _) = snapshot(&realm, fight_id);
             if grid.distance(mine, foe) == 1 {
+                let pushed = push_143_blocked(
+                    &realm.fights.get(fight_id).expect("the fight goes on").fighters,
+                    &grid,
+                    mine,
+                    foe,
+                );
                 let cast = realm.handle(&mut warrior, &format!("GA300143;{foe}")).messages;
                 if warrior.fight.is_none() {
                     assert!(
@@ -2777,7 +2840,12 @@ mod tests {
                     break;
                 }
                 let now = snapshot(&realm, warrior.fight.expect("the fight goes on")).3;
-                assert_eq!(now, life - 1, "spell 143 takes 1 of the sheet's life: {cast:?}");
+                // blocked push: (8 + 1d8 * 5/50) * 1 cell = 8.1 to 8.8, which is 8 after the truncation at level 5
+                let expected = (life - 1 - if pushed { 8 } else { 0 }).max(0);
+                assert_eq!(
+                    now, expected,
+                    "spell 143 takes 1 of the sheet's life, and 8 more when its push is blocked: {cast:?}"
+                );
             }
             if warrior.fight.is_some() {
                 realm.handle(&mut warrior, "Gt");

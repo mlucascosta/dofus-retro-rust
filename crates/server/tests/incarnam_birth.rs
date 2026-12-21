@@ -7008,7 +7008,8 @@ fn forced_fight(
 #[test]
 fn character_plays_quest_151_to_the_end_over_sockets() {
     let Some(pack) = real_pack() else { return };
-    let Some((mut game, id, _, dir)) = real_leveled_session("quest151", 80, quest_151_rules) else {
+    // stronger since blocked pushes hurt (T338, reference push damage)
+    let Some((mut game, id, _, dir)) = real_leveled_session("quest151", 100, quest_151_rules) else {
         return;
     };
     play_quest_151(&mut game, id, &pack);
@@ -9096,15 +9097,16 @@ fn character_plays_quest_119_to_the_end_over_sockets() {
 /// real NPC 884 (its real rules, the forced fight against the 984 on the real placement cells of 10332), is paid the key 8545
 /// by the real quest table, walks the real exits to the door keeper 886 of map 10359, spends the key on the real dungeon
 /// line and fights the real fixed groups of rooms 10360 to 10363 on their real cells (every candidate of the reference
-/// script, each with a grade drawn from its list). It wins rooms 10360 to 10362 alone and falls in the boss room 10363, which a group wins (below)
-/// (eight monsters with the 1001 of level 24): the loss rule applies and the character is not taken to 10364.
+/// script, each with a grade drawn from its list). It wins rooms 10360 and 10361 alone and falls in room 10362 (seven monsters):
+/// with the reference push damage the grown character does not win it. The loss rule
+/// applies and the character is not taken to 10363.
 #[test]
-fn newborn_breed_8_grown_by_real_fights_wins_three_dungeon_rooms_and_alone_loses_the_boss_room_over_sockets() {
+fn newborn_breed_8_grown_by_real_fights_wins_two_dungeon_rooms_and_alone_loses_the_third_over_sockets() {
     first_dungeon_end_to_end(None);
 }
 
 /// The same walk with the character raised the way the Astrub tests do it (console `LEVEL`, then `AB` and `SB` packets) to
-/// level 30: it wins the same three rooms and falls in the boss room too (the group test below wins it).
+/// level 40: it wins the same three rooms and falls in the boss room too (the group test below wins it).
 #[test]
 fn newborn_breed_8_raised_by_the_console_wins_three_dungeon_rooms_and_alone_loses_the_boss_room_over_sockets() {
     first_dungeon_end_to_end(Some(CONSOLE_DUNGEON_LEVEL));
@@ -9119,7 +9121,8 @@ fn level_200_breed_8_plays_the_dungeon_of_incarnam_over_sockets() {
 }
 
 /// The level the console raises the character to before the dungeon.
-const CONSOLE_DUNGEON_LEVEL: u32 = 30;
+// stronger since blocked pushes hurt (T338, reference push damage)
+const CONSOLE_DUNGEON_LEVEL: u32 = 40;
 
 /// T198 (spec 50): the level 200 character plays the dungeon of Incarnam, writes a row per fight and recovers between rooms.
 const T198_LEVEL: u32 = 200;
@@ -9358,9 +9361,10 @@ fn first_dungeon_end_to_end(console_level: Option<u32>) {
         if t198 {
             eprintln!("{}", rows.last().unwrap());
         }
-        if room == 10363 && !t198 {
-            // the boss room of 8 monsters with a level 24 boss is beyond a character alone (level 14 grown by fights, or
-            // level 30 raised by the console: 300 life against eight attackers lasts six turns): it falls, and the
+        let lost_room = if console_level.is_some() { 10363 } else { 10362 };
+        if room == lost_room && !t198 {
+            // the boss room of 8 monsters with a level 24 boss is beyond a character alone (level 40 raised by the console);
+            // the fights-only character falls one room earlier, in room 10362 (seven monsters): it falls, and the
             // loss rule applies (spec 50 section 4): no destination of the win, the character is back on a map before
             // the dungeon with energy left
             assert!(
@@ -13076,7 +13080,8 @@ fn four_console_raised_breed_8_characters_win_the_ten_rooms_of_the_second_dungeo
 #[test]
 fn character_plays_quest_151_and_spends_the_key_it_pays_on_the_guardian_of_the_second_dungeon_over_sockets() {
     let Some(pack) = real_pack() else { return };
-    let Some((mut game, id, _, dir)) = real_leveled_session("quest151-dungeon2", 80, quest_151_rules) else {
+    // stronger since blocked pushes hurt (T338, reference push damage)
+    let Some((mut game, id, _, dir)) = real_leveled_session("quest151-dungeon2", 100, quest_151_rules) else {
         return;
     };
     let (map, cell) = play_quest_151(&mut game, id, &pack);

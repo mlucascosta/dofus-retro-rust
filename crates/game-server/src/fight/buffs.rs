@@ -248,7 +248,7 @@ impl Fight {
             return;
         }
         let before = self.cell_of(target);
-        let moved = self.displace_target(grid, caster, target, steps, false, n);
+        let moved = self.displace_target(grid, caster, target, steps, false, n, None);
         if self.cell_of(target) != before {
             *raw = 0;
             out.extend(moved);
@@ -408,7 +408,7 @@ impl Fight {
     }
 
     /// The value of the first buff of `effect` on `id` that still has turns, when there is one.
-    fn active_value(&self, id: i64, effect: u32) -> Option<i64> {
+    pub(super) fn active_value(&self, id: i64, effect: u32) -> Option<i64> {
         self.fighters
             .iter()
             .find(|f| f.id == id)
