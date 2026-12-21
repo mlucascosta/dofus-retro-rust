@@ -38,7 +38,7 @@ the reserve panel: one line per quest (the completed ones marked); clicking a qu
 arrives, the step's name, the description broken into lines and the objectives appear below the list, each one marked
 as done or to do.
 
-### 3.1 Quest book through the package's template
+## 3b. Quest book through the package's template
 
 With the real package the book is drawn by the template `UI_Quests` (the reserve panel stays for a package without the template):
 
