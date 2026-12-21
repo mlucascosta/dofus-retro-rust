@@ -49,7 +49,7 @@ also nested (`_hHeart/texto_editavel#0`).
 | game | `UI_Banner` | speech `_txtConsole`, chat `_cChat/ChatArea#0`, life `_hHeart/texto_editavel#0`, AP `_pvAP/texto_editavel#0`, MP `_pvMP/texto_editavel#0`, clock `CircleChrono#0`, pass/ready `_btnNextTurn`, give up `_btnGiveUp`, windows `_btnStatsJob`, `_btnSpells`, `_btnInventory`, `_btnQuests`, `_btnMap`, `_btnFriends`, spell bar `_msShortcuts/_ctr1`..`_ctr14` |
 | fight | `UI_Timeline` + `TimelineItem` entries and `TimelinePointer` arrow | the entries are placed by code in the reference; here, from right to left, 32 px each, at y = 392 |
 
-Every role of the 341 real templates finds a component. Open: whether each role is the right component (for example, whether `Label#12` is the queue position line, and whether `GAPILoader#1` is the card's large figure).
+Every role of the real templates in the data pack finds a component. Open: whether each role is the right component (for example, whether `Label#12` is the queue position line, and whether `GAPILoader#1` is the card's large figure).
 
 A role the template does not have stays in the reserve, in the same place as before. With cards (servers, characters), the list
 of the reserve disappears.
