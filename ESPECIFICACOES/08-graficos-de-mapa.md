@@ -47,7 +47,7 @@ For each **active** cell, at the position of `screen_position` (`03-mapa.md`):
    zoom and no rotation: the corner of the sheet is at origin − anchor. At 742 × 432 it covers the whole window (the 994 × 620 piece
    starts 21.25 px to the left and 18.25 px above the origin).
 2. **Ground** (if the number ≠ 0): if the slope ≠ 1, the symbol stays **still on the slope's frame** (frame
-   `inclinação`, counting from 1) and does not rotate; if the slope = 1 (flat) and the rotation ≠ 0, it rotates `giro × 90°` and, when the
+   `slope`, counting from 1) and does not rotate; if the slope = 1 (flat) and the rotation ≠ 0, it rotates `giro × 90°` and, when the
    rotation is odd (a quarter or three quarters), the scale becomes 51.85 % horizontally and 192.86 % vertically (the lying
    rhombus). Mirrored: horizontal scale with the sign flipped.
 3. **Object 1** (if ≠ 0): same position; rotates like the ground, but **only when the ground is flat**; mirrored like the ground.
