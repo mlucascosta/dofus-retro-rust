@@ -1,8 +1,8 @@
 # 40 — Login server
 
 Crate `crates/login-server`: library with the per-connection state machine and a binary that listens only on
-`127.0.0.1`. Written from the protocol our client already speaks (`01-protocolo.md` and `retro-protocol`).
-There is no real server code here.
+`127.0.0.1`. Written from the protocol the client speaks (`01-protocolo.md` and `retro-protocol`).
+The original server's code is not part of this crate.
 
 ## 1. What it does
 
@@ -11,12 +11,12 @@ There is no real server code here.
 - Transfer ticket for the game server, kept in memory for the game server to use.
 - Refusals: nonexistent account or wrong password (`f`), different version (`v`), server not on the list (`r`).
 
-## 2. What it does not do yet (S1 has the 10 handlers; gaps)
+## 2. Not implemented
 
 - Real waiting queue: the reference also always answers `Af0|0|0|1|-1`; the login does the same (spec 40 §8b).
-- Account already connected (`AlEd`): done (spec 40 §8c). `AlEc` has no cause in the login reference.
+- Account already connected (`AlEd`) is implemented (spec 40 §8c). `AlEc` has no cause in the login reference.
 - The chosen nickname and the secret questions are kept only in the login's memory (the record has no column for them); the ban is read from the database on startup.
-- Account database: the accounts live in the embedded database (spec 49, table `account`). They come in through `--import-text` (once, from the old text) or through `Store::put_accounts`.
+- Account database: the accounts live in the embedded database (spec 49, table `account`). They enter through `--import-text` (a text import, see §6) or through `Store::put_accounts`.
 - Regional version (`AV`), ticket expiry and address blocking (VPN): no handler in the login reference.
 
 ## 3. Connection
@@ -48,16 +48,16 @@ wrong key can give garbage; what counts is the final comparison.
 
 ## 6. Configuration files
 
-- `--store ARQUIVO` (required): the embedded database from which the login reads the accounts (spec 49). Before it was
-  `--accounts ARQUIVO`, a text `conta:senha:apelido` per line; that text only comes in through the server's `--import-text`.
-  `Accounts::parse` (reading the text) is kept for tests and for the import.
+- `--store ARQUIVO` (required): the embedded database from which the login reads the accounts (spec 49).
+  The text form (`conta:senha:apelido`, one account per line) comes in only through the server's `--import-text`.
+  `Accounts::parse` (reading the text) is used by the import and by the tests.
 - `--game ID@HOST:PORTA`: offered server. Repeatable; at least one.
 - `--version`: accepted version (default `1.39.8`).
 
 ## 7. Ticket
 
 32 symbols of the alphabet, drawn without repetition while in use. Valid once: `take` removes the ticket from the
-map. S2 must read the ticket with `TicketStore::take` when the client enters the game. The draw uses Rust's default
+map. The game server must read the ticket with `TicketStore::take` when the client enters the game. The draw uses Rust's default
 generator seeded from the system: it serves local testing, it is not cryptographic.
 
 ## 8. Tests
@@ -68,7 +68,7 @@ generator seeded from the system: it serves local testing, it is not cryptograph
 - Integration (`crates/login-server/tests/login_flow.rs`): the `headless-client` library's login connects to a
   `login-server` login on a free port and receives the address and the ticket; wrong password, wrong version and server not on the
   list arrive as refusals.
-- None of this opens the game server: S2 is the one that will use the ticket.
+- None of this opens the game server: the game server is the one that uses the ticket.
 
 ## 8c. Account already connected, count, server state and authorized addresses
 
@@ -90,13 +90,13 @@ generator seeded from the system: it serves local testing, it is not cryptograph
 
 ## 8b. Nickname, ban, friends, administration and exchange
 
-The login's ten handlers: version, account, password, nickname, `AF`, `Af`, `AX`, `Ax`, `BA` and `Ai`/`Ap` (read, no reply).
+The login handles: version, account, password, nickname, `AF`, `Af`, `AX`, `Ax`, `BA` and `Ai`/`Ap` (read, no reply).
 
 - **Nickname.** Account without a nickname: `Af` answers `AlEr` and the next line is the nickname. The same as the account name (case-insensitive): `AlEr` again. A symbol outside letters, numbers and `.@-`, empty, or already used (as an account or as a nickname): `AlEs`. Good: keeps it in memory (`Accounts::set_nickname`) and continues with the `Af` reply.
 - **Reply to `Af`.** `Af0|0|0|1|-1`, `Ad<apelido>`, `Ac0`, `AH...`, `AlK<moderador>` and `AQ<pergunta secreta>` (empty when the account has none).
 - **Ban.** Banned account: `AlEb` (forever) or `AlEk<dias>|<horas>|<minutos>` (minutes count one more, as the reference does; hours are those of the day, not the total) and the connection closes. A ban that has ended lets it in. Comes from the `bans` table on startup.
 - **`AF<conta>`.** `AF<servidor>,<quantidade>;...` for an account that exists; empty `AF` for an invalid or unknown name.
-- **`BA<comando>`.** Moderator accounts only: `AUTHORIZED <endereço>`, `UNAUTHORIZED`, `LISTAUTHORIZED` and `EMPTYAUTHORIZED` change the address list and answer in `BAT` (texts in `login-server/src/texts.rs`). The last two commands of the reference are in §8c (`SERVERSTATE`); the list skips the password (§8c).
+- **`BA<comando>`.** Moderator accounts only: `AUTHORIZED <endereço>`, `UNAUTHORIZED`, `LISTAUTHORIZED` and `EMPTYAUTHORIZED` change the address list and answer in `BAT` (texts in `login-server/src/texts.rs`). The `SERVERSTATE` command is described in §8c; the list skips the password (§8c).
 - **Character exchange.** `#S` in place of the account: the next line is the ticket the game gave in `HS` (spec 41 §34); valid once, enters without a password and continues with `Af`. Unknown ticket: `AlEf` and closes.
 - **Tests.** Unit in `session.rs`: nickname requested and stored, nickname refused (account, symbol, used, empty), `AF`, eternal and timed ban, expired ban, question and moderator, exchange ticket, `BA`, `Ai`/`Ap`.
 
