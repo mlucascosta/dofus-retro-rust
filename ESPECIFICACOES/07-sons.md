@@ -1,7 +1,7 @@
 # 07 — Sounds: files, index and music-per-map rule
 
 Reader: `retro_data::sound` (`SoundIndex`, `mp3_frame`, `mp3_duration`, `map_track`).
-Converter: `sons` profile of the converters (no external designer).
+Converter: `sons` profile of the conversion tools.
 
 ## Origin
 
@@ -36,14 +36,14 @@ case difference (3 effects match only this way).
 ## Link with the `audio` language
 
 `AUM` (music) and `AUE` (effects) are lists indexed by number, with `f` (file), `l` (loop), `v` (volume),
-`o` (offset), `s`. Checked in 1.39.8: the 42 musics and the 766 numbered effects match an exported sound; 139
+`o` (offset), `s`. In 1.39.8, the 42 musics and the 766 numbered effects match an exported sound; 139
 exported effects have no number (they are requested by name).
 
 ## Sounds requested by the code
 
 The figures, spells, items and cutscenes request sounds by name from the program's sound object (`som` event of the
 sheet, `05-figura.md`). Of the 876 distinct names requested by the code: 429 match an `AUEC` constant, 176 match an
-exported name, and the rest match nothing (the program plays nothing; deduction). The sheet converter writes the id
+exported name, and the rest match nothing (the program plays nothing, by deduction). The sheet converter writes the id
 when it finds one and null when it does not.
 
 ## Which music and which ambience play (rule)
@@ -54,19 +54,19 @@ Game rule:
    `musicId` > 0, the music with that number starts, looping. A map with 0 does not change what is already playing.
    (`retro_data::sound::map_track`.)
 2. At the end of a fight, the map's music (`musicId`) returns.
-3. Fight music: the program reads numbers from `AUMC` by name (`FIGHT_<região>`); **which name each fight uses: rule
-   not yet confirmed** (needs the program). Hypothesis: by the map's super-area/area.
+3. Fight music: the program reads numbers from `AUMC` by name (`FIGHT_<região>`); **which name each fight uses is not
+   confirmed**. Hypothesis: by the map's super-area and area.
 
-Measured on the 9,460 maps: 8,162 have `musicId` > 0 (8,158 of those exist in `AUM`); 7,691 have `ambianceId` > 0
+Counts over the 9,460 maps: 8,162 have `musicId` > 0 (8,158 of those exist in `AUM`); 7,691 have `ambianceId` > 0
 (all exist in `AUA`). The subarea's music list (`MA.sa[...].m`, `maps` language) always has one music; it coincides
-with the map's `musicId` in only 2,054 of the 8,162 maps with music. **What the subarea list is for: rule not yet
-confirmed** (map loading uses only `musicId`; needs the program).
+with the map's `musicId` in only 2,054 of the 8,162 maps with music. **What the subarea list is for is not
+confirmed** (map loading uses only `musicId`).
 
 Ambience: plays the `fundo` sounds in a loop and, at each interval drawn between `intervalo_min_s` and
-`intervalo_max_s`, one of the `esporadicos` (deduction from the field names; to be confirmed with the program).
+`intervalo_max_s`, one of the `esporadicos` (inferred from the field names; not confirmed).
 
-## Check on the real files
+## Extraction check
 
-947 sounds extracted in 0.8 s (98.9 MB). Sample of 60 opened by an external decoder: 60 decode; in 54 the duration
+947 sounds are extracted (98.9 MB). A sample of 60 opened by an external decoder decodes in all 60; in 54 the duration
 matches (±80 ms) the file's; in the remaining 6 (all effects with only a name) the decoder estimates 0.2 s more
 (estimate by average rate; the file's duration is the reference).
