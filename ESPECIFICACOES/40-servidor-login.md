@@ -34,9 +34,9 @@ The original server's code is not part of this crate.
 | 2 | version, no prefix | nothing | different from the configured one: notes a `v` refusal |
 | 3 | account, no prefix | nothing | stores the name |
 | 4 | password `#1...`, no prefix | nothing | decrypts with the connection key and compares with the password stored in the account (database, spec 49); wrong or nonexistent account: notes an `f` refusal |
-| 5 | `Af` | with refusal: `AlE<motivo>` and closes. Without refusal: `Ad<apelido>`, `Ac0`, `AH<id;1;0;1>...`, `AlK0` | the refusal goes out here because the client waits for the reply to `Af` |
+| 5 | `Af` | with refusal: `AlE<reason>` and closes. Without refusal: `Ad<nickname>`, `Ac0`, `AH<id;1;0;1>...`, `AlK0` | the refusal goes out here because the client waits for the reply to `Af` |
 | 6 | `Ax` | `AxK0\|<id>,1...` | only after entering; without entry, nothing |
-| 7 | `AX<id>` | with an id from the list: `AYK<host>:<porta>;<bilhete>`; without: `AXEr` | the ticket is recorded with the account and the server |
+| 7 | `AX<id>` | with an id from the list: `AYK<host>:<port>;<ticket>`; without: `AXEr` | the ticket is recorded with the account and the server |
 
 Lines that are not understood in the current state get no reply. A line over 1 MiB without an end drops the connection.
 
@@ -48,10 +48,10 @@ wrong key can give garbage; what counts is the final comparison.
 
 ## 6. Configuration files
 
-- `--store ARQUIVO` (required): the embedded database from which the login reads the accounts (spec 49).
-  The text form (`conta:senha:apelido`, one account per line) comes in only through the server's `--import-text`.
+- `--store FILE` (required): the embedded database from which the login reads the accounts (spec 49).
+  The text form (`account:password:nickname`, one account per line) comes in only through the server's `--import-text`.
   `Accounts::parse` (reading the text) is used by the import and by the tests.
-- `--game ID@HOST:PORTA`: offered server. Repeatable; at least one.
+- `--game ID@HOST:PORT`: offered server. Repeatable; at least one.
 - `--version`: accepted version (default `1.39.8`).
 
 ## 7. Ticket
@@ -92,11 +92,11 @@ generator seeded from the system: it serves local testing, it is not cryptograph
 
 The login handles: version, account, password, nickname, `AF`, `Af`, `AX`, `Ax`, `BA` and `Ai`/`Ap` (read, no reply).
 
-- **Nickname.** Account without a nickname: `Af` answers `AlEr` and the next line is the nickname. The same as the account name (case-insensitive): `AlEr` again. A symbol outside letters, numbers and `.@-`, empty, or already used (as an account or as a nickname): `AlEs`. Good: keeps it in memory (`Accounts::set_nickname`) and continues with the `Af` reply.
-- **Reply to `Af`.** `Af0|0|0|1|-1`, `Ad<apelido>`, `Ac0`, `AH...`, `AlK<moderador>` and `AQ<pergunta secreta>` (empty when the account has none).
-- **Ban.** Banned account: `AlEb` (forever) or `AlEk<dias>|<horas>|<minutos>` (minutes count one more, as the reference does; hours are those of the day, not the total) and the connection closes. A ban that has ended lets it in. Comes from the `bans` table on startup.
-- **`AF<conta>`.** `AF<servidor>,<quantidade>;...` for an account that exists; empty `AF` for an invalid or unknown name.
-- **`BA<comando>`.** Moderator accounts only: `AUTHORIZED <endereço>`, `UNAUTHORIZED`, `LISTAUTHORIZED` and `EMPTYAUTHORIZED` change the address list and answer in `BAT` (texts in `login-server/src/texts.rs`). The `SERVERSTATE` command is described in §8c; the list skips the password (§8c).
+- **Nickname.** Account without a nickname: `Af` answers `AlEr` and the next line is the nickname. The same as the account name (case-insensitive): `AlEr` again. A symbol outside letters, numbers and `.@-`, empty, or already used (as an account or as a nickname): `AlEs`. Accepted: keeps it in memory (`Accounts::set_nickname`) and continues with the `Af` reply.
+- **Reply to `Af`.** `Af0|0|0|1|-1`, `Ad<nickname>`, `Ac0`, `AH...`, `AlK<moderator>` and `AQ<secret question>` (empty when the account has none).
+- **Ban.** Banned account: `AlEb` (forever) or `AlEk<days>|<hours>|<minutes>` (minutes count one more, as the reference does; hours are those of the day, not the total) and the connection closes. A ban that has ended lets it in. Comes from the `bans` table on startup.
+- **`AF<conta>`.** `AF<server>,<quantity>;...` for an account that exists; empty `AF` for an invalid or unknown name.
+- **`BA<comando>`.** Moderator accounts only: `AUTHORIZED <address>`, `UNAUTHORIZED`, `LISTAUTHORIZED` and `EMPTYAUTHORIZED` change the address list and answer in `BAT` (texts in `login-server/src/texts.rs`). The `SERVERSTATE` command is described in §8c; the list skips the password (§8c).
 - **Character exchange.** `#S` in place of the account: the next line is the ticket the game gave in `HS` (spec 41 §34); valid once, enters without a password and continues with `Af`. Unknown ticket: `AlEf` and closes.
 - **Tests.** Unit in `session.rs`: nickname requested and stored, nickname refused (account, symbol, used, empty), `AF`, eternal and timed ban, expired ban, question and moderator, exchange ticket, `BA`, `Ai`/`Ap`.
 
