@@ -536,7 +536,7 @@ impl Session {
             if !offered {
                 return self.dialog_next(None, vec![], world);
             }
-            // The "dica" of a room NPC inside a dungeon that has a roaming boss (dungeon 774 / Lord Crow):
+            // The "dica" of a room NPC inside a dungeon that has a roaming boss (dungeon 774):
             // answering 2809 does not end the conversation; instead it asks the question whose number is the
             // dialog of the room where the boss currently stands (`Presence::boss.active()`), with the closing
             // answer 7655.

@@ -22,7 +22,7 @@ pub const DUNGEONS_FILE: &str = "masmorras.txt";
 pub const KEYCHAIN_MODEL: u32 = 10207;
 const KEYCHAIN_EFFECT: &str = "32e";
 
-/// The "dica" hint of the room NPC of dungeon 774 (Lord Crow; spec 50 §9): the dialog number of a room map, when the
+/// The "dica" hint of the room NPC of dungeon 774 (spec 50 §9): the dialog number of a room map, when the
 /// boss currently stands on it. Each room map holds a dialog question.
 pub fn lord_crow_room_dialog(map: u32) -> Option<u32> {
     const ROOMS: &[(u32, u32)] = &[
