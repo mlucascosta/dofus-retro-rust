@@ -11,24 +11,24 @@ movement points and, from group 11 on, the six base attributes in the order of t
 wisdom (12), luck (13), agility (14), intelligence (15). Each attribute comes in parts: base, equipment, gifts,
 effects.
 
-- **Spending a point**: the client sends `AB<número do atributo>`. The server decides the cost (it depends on the class and on how much
+- **Spending a point**: the client sends `AB<attribute number>`. The server decides the cost (it depends on the class and on how much
   the attribute already has) and, if the capital covers it, answers with a new `As`. There is no refusal reply: without capital,
   nothing comes back.
 - The client only offers the "+" when there is capital; what changed is always what the next `As` says.
 
 ## 2. Spells
 
-The list arrives in `SL` (`id~nível~posição;...`). The position is the place on the spell bar, in hexadecimal; empty or high
+The list arrives in `SL` (`id~level~position;...`). The position is the place on the spell bar, in hexadecimal; empty or high
 when the spell is not on the bar.
 
-- **Levelling up**: `SB<feitiço>`. Accepted: `SUK<feitiço>~<nível novo>` and a new `As` (the spell points dropped). Refused: `SUE`.
+- **Levelling up**: `SB<spell>`. Accepted: `SUK<spell>~<new level>` and a new `As` (the spell points dropped). Refused: `SUE`.
   A spell has six levels; going up from level *n* costs *n* points.
-- **Changing place on the bar**: `SM<feitiço>|<posição>` (−1 removes it from the bar). The server answers with the same `SM`;
+- **Changing place on the bar**: `SM<spell>|<position>` (−1 removes it from the bar). The server answers with the same `SM`;
   the place now belongs to that spell and whoever was in it leaves the bar.
 
 ## 3. Items
 
-An item is `id~modelo~quantidade~posição~efeitos`, the four numbers in hexadecimal; the position is empty when the item
+An item is `id~model~quantity~position~effects`, the four numbers in hexadecimal; the position is empty when the item
 is in the bag. The effects stay as they came. The whole list comes with the chosen character (`ASK`, items separated by
 `;`).
 
@@ -42,11 +42,11 @@ pieces the player wears.
 | `OCO<item>;...` | server | items whose effects changed |
 | `OR<id>` | server | the item left the character |
 | `OQ<id>\|<quantidade>` | server | how many remain |
-| `OM<id>\|<posição>` | server | the item is now in this position (in decimal; empty = back in the bag) |
+| `OM<id>\|<position>` | server | the item is now in this position (in decimal; empty = back in the bag) |
 | `OdE` | server | the item was not destroyed |
-| `Ow<usado>\|<máximo>` | server | load |
-| `OM<id>\|<posição>[\|<quantidade>]` | client | wear at the position, or −1 to remove |
-| `Od<id>\|<quantidade>` | client | destroy that quantity |
+| `Ow<used>\|<maximum>` | server | load |
+| `OM<id>\|<position>[\|<quantity>]` | client | wear at the position, or −1 to remove |
+| `Od<id>\|<quantity>` | client | destroy that quantity |
 | `OU<id>` | client | use the item on itself |
 
 Server rules that the client respects: a worn item is not destroyed (take it off first); in a fight none of this applies;
@@ -71,7 +71,7 @@ The windows open from the buttons on the game bar. Each one is drawn by its pack
   with a spell chosen, clicking a place on the spell bar asks to put it there (`SM`). The side views
   (spell details, levelling up in steps) and the filter by type start hidden and are not done.
 - **Inventory** (`UI_Inventory`, done by the template): each worn item in the space of its position (`_ctr0` to `_ctr15`),
-  the bag in a grid of four columns with the icon (`itens/<tipo>/<gráfico>`) and the quantity, kamas and the load bar.
+  the bag in a grid of four columns with the icon (`itens/<type>/<graphic>`) and the quantity, kamas and the load bar.
   Clicking a bag item selects it (highlight frame and name below); clicking again wears it, or uses it when it is not equipment.
   Clicking an equipment space returns the item to the bag. The reserve panel (no template) has the same
   actions in columns, plus "Destruir" with two clicks. The character preview, the live item panel,
@@ -83,5 +83,5 @@ The windows open from the buttons on the game bar. Each one is drawn by its pack
 - Inventory: the number of grid columns (4) and the colors of the item space are read from the template, to be checked; the grid
   does not scroll; destroying and dropping via the template are missing, as are the item details and effects, the filters and the character preview.
 - The spell list does not scroll (the first lines fit) and removing a spell from the bar has no gesture.
-- Dropping an item on the ground, feeding, sets, item effects in full.
-- Everything was proven against the fake server; against the real server, not.
+- Not done: dropping an item on the ground, feeding, sets and item effects in full.
+- Checked against the fake server; not against the real server.
