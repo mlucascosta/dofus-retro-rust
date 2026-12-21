@@ -125,6 +125,41 @@ impl CraftPanel {
         })
     }
 
+    /// The recipes of every skill of `job` (the "Receitas" tab of the job viewer): no workbench, nothing put.
+    pub fn for_job(game: &GameState, lang: &GameLang, job: u32) -> Self {
+        let name =
+            |model: u32| lang.items.items.get(&model).map_or_else(|| texts::unknown_text(model), |i| i.name.clone());
+        let owned = |model: u32| -> u32 {
+            game.items.values().filter(|i| i.position.is_none() && i.model == model).map(|i| i.quantity).sum()
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        let recipes = lang
+            .skills
+            .values()
+            .filter(|s| s.job == job)
+            .flat_map(|s| s.craftable.iter().copied())
+            .filter(|item| seen.insert(*item))
+            .filter_map(|item| {
+                let r = lang.recipes.get(&item)?;
+                let ingredients =
+                    r.iter().map(|&(m, q)| IngredientRow { model: m, name: name(m), needed: q, owned: owned(m) });
+                Some(RecipeRow { item, name: name(item), ingredients: ingredients.collect() })
+            })
+            .collect();
+        CraftPanel {
+            skill: 0,
+            skill_name: String::new(),
+            job,
+            job_level: game.jobs.get(&job).map_or(0, |j| j.level),
+            places: 0,
+            slots: Vec::new(),
+            recipes,
+            matching: None,
+            last: None,
+            made: None,
+        }
+    }
+
     /// Choosing the recipe in row `index`: puts, from the bag, what it asks for that is not on the workbench yet, one
     /// message per stack. Nothing while the bag lacks something, or for a row that does not exist.
     pub fn choose(&self, game: &GameState, index: usize) -> Vec<Output> {

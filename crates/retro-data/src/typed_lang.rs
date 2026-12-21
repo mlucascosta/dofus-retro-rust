@@ -232,6 +232,8 @@ pub struct Breed {
     pub short_name: String,
     pub long_name: String,
     pub description: String,
+    /// One line about the class (`sd`), shown under its name when a character is made.
+    pub short_description: String,
     /// Breed spells.
     pub spells: Vec<u32>,
 }
@@ -247,6 +249,7 @@ pub fn breeds(a: &LangFile) -> BTreeMap<u32, Breed> {
                     short_name: text(v, "sn"),
                     long_name: text(v, "ln"),
                     description: text(v, "d"),
+                    short_description: text(v, "sd"),
                     spells: int_list(v.field("s")).into_iter().map(|x| x as u32).collect(),
                 },
             )

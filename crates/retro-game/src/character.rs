@@ -1590,12 +1590,13 @@ pub fn draw_job_viewer(
     rec: &mut Resources,
     game: &GameState,
     origin: (f32, f32),
-    pick: Option<usize>,
+    w: &Window,
     depth: i64,
-) {
+) -> Vec<Vec<(u32, u32)>> {
     use crate::template::{Fill, Fills};
+    let pick = w.selected;
     let Some((id, job)) = game.jobs.iter().nth(pick.unwrap_or(0)).or_else(|| game.jobs.iter().next()) else {
-        return;
+        return Vec::new();
     };
     let mut f = Fills::default();
     let name = rec.lang.jobs.get(id).cloned().unwrap_or_else(|| texts::unknown_text(*id));
@@ -1625,14 +1626,172 @@ pub fn draw_job_viewer(
     for p in JOB_VIEWER_HIDDEN {
         f.set(p, Fill::Hidden);
     }
-    // the three tabs, the first (the skills) chosen
-    f.set("_btnTabCharacteristics", Fill::Text(texts::JOB_TAB_SKILLS.to_owned()));
-    f.set("_btnTabCrafts", Fill::Text(texts::JOB_TAB_RECIPES.to_owned()));
-    f.set("_btnTabOptions", Fill::Text(texts::JOB_TAB_OPTIONS.to_owned()));
+    // the three tabs, the chosen one pressed; another tab than the skills hides them and the tool
+    let tab = w.tab.min(2);
+    for (n, (path, label)) in [
+        ("_btnTabCharacteristics", texts::JOB_TAB_SKILLS),
+        ("_btnTabCrafts", texts::JOB_TAB_RECIPES),
+        ("_btnTabOptions", texts::JOB_TAB_OPTIONS),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        f.set(path, Fill::Text(label.to_owned()));
+        // as in the game, the open tab is the light one and the others are dark (their pressed drawing)
+        f.set(path, if n == usize::from(tab) { Fill::Released } else { Fill::Pressed });
+    }
+    if tab != 0 {
+        for p in [JOB_VIEWER_SKILLS_TITLE, JOB_VIEWER_SKILLS, JOB_VIEWER_TOOL_TITLE, JOB_VIEWER_NO_TOOL] {
+            f.set(p, Fill::Hidden);
+        }
+    }
     if let Some(icon) = crate::windows::job_icon(rec, *id, JOB_VIEWER_ICON) {
         f.set("_ldrIcon", Fill::Pieces(vec![icon]));
     }
     crate::template::draw(c, rec, "JobViewer", origin, &f, depth);
+    let area = (origin.0 + JOB_TAB_AREA.0, origin.1 + JOB_TAB_AREA.1);
+    match tab {
+        1 => {
+            let panel = crate::craft_panel::CraftPanel::for_job(game, &rec.lang, *id);
+            draw_recipe_panel(c, rec, &panel, area, w.recipe_filter, depth + 1)
+        }
+        2 => {
+            draw_job_options(c, rec, game, area, *id, job_draft(w, game), depth + 1);
+            Vec::new()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Where the content of a tab other than the skills sits in the job viewer (the frame `@50` of `JobViewer`).
+const JOB_TAB_AREA: (f32, f32) = (3.0, 80.0);
+/// The tab buttons of the job viewer: where the first starts, the step between them and their height.
+const JOB_TABS_AT: (f32, f32) = (4.0, 58.0);
+const JOB_TAB_STEP: f32 = 100.0;
+const JOB_TAB_HEIGHT: f32 = 22.0;
+/// Options of a job (`JO`): the work is paid; free when it fails; the customer brings no resources.
+pub const JOB_OPTION_NOT_FREE: u32 = 1;
+pub const JOB_OPTION_FREE_IF_FAILED: u32 = 2;
+pub const JOB_OPTION_RESOURCES_NEEDED: u32 = 4;
+/// Least and most ingredients a public job can ask for.
+const JOB_SLOTS: (u32, u32) = (2, 8);
+/// Parts of `JobOptionsViewer`: the check boxes (top left corner), the slider and the two buttons (x, y, w, h).
+const OPTION_BOXES: [(u32, (f32, f32)); 3] = [
+    (JOB_OPTION_NOT_FREE, (7.0, 36.0)),
+    (JOB_OPTION_FREE_IF_FAILED, (17.0, 56.0)),
+    (JOB_OPTION_RESOURCES_NEEDED, (7.0, 76.0)),
+];
+const OPTION_BOX_SIDE: f32 = 16.0;
+const OPTION_SLIDER: (f32, f32, f32, f32) = (191.75, 96.5, 60.0, 16.5);
+const OPTION_VALIDATE: (f32, f32, f32, f32) = (103.0, 132.0, 110.0, 22.0);
+const OPTION_PUBLIC: (f32, f32, f32, f32) = (103.0, 292.0, 110.0, 22.0);
+
+fn inside((x0, y0, w, h): (f32, f32, f32, f32), x: f32, y: f32) -> bool {
+    x >= x0 && x < x0 + w && y >= y0 && y < y0 + h
+}
+
+/// The options being set for the job picked in the viewer: the draft, else what the server said (`JO`), else none.
+fn job_draft(w: &Window, game: &GameState) -> (u32, u32) {
+    let position = w.selected.unwrap_or(0) as u32;
+    w.job_draft.or_else(|| game.job_options.get(&position).copied()).unwrap_or((0, JOB_SLOTS.0))
+}
+
+/// Draws the options tab (`JobOptionsViewer`) of job `job` at `origin` with the options `(bits, least ingredients)`.
+fn draw_job_options(
+    c: &mut crate::scene::Scene,
+    rec: &mut Resources,
+    game: &GameState,
+    origin: (f32, f32),
+    job: u32,
+    (bits, slots): (u32, u32),
+    depth: i64,
+) {
+    use crate::template::{Fill, Fills};
+    let mut f = Fills::default();
+    let check = |on: bool| if on { Fill::Pressed } else { Fill::Released };
+    f.set("_lblReferencingOptions", Fill::Text(texts::JOB_OPTIONS_TITLE.to_owned()));
+    f.set("@14", Fill::Text(texts::JOB_NOT_FREE.to_owned()));
+    f.set("@12", Fill::Text(texts::JOB_FREE_IF_FAILED.to_owned()));
+    f.set("@19", Fill::Text(texts::JOB_RESOURCES_NEEDED.to_owned()));
+    f.set("@16", Fill::Text(texts::JOB_MIN_INGREDIENTS.to_owned()));
+    f.set("@17", Fill::Text(slots.to_string()));
+    f.set("_btnNotFree", check(bits & JOB_OPTION_NOT_FREE != 0));
+    // "free when it fails" only means something for paid work
+    if bits & JOB_OPTION_NOT_FREE != 0 {
+        f.set("_btnFreeIfFailed", check(bits & JOB_OPTION_FREE_IF_FAILED != 0));
+    } else {
+        f.set("_btnFreeIfFailed", Fill::Hidden);
+        f.set("@12", Fill::Hidden);
+    }
+    f.set("_btnRessourcesNeeded", check(bits & JOB_OPTION_RESOURCES_NEEDED != 0));
+    let part = (slots.clamp(JOB_SLOTS.0, JOB_SLOTS.1) - JOB_SLOTS.0) as f32 / (JOB_SLOTS.1 - JOB_SLOTS.0) as f32;
+    f.set("_vsCraftComplexity", Fill::Gauge(part));
+    f.set("_btnValidate", Fill::Text(texts::VALIDATE.to_owned()));
+    let public = game.public_craftsman.get(&job).copied().unwrap_or(false);
+    f.set("@22", Fill::Text(if public { texts::JOB_PUBLIC_ON } else { texts::JOB_PUBLIC_OFF }.to_owned()));
+    f.set("@21", Fill::Text(texts::JOB_PUBLIC_HELP.to_owned()));
+    f.set("_btnEnabled", Fill::Text(if public { texts::DISABLE } else { texts::ENABLE }.to_owned()));
+    // the mark beside the heading: the green tick when public, the red cross when not
+    f.set(if public { "@25" } else { "@27" }, Fill::Hidden);
+    crate::template::draw(c, rec, "JobOptionsViewer", origin, &f, depth);
+}
+
+/// A click on the job viewer of the sheet: a tab, then in the recipes tab the filter boxes, and in the options tab
+/// the boxes, the slider, "Validar" (sends `JO`) and the public mode (sends `EW`). `None` when the click is elsewhere.
+pub fn job_viewer_click(w: &mut Window, game: &GameState, x: f32, y: f32) -> Option<WindowOutput> {
+    let (px, py) = (x - JOB_PANEL.0, y - JOB_PANEL.1);
+    if py >= JOB_TABS_AT.1 && py < JOB_TABS_AT.1 + JOB_TAB_HEIGHT && px >= JOB_TABS_AT.0 {
+        let n = ((px - JOB_TABS_AT.0) / JOB_TAB_STEP).floor();
+        if n < 3.0 {
+            w.tab = n as u8;
+            return Some(WindowOutput::default());
+        }
+    }
+    let (ax, ay) = (px - JOB_TAB_AREA.0, py - JOB_TAB_AREA.1);
+    match w.tab {
+        1 => {
+            let n = ((ax - RECIPE_FILTER_AT.0) / RECIPE_FILTER_STEP).floor();
+            let on_filter = ay >= RECIPE_FILTER_AT.1 && ay < RECIPE_FILTER_AT.1 + RECIPE_FILTER_SIDE;
+            (on_filter && n >= 0.0 && (n as usize) < RECIPE_KINDS).then(|| {
+                w.recipe_filter ^= 1 << n as u8;
+                WindowOutput::default()
+            })
+        }
+        2 => {
+            let (bits, slots) = job_draft(w, game);
+            for (bit, (bx, by)) in OPTION_BOXES {
+                if inside((bx, by, OPTION_BOX_SIDE, OPTION_BOX_SIDE), ax, ay)
+                    && (bit != JOB_OPTION_FREE_IF_FAILED || bits & JOB_OPTION_NOT_FREE != 0)
+                {
+                    let mut bits = bits ^ bit;
+                    if bits & JOB_OPTION_NOT_FREE == 0 {
+                        bits &= !JOB_OPTION_FREE_IF_FAILED;
+                    }
+                    w.job_draft = Some((bits, slots));
+                    return Some(WindowOutput::default());
+                }
+            }
+            if inside(OPTION_SLIDER, ax, ay) {
+                let part = ((ax - OPTION_SLIDER.0) / OPTION_SLIDER.2).clamp(0.0, 1.0);
+                let slots = JOB_SLOTS.0 + (part * (JOB_SLOTS.1 - JOB_SLOTS.0) as f32).round() as u32;
+                w.job_draft = Some((bits, slots));
+                return Some(WindowOutput::default());
+            }
+            let position = w.selected.unwrap_or(0) as u32;
+            if inside(OPTION_VALIDATE, ax, ay) {
+                w.job_draft = None;
+                let requests = vec![Request::Send(C::JobOptions { position, options: bits, slots })];
+                return Some(WindowOutput { requests, ..Default::default() });
+            }
+            if inside(OPTION_PUBLIC, ax, ay) {
+                let job = game.jobs.keys().nth(position as usize).copied().unwrap_or(0);
+                let on = game.public_craftsman.get(&job).copied().unwrap_or(false);
+                return Some(WindowOutput { requests: vec![Request::Send(C::PublicMode(!on))], ..Default::default() });
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 /// Where the recipe list sits in the workbench window: the list box of its left panel (`Rectangle#0` of `UI_Craft`).
@@ -1668,15 +1827,27 @@ pub fn draw_recipes(
     filter: u8,
     depth: i64,
 ) -> Vec<Vec<(u32, u32)>> {
-    use crate::template::{Fill, Fills};
     let Some(panel) = crate::craft_panel::CraftPanel::build(game, &rec.lang) else { return Vec::new() };
+    draw_recipe_panel(c, rec, &panel, origin, filter, depth)
+}
+
+/// Draws the recipe list `CraftViewer` of `panel` at `origin`, with its filter; returns the ingredients of each row.
+fn draw_recipe_panel(
+    c: &mut crate::scene::Scene,
+    rec: &mut Resources,
+    panel: &crate::craft_panel::CraftPanel,
+    origin: (f32, f32),
+    filter: u8,
+    depth: i64,
+) -> Vec<Vec<(u32, u32)>> {
+    use crate::template::{Fill, Fills};
     let mut f = Fills::default();
     f.set(RECIPES_TITLE, Fill::Text(texts::RECIPES.to_owned()));
     f.set(RECIPES_FILTER, Fill::Text(texts::RECIPES_FILTER.to_owned()));
     for n in 0..RECIPE_KINDS {
         f.set(&format!("_btnSlot{n}"), if filter & (1 << n) != 0 { Fill::Pressed } else { Fill::Released });
     }
-    let shown = shown_recipes(&panel, filter);
+    let shown = shown_recipes(panel, filter);
     if shown.is_empty() {
         f.set(RECIPES_EMPTY, Fill::Text(texts::NO_RECIPES.to_owned()));
     } else {

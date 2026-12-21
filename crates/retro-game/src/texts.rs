@@ -747,6 +747,18 @@ pub const RECIPES: &str = "Receitas";
 pub const RECIPES_FILTER: &str = "Filtro";
 pub const NO_RECIPES: &str = "Nenhuma receita para esta bancada.";
 pub const JOB_NO_TOOL: &str = "Nenhuma ferramenta na mão.";
+/// Options tab of the job viewer (`JobOptionsViewer`).
+pub const JOB_OPTIONS_TITLE: &str = "Opções de Referência";
+pub const JOB_NOT_FREE: &str = "Deve pagar";
+pub const JOB_FREE_IF_FAILED: &str = "Livre ao falhar.";
+pub const JOB_RESOURCES_NEEDED: &str = "Não fornecer nenhum recurso";
+pub const JOB_MIN_INGREDIENTS: &str = "Número mínimo de ingredientes";
+pub const JOB_PUBLIC_ON: &str = "Modo Público (ativado)";
+pub const JOB_PUBLIC_OFF: &str = "Modo Público (desativado)";
+pub const JOB_PUBLIC_HELP: &str =
+    "No modo público, você aparece na Lista de Artesãos e os outros jogadores podem lhe pedir trabalhos.";
+pub const ENABLE: &str = "Ativar";
+pub const DISABLE: &str = "Desativar";
 /// Tabs of the job viewer.
 pub const JOB_TAB_SKILLS: &str = "Características";
 pub const JOB_TAB_RECIPES: &str = "Receitas";

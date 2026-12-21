@@ -151,9 +151,51 @@ impl Placed {
     }
 }
 
+/// Side of the cells the colour square is painted in.
+const COLOR_CELL: f32 = 3.0;
+/// Width of the darkness strip of the colour square, the gap before it and the margin after it (the right end of the
+/// component lies under the frame of its selector).
+const COLOR_STRIP: (f32, f32, f32) = (10.0, 4.0, 20.0);
+
+/// Width of the hue part of a colour square `width` wide, and where its darkness strip starts.
+pub fn color_picker_parts(width: f32) -> (f32, f32) {
+    let main = (width - COLOR_STRIP.0 - COLOR_STRIP.1 - COLOR_STRIP.2).max(1.0);
+    (main, main + COLOR_STRIP.1)
+}
+
+/// The colour (0xRRGGBB) at `(u, v)` of the hue part of the colour square, both in 0..1: the hue from left to right,
+/// full at the top and paler down to white at the bottom.
+pub fn color_picker_hue(u: f32, v: f32) -> u32 {
+    let h = u.clamp(0.0, 1.0) * 6.0;
+    let x = 1.0 - (h % 2.0 - 1.0).abs();
+    let (r, g, b) = match h as u32 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    };
+    let pale = v.clamp(0.0, 1.0);
+    let ch = |c: f32| ((c + (1.0 - c) * pale) * 255.0).round() as u32;
+    (ch(r) << 16) | (ch(g) << 8) | ch(b)
+}
+
+/// `rgb` made darker by `v` in 0..1 (0 keeps it, 1 is black): the darkness strip of the colour square.
+pub fn color_darker(rgb: u32, v: f32) -> u32 {
+    let k = 1.0 - v.clamp(0.0, 1.0);
+    let ch = |shift: u32| ((((rgb >> shift) & 0xFF) as f32 * k).round() as u32) << shift;
+    ch(16) | ch(8) | ch(0)
+}
+
+/// Bars of a slider whose mold gives no range.
+const SLIDER_MARKERS: usize = 10;
+
 /// Library components the engine draws itself (their art is a skin chosen by parameter, or nothing).
-pub const LIBRARY: [&str; 19] = [
+pub const LIBRARY: [&str; 21] = [
     "ContainerGrid",
+    "VolumeSlider",
+    "ColorPicker",
     "Button",
     "Label",
     "TextInput",
@@ -922,6 +964,50 @@ impl Pass<'_> {
                 if let Some(g) = g {
                     self.rect(rect, [40, 30, 20, 255], &f.tint);
                     self.rect((rect.0, rect.1, rect.2 * g.clamp(0.0, 1.0), rect.3), [230, 120, 20, 255], &f.tint);
+                }
+            }
+            // the slider of the game: one bar per value, growing from left to right, the bars up to the value in
+            // its "on" colour (`oncolor` of the style) and the others in its "off" colour
+            "VolumeSlider" => {
+                let g = fills.get(path).iter().find_map(|x| if let Fill::Gauge(g) = x { Some(*g) } else { None });
+                if let Some(g) = g {
+                    let num = |k: &str| match c.param(k) {
+                        Some(retro_data::layout::Param::Number(n)) => Some(*n),
+                        _ => None,
+                    };
+                    let count = match (num("min"), num("max")) {
+                        (Some(a), Some(b)) if b > a => (b - a) as usize + 1,
+                        _ => SLIDER_MARKERS,
+                    };
+                    let on = style.and_then(|s| rec.styles().color(s, "oncolor")).unwrap_or(0xFF_99_00);
+                    let off = style.and_then(|s| rec.styles().color(s, "offcolor")).unwrap_or(0xB4_AC_8D);
+                    let lit = (g.clamp(0.0, 1.0) * (count - 1) as f32).round() as usize;
+                    let step = rect.2 / count as f32;
+                    for i in 0..count {
+                        let bar = rect.3 * (0.3 + 0.7 * i as f32 / (count - 1).max(1) as f32);
+                        let color = rgba(if i <= lit { on } else { off }, 1.0);
+                        let at = (rect.0 + i as f32 * step, rect.1 + rect.3 - bar, (step - 1.0).max(1.0), bar);
+                        self.rect(at, color, &f.tint);
+                    }
+                }
+            }
+            // the colour square of the game: hues from left to right, paler downwards, and a strip of darkness at the
+            // right (the colour chosen, `Fill::Gauge` carrying none: a grey ramp)
+            "ColorPicker" => {
+                let cell = COLOR_CELL;
+                let (main_w, strip_x) = color_picker_parts(rect.2);
+                let mut v = 0.0;
+                while v < rect.3 {
+                    let mut u = 0.0;
+                    while u < main_w {
+                        let rgb = color_picker_hue(u / main_w, v / rect.3);
+                        self.rect((rect.0 + u, rect.1 + v, cell, cell), rgba(rgb, 1.0), &f.tint);
+                        u += cell;
+                    }
+                    let grey = (255.0 * (1.0 - v / rect.3)).round() as u32;
+                    let rgb = (grey << 16) | (grey << 8) | grey;
+                    self.rect((rect.0 + strip_x, rect.1 + v, COLOR_STRIP.0, cell), rgba(rgb, 1.0), &f.tint);
+                    v += cell;
                 }
             }
             "CircleChrono" => {

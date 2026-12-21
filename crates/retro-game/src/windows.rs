@@ -116,6 +116,8 @@ pub struct Window {
     pub recipe_filter: u8,
     /// Workbench: the ingredients (model, quantity) of each recipe row as last drawn, for the clicks.
     pub recipe_rows: std::cell::RefCell<Vec<Vec<(u32, u32)>>>,
+    /// Job viewer, options tab: the options (bits) and the least ingredients being set, before they are sent.
+    pub job_draft: Option<(u32, u32)>,
 }
 
 /// Whether a window with a pack template is drawn from it now. A trade is only from the pack once it is open: while
@@ -166,6 +168,7 @@ impl Window {
             input_focus: false,
             recipe_filter: u8::MAX,
             recipe_rows: Default::default(),
+            job_draft: None,
         };
         (w, ask)
     }
@@ -186,6 +189,12 @@ impl Window {
         // the recipe panel of the workbench (drawn beside the template): its filter boxes and its rows
         if let (Some(_), Event::Click { x, y }, Kind::Craft) = (layout, e, self.kind) {
             if let Some(out) = crate::character::recipe_panel_click(self, game, *x, *y) {
+                return Some(out);
+            }
+        }
+        // the job viewer drawn in the sheet: its tabs, the recipe filter and the options
+        if let (Some(_), Event::Click { x, y }, Kind::Jobs) = (layout, e, self.kind) {
+            if let Some(out) = crate::character::job_viewer_click(self, game, *x, *y) {
                 return Some(out);
             }
         }
@@ -292,6 +301,7 @@ impl Window {
                 Role::JobBox(n) if usize::from(n) < game.jobs.len() => {
                     self.kind = Kind::Jobs;
                     self.selected = Some(usize::from(n));
+                    self.job_draft = None;
                     WindowOutput::default()
                 }
                 _ => WindowOutput::default(),
@@ -377,7 +387,8 @@ impl Window {
                 }
                 if self.kind == Kind::Jobs {
                     let at = (origin.0 + crate::character::JOB_PANEL.0, origin.1 + crate::character::JOB_PANEL.1);
-                    crate::character::draw_job_viewer(c, rec, game, at, self.selected, 100);
+                    let rows = crate::character::draw_job_viewer(c, rec, game, at, self, 100);
+                    *self.recipe_rows.borrow_mut() = rows;
                 }
                 return;
             }
@@ -470,7 +481,12 @@ pub fn item_icon(rec: &mut Resources, model: u32, side: f32) -> Option<Piece> {
 
 /// Icon of a job (`interface/clips/jobs/<id>`), centered on (0, 0), fitted to `side`.
 pub fn job_icon(rec: &mut Resources, job: u32, side: f32) -> Option<Piece> {
-    let sheet = rec.sheet_at(&format!("interface/clips/jobs/{job}"))?;
+    fitted_art(rec, &format!("interface/clips/jobs/{job}"), side)
+}
+
+/// The art at `path` (animation `raiz`), shrunk to fit in `side` and centered on (0, 0).
+pub fn fitted_art(rec: &mut Resources, path: &str, side: f32) -> Option<Piece> {
+    let sheet = rec.sheet_at(path)?;
     let anim = rec.sheet(sheet).animations.iter().position(|a| a.name == "raiz").unwrap_or(0);
     let mut p = rec.piece(sheet, anim, 0)?;
     let (w, h) = rec.art_size(sheet, anim)?;

@@ -383,6 +383,11 @@ pub fn own_layout(t: Screen) -> ScreenLayout {
 }
 
 const LINE_HEIGHT: f32 = 18.0;
+/// The class symbol and the class description of the creation screen (paths of `UI_CreateCharacter`).
+const CREATION_SYMBOL: &str = "@109";
+const CREATION_DESCRIPTION: &str = "@113";
+/// Side of the class symbol in its loader.
+const CREATION_SYMBOL_SIDE: f32 = 46.0;
 
 /// Spell bar slot (1 to 10) under a screen point, if any (same boxes as the game panel draws).
 pub fn spell_slot_at(x: f32, y: f32) -> Option<u8> {
@@ -424,6 +429,9 @@ pub struct Ui {
     pub account: String,
     pub password: String,
     pub new_name: String,
+    /// The three colours chosen for the character being made (none: the colours of the class), and the one being set.
+    pub new_colors: [Color; 3],
+    pub color_slot: usize,
     pub chat: String,
     pub focus: Option<Role>,
     pub chat_focused: bool,
@@ -498,7 +506,18 @@ impl Ui {
             .as_deref()
             .map(|r| crate::shortcut_keys::KeyMap::from_lang(&r.lang.shortcuts, crate::menus::DEFAULT_KEYBOARD))
             .unwrap_or_default();
-        let breeds = breed_list(rec.as_deref());
+        let mut breeds = breed_list(rec.as_deref());
+        // with the class art of the pack, only the classes that have it (the game's twelve) are offered
+        if let Some(r) = rec.as_deref_mut() {
+            let with_art: Vec<(u16, String)> = breeds
+                .iter()
+                .filter(|b| r.sheet_at(&format!("ilustracoes/breeds/back/{}", b.0)).is_some())
+                .cloned()
+                .collect();
+            if !with_art.is_empty() {
+                breeds = with_art;
+            }
+        }
         let mut layouts = Vec::new();
         for (t, template, roles) in [
             (Screen::Input, LOGIN_TEMPLATE, &[Role::Account, Role::Password, Role::Enter][..]),
@@ -569,6 +588,8 @@ impl Ui {
             account: String::new(),
             password: String::new(),
             new_name: String::new(),
+            new_colors: [Color::NONE; 3],
+            color_slot: 0,
             chat: String::new(),
             focus: Some(Role::Account),
             chat_focused: false,
@@ -1133,6 +1154,17 @@ impl Ui {
 
     fn click_timed(&mut self, x: f32, y: f32, at_ms: u64) -> Vec<Request> {
         let l = self.layout(self.screen);
+        // the class carousel of the creation drawn from the pack: arrows, portraits and gender buttons
+        if self.screen == Screen::Creation && l.template.is_some() {
+            if let Some((breed, gender)) = crate::creation_ui::click(&self.breeds, self.breed, self.gender, x, y) {
+                self.breed = breed;
+                self.gender = gender;
+                return vec![];
+            }
+            if crate::creation_ui::color_click(&mut self.new_colors, &mut self.color_slot, x, y) {
+                return vec![];
+            }
+        }
         // the topmost widget under the point (template widgets come in depth order)
         for (p, c) in l.widgets.iter().rev() {
             if !c.contains(x, y) {
@@ -1274,7 +1306,7 @@ impl Ui {
                     name: self.new_name.trim().to_owned(),
                     breed: BreedId(self.breed),
                     gender: self.gender,
-                    colors: [Color::NONE; 3],
+                    colors: self.new_colors,
                 })]
             }
             (Screen::Nickname, Role::Enter) => {
@@ -1500,14 +1532,19 @@ impl Ui {
         };
         if self.screen != Screen::Game {
             let l = self.layout(self.screen);
-            let drawn = match (l.template, rec) {
+            let (drawn, carousel) = match (l.template, rec) {
                 (Some((name, origin)), Some(r)) => {
                     let fills = self.login_fills(&l, r);
-                    template::draw(&mut c, r, name, origin, &fills, 0).is_some()
+                    let drawn = template::draw(&mut c, r, name, origin, &fills, 0).is_some();
+                    // the classes of the creation turn in the carousel of the original, not in a list
+                    let carousel = drawn
+                        && self.screen == Screen::Creation
+                        && crate::creation_ui::draw(&mut c, r, &self.breeds, self.breed, self.gender, &self.new_colors);
+                    (drawn, carousel)
                 }
-                _ => false,
+                _ => (false, false),
             };
-            self.reserve_screen(&mut c, &l, drawn);
+            self.reserve_screen(&mut c, &l, drawn, carousel);
         }
         if let Some(a) = &self.notice {
             text(&mut c, 20.0, HEIGHT as f32 - 20.0, a, [255, 200, 120, 255], 20);
@@ -1520,6 +1557,8 @@ impl Ui {
         let mut f = Fills::default();
         l.fixed_fills(&mut f);
         let mut also_hidden: Vec<String> = Vec::new();
+        // fills by template path, set after the role fills
+        let mut extra: Vec<(&str, Fill)> = Vec::new();
         let mut set = |r: Role, x: Fill| {
             for (_, p) in l.paths.iter().filter(|(role, _)| *role == r) {
                 f.set(p, x.clone());
@@ -1616,11 +1655,21 @@ impl Ui {
                 if self.screen == Screen::Creation {
                     if let Some(b) = rec.lang.breeds.get(&u32::from(self.breed)) {
                         set(Role::SlotName(0), Fill::Text(b.long_name.clone()));
+                        // the short description of the class under its name, and its symbol beside it
+                        extra.push((CREATION_DESCRIPTION, Fill::Text(b.short_description.clone())));
+                        for (i, p) in crate::creation_ui::COLOR_BUTTONS.iter().enumerate() {
+                            extra.push((p, if i == self.color_slot { Fill::Pressed } else { Fill::Released }));
+                        }
+                    }
+                    let symbol = format!("ilustracoes/symbols/{}", self.breed);
+                    if let Some(p) = crate::windows::fitted_art(rec, &symbol, CREATION_SYMBOL_SIDE) {
+                        extra.push((CREATION_SYMBOL, Fill::Pieces(vec![p])));
                     }
                     // the figure of a breed: ten times its number, plus one for the female one
                     let sprite = u32::from(self.breed) * 10 + u32::from(self.gender == Gender::Female);
-                    let none = [retro_protocol::ids::Color::NONE; 3];
-                    if let Some(mut p) = crate::windows::sprite_standing(rec, sprite, &none, ui_roles::PEDESTAL_SCALE) {
+                    let colors = self.new_colors;
+                    if let Some(mut p) = crate::windows::sprite_standing(rec, sprite, &colors, ui_roles::PEDESTAL_SCALE)
+                    {
                         // the viewer centers its content: the feet go a little below the center of the box
                         p.y += 32.0;
                         set(Role::SlotPicture(0), Fill::Pieces(vec![p]));
@@ -1641,11 +1690,14 @@ impl Ui {
         for p in &also_hidden {
             f.set(p, Fill::Hidden);
         }
+        for (p, x) in extra {
+            f.set(p, x);
+        }
         f
     }
 
     /// The reserve: plain panels (all of them without a template; only what the template lacks with one).
-    fn reserve_screen(&self, c: &mut Scene, l: &ScreenLayout, template_drawn: bool) {
+    fn reserve_screen(&self, c: &mut Scene, l: &ScreenLayout, template_drawn: bool, carousel: bool) {
         let ui = |depth| DrawOrder { layer: layer::UI, depth };
         let text = |c: &mut Scene, x: f32, y: f32, t: &str, color: [u8; 4], p: i64| {
             c.push(ui(p), Drawing::Text { x, y, text: t.to_owned(), color, scale: 1 })
@@ -1673,6 +1725,9 @@ impl Ui {
             if !matches!(p, Role::Account | Role::Password | Role::Name | Role::Enter | Role::Create | Role::Back)
                 && !matches!(p, Role::List | Role::Breeds)
             {
+                continue;
+            }
+            if carousel && *p == Role::Breeds {
                 continue;
             }
             let focus = self.focus == Some(*p);

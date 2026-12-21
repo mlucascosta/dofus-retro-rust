@@ -20,6 +20,7 @@ pub mod client_store;
 pub mod compositor;
 pub mod conquest;
 pub mod craft_panel;
+pub mod creation_ui;
 pub mod dialog;
 pub mod dialog_panel;
 pub mod effects;

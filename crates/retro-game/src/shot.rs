@@ -118,6 +118,13 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         })
         .collect();
     ui.queue = Some((3, 12));
+    // the creation with two colours chosen and the third being set
+    ui.new_colors = [
+        retro_protocol::ids::Color(Some(0xD0_40_20)),
+        retro_protocol::ids::Color(Some(0x30_60_C0)),
+        retro_protocol::ids::Color::NONE,
+    ];
+    ui.color_slot = 2;
     for (screen, file) in [
         (Screen::Servers, "screen-servers.png"),
         (Screen::Creation, "screen-creation.png"),
@@ -294,6 +301,13 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         game.apply(&S::JobProgress(progress.collect()));
         ui.toggle(crate::windows::Kind::Jobs, &mut game);
         others.push(("oficios.png".to_owned(), draw(&ui, &game, rec)));
+        // its recipes tab and its options tab
+        for (tab, frame) in [(1u8, "oficios-receitas.png"), (2, "oficios-opcoes.png")] {
+            if let Some(w) = ui.window.as_mut() {
+                w.tab = tab;
+            }
+            others.push((frame.to_owned(), draw(&ui, &game, rec)));
+        }
         ui.window = None;
         game.jobs.clear();
     }

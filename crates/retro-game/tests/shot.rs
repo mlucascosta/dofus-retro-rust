@@ -48,6 +48,8 @@ fn map_and_fight_frames() {
             "group.png",
             "amigos.png",
             "oficios.png",
+            "oficios-receitas.png",
+            "oficios-opcoes.png",
             "missoes.png",
             "dialogo.png",
             "nivel.png",
