@@ -60,13 +60,13 @@ The fight tests check that:
 
 ## 4. Effect 950 (put state)
 
-The third value of the effect line (`terceiro` of the spell, see spec 46) is the state number. If it is -1, nothing
+The third value of the effect line (`third` of the spell, see spec 46) is the state number. If it is -1, nothing
 happens.
 
 For each target of the effect:
 
 1. The state is put with the line's turns (§2). With 0 turns, the table stores nothing.
-2. The game sends the state packet to the fight: `GA950;<lançador>;<alvo>,<estado>,1`, in all cases, even with
+2. The game sends the state packet to the fight: `GA950;<caster>;<target>,<state>,1`, in all cases, even with
    0 turns.
 3. Only when the line's turns are greater than 0 does the effect also become a 950 buff on the target, with the same
    turns. This buff removes the state when it ends (§5). With negative turns, the state has no buff and lasts the
@@ -81,7 +81,7 @@ The branch of 950 for states 31 to 34, and spell 686 (which removes the hidden s
 ## 5. End of the 950 buff (expiry)
 
 When a fighter's 950 buff ends (the counter reaches 0 at the end of the fighter's turn), or when the buff's caster
-has already died, the game removes the fighter's state and sends `GA950;<lançador>;<lançador>,<estado>,0`.
+has already died, the game removes the fighter's state and sends `GA950;<caster>;<caster>,<state>,0`.
 
 The packet goes out at the end of the turn, outside an action sequence (the `GA` has no sequence number). The packet
 puts the caster's id in both fields (actor and target), and not the id of the fighter who lost the state. The server
@@ -92,7 +92,7 @@ keeps this format because it is what the game sends. It is not yet checked again
 The state number is the third value of the line. For each target:
 
 1. If the target does not have the state, nothing happens (no packet).
-2. If it has the state, the state leaves, and the game sends `GA950;<lançador>;<alvo>,<estado>,0`.
+2. If it has the state, the state leaves, and the game sends `GA950;<caster>;<target>,<state>,0`.
 3. After the state leaves, the game removes from the target's buffs all the 950 buffs, not only those of the removed
    state. The game does this with a 1-second delay; the server does it at once, because the turn model has no clock.
    The 950 buffs of other states also leave, and those states are left without a buff (they last until a 951). This
@@ -180,20 +180,19 @@ Checked by tests (fight, push and pull):
 
 ## 11. Swapping places, teleport and carry states (what the reference code checks)
 
-This section records what the reference code checks. None of these checks is ported yet: the server has no swap of
-places (effect 8), and its teleport (effect 4) has no carry link. When the swap is ported, these are the points to
-check, in order:
+This section records what the reference code checks, in order. The server ports most of them: the swap (effect 8) in
+§17 and §27, and the teleport link in §25. Each item says where it is ported or left out:
 
 1. Swap (effect 8): the game does not swap if the target has state 3 (carries) or state 8 (is carried). This is a
    state check on the target; the caster's state is not read.
 2. Swap: the game also does not swap if the caster or the target is linked by a carry (whoever carries, whoever is
-   carried). This link is not a state: effect 50 (carry) sets it. Not ported.
+   carried). This link is not a state: effect 50 (carry) sets it. Ported in §27, rule 4.
 3. Swap by spells 438 (swap with an ally, same team only), 445 (swap with an enemy, other team only) and 449
    (deviation): the game does not swap if the target is rooted (6). In the other effect-8 spells, the rooted state does
    not prevent the swap.
 4. Teleport (effect 4): the reference code reads no state for the teleport. It refuses only when the caster is linked
-   by a carry (carrying or carried), and when the effect's turn is greater than 1. Because the carry link is not
-   ported, the server's teleport does not refuse for carry; see §24 and §25.
+   by a carry (carrying or carried), and when the effect's turn is greater than 1. The server also refuses the teleport
+   for the carry link (§25, rule 5); the turn check is outside this part (§26, item 4).
 5. Pesanteur (7): the reference code defines the constant, but no check reads it. State 7 stays only stored (§1).
 
 ## 12. States on entry into a fight in progress
@@ -202,7 +201,7 @@ In the reference code, a character who returns to a fight in progress (reconnect
 character, the list of states of each fighter in the fight. The order is by team: first team 1 (monsters), then team 0
 (characters), and within each team the order of the list. For each state a fighter has, the packet goes out with
 action number 7, the caster equal to the fighter itself, the target equal to the fighter, and the state with `,1`:
-`GA7;950;<lutador>;<lutador>,<estado>,1`.
+`GA7;950;<fighter>;<fighter>,<state>,1`.
 
 The server has the same packet in the helper `Fight::resent_states`, which returns the messages only to the character
 who enters. The helper is not called yet: the server refuses any entry into an already started fight
@@ -224,10 +223,10 @@ are not drawn.
 
 A tackle sends, in this order, three packets, and does not send `GA;0`:
 
-1. `GA;104;<lutador>;` (the tackle message);
-2. `GA;129;<lutador>;<lutador>,-<PM>`, with the fighter's PM (zero if it was negative); then the fighter's PM goes to
+1. `GA;104;<fighter>;` (the tackle message);
+2. `GA;129;<fighter>;<fighter>,-<PM>`, with the fighter's PM (zero if it was negative); then the fighter's PM goes to
    zero;
-3. `GA;102;<lutador>;<lutador>,-<perda>`, with the AP loss. The loss is the current AP times the chance, divided by 100
+3. `GA;102;<fighter>;<fighter>,-<perda>`, with the AP loss. The loss is the current AP times the chance, divided by 100
    with the integer division that truncates toward zero, and taken unsigned. The fighter's AP drops by that loss, with no
    floor at zero.
 
@@ -261,7 +260,7 @@ Not ported:
 1. Stop midway along the path next to an enemy. The game stops the path on the cell where an enemy stands next to it,
    without a draw. Doubts from the reading: (a) a cut in the middle of a segment returns a negative number of steps, and
    per the code the fighter's MP goes up with it; it is not known whether the game does this; (b) the neighbor check
-   refuses the stop when all four neighbors are enemies (the game returns "sem inimigo" in that case). When this is
+   refuses the stop when all four neighbors are enemies (the game returns "sem inimigo" ("no enemy") in that case). When this is
    ported, the stop is the cut of the path, not the refusal.
 2. Tackling of monsters: the monster's walk uses the same check; see §21.
 3. The challenges: the game calls the fighter's challenges after a tackle that happens. The server does not have that part
@@ -296,16 +295,15 @@ not read in any case.
 When there is no refusal, the cells swap: the target goes to the caster's cell, and the caster goes to the target's cell.
 Two packets go out, in this order, both in the teleport form (`GA;4`), with no action number:
 
-1. `GA;4;<lançador>;<alvo>,<casa antiga do lançador>`;
-2. `GA;4;<lançador>;<lançador>,<casa antiga do alvo>`.
+1. `GA;4;<caster>;<target>,<old caster cell>`;
+2. `GA;4;<caster>;<caster>,<old target cell>`.
 
 If the target is the caster itself, both cells are the same: the two packets go out, and nothing changes place.
 
 Not ported:
 
 - the traps the swap triggers: the server has no traps (what the game does with them is to be defined);
-- the carry link between the caster and the target. The game also refuses the swap when one of them is linked by a carry;
-  effect 50 sets the link (§11 item 2, §24). The server applies that refusal in §27.
+- the swap refusal by the carry link is not here: it is ported in §27 (rule 4), with the link of effect 50 (§11 item 2, §24).
 
 Checked by tests (fight):
 
@@ -328,11 +326,11 @@ Checked by tests (fight):
    ported, the stop is the cut of the path, not the refusal.
 3. Tackling of monsters: the reference code uses the same check when a monster walks. Not ported here: monster movement
    follows another path on the server (spec 44).
-4. A carried fighter (state 8) that walks: the code does not spare it from tackling, although §11 says the opposite. The
+4. A carried fighter (state 8) that walks: the code does not spare it from tackling, although §10 says the opposite. The
    port follows the code. Not checked against a real client.
 5. Challenges: the game calls the fighter's challenges after a tackle. Not ported; the server does not have that part of
    the challenges.
-6. Traps and the carry link in the swap (§17): not ported.
+6. Traps in the swap (§17): not ported. The carry link in the swap is ported (§27, rule 4).
 7. Negative AP: with negative agility the loss can exceed the AP. Ported without a floor at zero, as the game does;
    whether the client shows negative AP is not checked.
 
@@ -344,7 +342,7 @@ carry states (3 and 8) do not change because of it.
 
 **Tests of this section (in `crates/game-server/src/fight/`):**
 
-- effect 150 with turns puts the buff on the target, and the packet goes out with `turnos-1`; the fighter becomes hidden;
+- effect 150 with turns puts the buff on the target, and the packet goes out with `turns-1`; the fighter becomes hidden;
 - effect 150 on an already hidden target sends no packet and does not put a second buff;
 - effect 150 on a held target sends no packet and does not put the buff; whoever carries still receives the spell on
   themselves;
@@ -372,7 +370,7 @@ not drawn (the rooted fighter, the rooted or carried neighbor).
 When there is a tackle, what goes out is the same as in §16: `GA;104`, `GA;129` (the monster's MP goes to zero), and
 `GA;102` (the AP loss from the chance). No `GA;0` and no movement packet go out. The monster does not walk.
 
-For the AI, the cut movement counts as a refused movement: the routine that asked for the path receives "não andou".
+For the AI, the cut movement counts as a refused movement: the routine that asked for the path receives "não andou" ("did not walk").
 Therefore:
 
 - the monster's MP stays at zero, and its movement routines check the MP before building the path (as the game does).
@@ -467,11 +465,11 @@ these details, so the rule comes only from the code.
    spend is normal. This applies both to the fighter that walks on its turn and to the monster that walks by the AI.
 2. **Carried one walks.** The link is cut when the step is accepted. It is not cut when the path is refused (MP that does
    not reach, invalid cell), nor when the tackle cuts the step. Packets, in this order: the path (`GA<n>;1`), then
-   `GA;950;<carregador>;<carregador>,3,0`, then `GA;950;<carregado>;<carregado>,8,0`, and last the MP (`GA;129`). The
+   `GA;950;<carrier>;<carrier>,3,0`, then `GA;950;<carried>;<carried>,8,0`, and last the MP (`GA;129`). The
    carried one walks as usual, from the carrier's cell.
 3. **Carrier dies from damage.** When the damage brings the carrier's life to 0, the carried one loses state 8 and the
-   link, and stays on the cell where the carrier fell. Packets: `GA<n>;950;<carregado>;<carregado>,8,0`, and then
-   `GA<n>;950;<carregador>;<carregador>,3,0`. The game releases only if the carrier still has state 3. A carrier that has
+   link, and stays on the cell where the carrier fell. Packets: `GA<n>;950;<carried>;<carried>,8,0`, and then
+   `GA<n>;950;<carrier>;<carrier>,3,0`. The game releases only if the carrier still has state 3. A carrier that has
    lost the state (951, §24 rule 4) releases nobody, and the link stays.
 4. **Carried one dies.** The game does nothing: no packet and no undoing of the link. Not ported as a rule of its own
    (see §26).
@@ -574,5 +572,5 @@ enemy search by cell (`Fight::enemy_fighter_around`) and the other AI cell searc
 3. A caster as the first fighter of its own cell (§26, item 2).
 4. A carried one that is dead (§25, rule 4): the code does not undo the link. The carrier stays linked to a dead one, and
    the dead one is released on the cell when the carrier dies. It is not clear enough to port.
-5. A carried one as the target of a push or pull does not happen on the server, because the zone target and the cell
+5. A carried one as the target of a push or pull cannot happen on the server, because the zone target and the cell
    target skip the carried one. There is no rule to port.
