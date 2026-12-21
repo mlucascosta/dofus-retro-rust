@@ -1,11 +1,10 @@
 # 54 — Houses and chests
 
 Scope: the houses in the world (door, inside map, price), buying and selling, the door code, entering and leaving, the guild
-house and its rights, and the chests inside the houses (open with a code, put in and take out items and kamas). This file
-grows by rounds; each round has its own section. Game rules; where something is not clear, it stays out and goes into the list of
+house and its rights, and the chests inside the houses (open with a code, put in and take out items and kamas). Game rules; where something is not clear, it stays out and goes into the list of
 pending items of the section.
 
-**Status: rules not yet proven against the real server running.**
+**Status: rules not yet checked against the real server.**
 
 ## 1. Houses: table, owner, buy, sell, code, enter
 
@@ -40,7 +39,7 @@ through the panel (`GA507<habilidade>`) and apply to the house the character is 
 ### 1.4 Entering
 
 Skill 84. If the inside map does not exist, or the inside cell is not walkable, the house is broken and nothing happens (the
-game sends a text; the text is not clear, see pending items). Built: `Im1118` and nothing else. After that the character
+game sends a text; the text is not clear, see pending items). Only `Im1118` is sent. After that the character
 starts to "be in the house" of this door (the game keeps the house, even when the entry did not work), and the house tries to receive it:
 
 1. In a fight or busy (dialogue, shop, bank, exchange, workshop, stable, zaap list, code window): nothing else.
@@ -110,7 +109,7 @@ to the door's map and cell, and receives `Im018;<nome do dono>`. Whoever is not 
 1. The text the game sends when the house is broken (inside map missing or cell that does not walk) is not clear: nothing
    is sent.
 2. The owner's name in the notice is the account's nickname; the game server here only knows the account name and uses that.
-3. The game does not check a price of 0 on purchase; here we refuse (see 1.6). The author decides.
+3. The game does not check a price of 0 on purchase; here it is refused (see 1.6). Open: whether to follow the game.
 4. Teleports to one's own house by item (item actions "go home") stay with the return of the items.
 5. Community divergences (1.1): tax on sale and abandoned house.
 
@@ -187,13 +186,13 @@ in the table: nothing. The chest opened this way uses the same object and kamas 
 
 ### 2.8 Pending items of this section
 
-1. A visitor without a guild cannot open the chest with the code (the code goes to the door). The game seems not to have
-   wanted this; the author decides whether the code starts to apply to the chest.
+1. A visitor without a guild cannot open the chest with the code (the code goes to the door). The game seems not to intend
+   this; open: whether the code applies to the chest.
 2. The game, when the house the character is in is its own and the chest belongs to another owner, compares the character's number with the account's;
    here only the rule of 2.4 applies (the house's owner becomes the chest's owner when opening it).
 3. The texts of the full chest and of the guild-only chest are not clear; they go as simple notices.
 4. The chest created by itself only on a house's inside map (2.3) and the items with a recorded owner (2.6) are handled here, not by the game.
-5. Skill 153 (trash bin) opens a chest: done on 18/12 (§2.9).
+5. Skill 153 (trash bin) opens a chest (§2.9).
 
 ## 3. Guild houses: putting in the guild, rights, list and teleport
 
@@ -233,8 +232,8 @@ ends (the last member left), all its houses leave the guild.
 
 ### 3.6 Pending items of this section
 
-1. The game lets any guild member in a house put the house in the guild and change the rights; here only the owner. The author decides.
-2. The list (3.3) now brings the coordinate of the house's inside map when a zaap knows it (18/12); without a zaap it is empty. The owner's nickname is the account name, which is the nickname here.
+1. The game lets any guild member in a house put the house in the guild and change the rights; here only the owner. Open.
+2. The list (3.3) brings the coordinate of the house's inside map when a zaap knows it; without a zaap it is empty. The owner's nickname is the account name, which is the nickname here.
 3. The rest right (256) stays stored and does nothing, as in the game.
 4. When the guild loses members and falls below 10, the house only leaves it when someone sees the door's map (1.8), as in the game.
 5. The game, when a member leaves, releases their house if the guild has any house; here it releases their house when it is the guild's.
