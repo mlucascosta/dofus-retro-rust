@@ -64,7 +64,7 @@ when marked `aleatorio`.
 
 ## 6. Logical scene and 2D translation
 
-There are two levels (C23, done on 19/11/2026):
+There are two levels (C23):
 
 1. **Logical scene** (`retro_game::logical::LogicalScene`), assembled by the core (`GameState::logical_scene`), **without
    pixels**: the map (number and seed of the randomly drawn initial frames), the instant, the highlighted cells (requested path,

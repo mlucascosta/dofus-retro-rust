@@ -1,6 +1,6 @@
 # 00 — Glossary: specification terms ↔ code names
 
-Author's rule (19/11/2026): player-facing texts in Brazilian Portuguese; the Rust code (crates, modules,
+Rule: player-facing texts in Brazilian Portuguese; the Rust code (crates, modules,
 files, types, functions, fields, variables, constants, features, tests, command-line options and comments) in English,
 following the ecosystem standard. The specifications are written in English and cite the code names; the left column of each table keeps the Portuguese term used in the original specifications.
 This table links the two. The names of the formats and the keys of the data pack files (`folha-2`, `sons-1`,
