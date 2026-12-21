@@ -304,6 +304,8 @@ pub const GAME: ScreenTemplate = ScreenTemplate {
         (Role::OpenMap, "_btnMap"),
         (Role::OpenFriends, "_btnFriends"),
         (Role::OpenGuild, "_btnGuild"),
+        (Role::OpenPvp, "_btnPvP"),
+        (Role::OpenMount, "_btnMount"),
         (Role::Shortcut(1), "_msShortcuts/_ctr1"),
         (Role::Shortcut(2), "_msShortcuts/_ctr2"),
         (Role::Shortcut(3), "_msShortcuts/_ctr3"),
@@ -320,8 +322,8 @@ pub const GAME: ScreenTemplate = ScreenTemplate {
         (Role::Shortcut(14), "_msShortcuts/_ctr14"),
         (Role::Weapon, "_msShortcuts/_ctrCC"),
     ],
-    // outside special servers and events; the PvP and mount buttons come with the character level (not done)
-    hidden: &["_btnFights", "_btnTemporis", "_btnPvP", "_btnMount", "_cChat/_sSmileys", "_cChat/_btnHelpForPanel"],
+    // outside special servers and events
+    hidden: &["_btnFights", "_btnTemporis", "_cChat/_sSmileys", "_cChat/_btnHelpForPanel"],
     labels: &[],
     rows: None,
 };

@@ -145,6 +145,10 @@ pub enum Role {
     OpenMap,
     OpenFriends,
     OpenGuild,
+    /// The alignment and conquest screen (the crossed swords of the bar).
+    OpenPvp,
+    /// The mount of the character (the last button of the bar).
+    OpenMount,
     // game windows drawn from the pack
     /// The close button of a window.
     CloseWindow,
@@ -929,6 +933,10 @@ impl Ui {
     /// Opens the screen, or closes it when it is open: the same call a click on its button makes.
     pub fn toggle_target(&mut self, target: crate::shortcut_keys::Target, game: &mut GameState) -> Vec<Request> {
         use crate::shortcut_keys::Target as T;
+        // the explorer covers the screen: another screen opening closes it, or it would open behind it
+        if !matches!(target, T::Window(crate::windows::Kind::WorldMap) | T::Travel(crate::travel_ui::Screen::Map)) {
+            self.travel.close(crate::travel_ui::Screen::Map);
+        }
         match target {
             T::Window(k) => self.toggle(k, game),
             T::Menu(k) => {
@@ -1114,6 +1122,13 @@ impl Ui {
             Some(Role::OpenMap) => return self.toggle(crate::windows::Kind::WorldMap, game),
             Some(Role::OpenFriends) => return self.toggle(crate::windows::Kind::Friends, game),
             Some(Role::OpenGuild) => return self.toggle(crate::windows::Kind::Guild, game),
+            Some(Role::OpenPvp) => {
+                return self
+                    .toggle_target(crate::shortcut_keys::Target::Results(crate::result_ui::Screen::Conquest), game);
+            }
+            Some(Role::OpenMount) => {
+                return self.toggle_target(crate::shortcut_keys::Target::Panel(crate::window_ui::Screen::Mount), game);
+            }
             Some(Role::ChatInput) | Some(Role::ChatLog) => {
                 self.chat_focused = true;
                 return vec![];
@@ -1137,6 +1152,10 @@ impl Ui {
 
     /// Opens a game window, or closes it when it is the open one.
     pub fn toggle(&mut self, k: crate::windows::Kind, game: &mut GameState) -> Vec<Request> {
+        // the explorer covers the screen: another window opening closes it, or it would open behind it
+        if k != crate::windows::Kind::WorldMap {
+            self.travel.close(crate::travel_ui::Screen::Map);
+        }
         // the explorer and the emotes have a mold in the pack: they open there, not in the reserve panel
         match k {
             crate::windows::Kind::WorldMap if self.travel.place(crate::travel_ui::Screen::Map).is_some() => {

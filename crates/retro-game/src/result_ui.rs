@@ -182,7 +182,8 @@ fn specs() -> Vec<Spec<Screen>> {
                 part("wings_on", "@16"),
                 part("wings_off", "@21"),
             ],
-            hidden: vec![],
+            // the placer of the tab contents (an untinted rectangle the reference keeps out of sight)
+            hidden: vec!["@28".to_owned()],
         },
     ]
 }

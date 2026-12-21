@@ -433,3 +433,29 @@ fn servers_are_chosen_by_the_card_box() {
     assert_eq!(r, vec![Request::Send(C::SelectServer(ServerId(601)))]);
     let _ = std::fs::remove_dir_all(&p);
 }
+
+#[test]
+fn bar_buttons_close_the_explorer_so_their_window_shows() {
+    // the explorer covers the screen: a bar button pressed while it is open closes it, so its window shows
+    let (p, mut rec) = pack("bar-explorer");
+    let mut game = GameState::new(1);
+    let mut ui = Ui::new(Some(&mut rec));
+    ui.screen = Screen::Game;
+    let l = ui.layout(Screen::Game);
+    let click = |ui: &mut Ui, game: &mut GameState, r: Role| {
+        let w = l.widget(r).unwrap_or_else(|| panic!("{r:?} bound"));
+        ui.event(Event::Click { x: w.x + w.w / 2.0, y: w.y + w.h / 2.0 }, game);
+    };
+    for (r, k) in [
+        (Role::OpenQuests, retro_game::windows::Kind::Quests),
+        (Role::OpenFriends, retro_game::windows::Kind::Friends),
+        (Role::OpenGuild, retro_game::windows::Kind::Guild),
+    ] {
+        ui.window = None;
+        click(&mut ui, &mut game, Role::OpenMap);
+        click(&mut ui, &mut game, r);
+        assert!(ui.window_is(k), "{r:?} opens its window");
+        assert!(!ui.travel.is_open(retro_game::travel_ui::Screen::Map), "{r:?} closes the explorer");
+    }
+    let _ = std::fs::remove_dir_all(&p);
+}
