@@ -16,14 +16,14 @@ model only keeps the range. The server adds to the character the object's effect
 
 **Effects that give a characteristic** (id in hexadecimal in the text, in decimal here): life 110, AP 111, critical 115,
 range 117, strength 118, agility 119, luck 123, wisdom 124, vitality 125, intelligence 126, MP 128, initiative 174,
-prospecting 176. Each entry of the text is `id#a#b#c#dado`. The value is the fourth field when it is not zero, otherwise
+prospecting 176. Each entry of the text is `id#a#b#c#dice`. The value is the fourth field when it is not zero, otherwise
 the second. Other effects (damage, weapons, weapon data, texts) do not change the sheet.
 
 **Positions**: 0 amulet, 1 weapon, 2 and 4 rings, 3 belt, 5 boots, 6 hat, 7 cloak, 8 pet, 9 to 14 dofus, 15 shield,
 16 mount. Positions 35 to 48 are the item bar (consumables); what is in them does not add characteristics. Each item type
 accepts certain positions (weapon and tool: 1; ring: 2 or 4; dofus: 9 to 14; and so on).
 
-## 2. Equipping rules (`OM<objeto>|<posição>`)
+## 2. Equipping rules (`OM<object>|<position>`)
 
 The game checks in this order; the first check that fails ends it:
 
@@ -32,7 +32,7 @@ The game checks in this order; the first check that fails ends it:
    trade allow nothing.
 2. The position must be one the type accepts (or `-1`, to remove). If not, nothing happens and there is no answer.
 3. **Conditions**: the model's conditions text must be true for the character (§3). If it is not, the game warns with the
-   message `Im119|44;<modelo>` and changes nothing. The game also checks this when removing (position `-1`). The conditions
+   message `Im119|44;<model>` and changes nothing. The game also checks this when removing (position `-1`). The conditions
    text of an item the character already wears may have stopped being true; removing such an item is refused in the same
    way (§6, item 2).
 4. **Two hands**: with a shield worn, a two-handed weapon is not equipped; with a two-handed weapon worn, a shield is not
@@ -69,10 +69,10 @@ Variables an item uses (the ones this step knows):
 | `Ps`, `Pa`, `PP` | alignment, alignment level, grade (the server does not keep them: 0) |
 | `CS CV CW CC CA CI` | total characteristic (base + items): strength, vitality, wisdom, luck, agility, intelligence |
 | `Cs Cv Cw Cc Ca Ci` | base characteristic (the server does not keep the base: 0) |
-| `PO` | `PO=<modelo>`: the character has the model in the bag or worn; `PO!<modelo>`: does not have it |
-| `Pj` | `Pj=<ofício>`: the character has the trade |
-| `JL` | `JL<ofício>` compared with `<` or `>`: the trade's level on the character; 0 when it does not know the trade |
-| `Qa`, `QE`, `QT` | `==<missão>` or `!=<missão>`; quest state (never had it, in progress, completed); the exact table is in spec 41 §26 |
+| `PO` | `PO=<model>`: the character has the model in the bag or worn; `PO!<model>`: does not have it |
+| `Pj` | `Pj=<craft>`: the character has the trade |
+| `JL` | `JL<craft>` compared with `<` or `>`: the trade's level on the character; 0 when it does not know the trade |
+| `Qa`, `QE`, `QT` | `==<quest>` or `!=<quest>`; quest state (never had it, in progress, completed); the exact table is in spec 41 §26 |
 
 A variable the server does not know leaves the condition as not satisfied. The variables `PB` (subarea), `SI` (map), `PJ`,
 `PN`, `JOB`, `RA`, `RO`, `PX`, `PR`, `PW`, `CM`, `MA`, `Mph`, `Ti` and `Ce` are pending (§6, item 1). `PO` with `&` or `|`
@@ -80,8 +80,8 @@ follows the same comparison rule: has = the number equal to itself.
 
 ## 4. Sets (panoplies)
 
-A set has a number, a list of models, and a list of bonuses. The bonus is a text `grupo;grupo;...`, where each group is
-`efeito:valor,efeito:valor` (effect in decimal, the same id as in §1). The first group applies for 2 worn pieces, the
+A set has a number, a list of models, and a list of bonuses. The bonus is a text `group;group;...`, where each group is
+`effect:value,effect:value` (effect in decimal, the same id as in §1). The first group applies for 2 worn pieces, the
 second for 3, and so on. With 1 piece, the bonus is empty. More pieces than groups give an empty bonus.
 
 The game counts the set's pieces worn and adds the bonus once per set, together with the objects' characteristics: it
@@ -111,10 +111,10 @@ The importer writes both files (`--only items`). The repository keeps only the f
 
 ## 7. Set window (`OS`)
 
-The game sends `OS` to the client for each set whose pieces change. The form is `OS+<conjunto>|<modelos vestidos>|<bônus>`
-when there is at least one worn piece, or `OS-<conjunto>` when none is left. The worn models are those of the set, in the
+The game sends `OS` to the client for each set whose pieces change. The form is `OS+<set>|<worn models>|<bonus>`
+when there is at least one worn piece, or `OS-<set>` when none is left. The worn models are those of the set, in the
 order the set lists them, separated by `;`, and only the ones the character has worn (a position other than the bag). The
-bonus is that of the number of worn pieces (§4). Each effect is written `efeito#valor#0#0`, with effect and value in
+bonus is that of the number of worn pieces (§4). Each effect is written `effect#value#0#0`, with effect and value in
 hexadecimal, separated by a comma. With only one piece (or more pieces than groups), the bonus is empty, and the packet
 ends in `|`. A negative value comes out in 32-bit two's complement (`fffffffd` for -3). Repeated effects in the same group
 add up.
@@ -151,27 +151,27 @@ wrap-around; a negative result becomes 0. For the rune of weight `P` and bonus `
 - Original effect: the object's model line with the rune's characteristic (`id#a#b#c#XdY+Z`, minimum `X+Z`, maximum
   `X*Y+Z`). Without it, the case is exotic (minimum 0, maximum 1). Current `j`: the object's value in that characteristic,
   0 if it has none.
-- `PWRrune = P/B`; `PWRatual = j*PWRrune`; `PWRmax = máx*PWRrune`.
+- `PWRrune = P/B`; `PWRatual = j*PWRrune`; `PWRmax = max*PWRrune`.
 - `PWRGmin` and `PWRGmax`: the sum, over the original effects that have a base rune, of the base rune's weight times the
   minimum and the maximum. `PWRGatual`: the sum, over the object's current characteristics (minus 985, 987 and 988) that
   have a base rune, of the base weight times the value. `PWRexotico`: the sum, over the current characteristics that do not
   exist in the original, of the same (weight 1 if there is no base rune).
-- `EstadoJet = 0` if max − min <= 0; otherwise `(((j+B)-mín)*100)/(máx-mín)` in integer division; minimum 60.
-  `EstadoObjeto = 0` if `PWRGmax-PWRGmin <= 0`; otherwise `ceil((PWRGatual-PWRGmin)*100/(PWRGmax-PWRGmin))`; minimum 15.
-  The game's factor for `j/máx` is an integer division of `short`; it is 1 only when `j >= máx`. When the original effect of
+- `StateJet = 0` if max − min <= 0; otherwise `(((j+B)-min)*100)/(max-min)` in integer division; minimum 60.
+  `StateObject = 0` if `PWRGmax-PWRGmin <= 0`; otherwise `ceil((PWRGatual-PWRGmin)*100/(PWRGmax-PWRGmin))`; minimum 15.
+  The game's factor for `j/max` is an integer division of `short`; it is 1 only when `j >= max`. When the original effect of
   the rune's characteristic has maximum 0, this division overflows and the forging stops: the object does not change.
 - Three cases: exotic (no original effect), "above the maximum" (`PWRatual+P > PWRmax` and `< 101`), and normal. Each has
   factors (jet/object 47/50; 40/54 if `P<50` in the exotic case; 60/54 in the above-the-maximum case; level 5), adjustments
-  of `EstadoJet` (150, 300, 200 according to `j/máx` and `P<=3`), and cuts (minimum critical success 15 in the normal case;
+  of `StateJet` (150, 300, 200 according to `j/max` and `P<=3`), and cuts (minimum critical success 15 in the normal case;
   25/25/50 and 1/22/77 in the above-the-maximum case; 1/0/99 for `P>50` in the exotic case; 0/0/100 if `PWRexotico >= 101`).
   In all cases, `PWRatual+P > PWRmax` and `>= 101` gives 0/0/100. The exact numbers are in the code of the forging module
   (`forgemagic::chances`), with a test for each branch.
-- Roll: a list with `crítico` times 0, `neutro` times 1, and `falha` times 2. One element is taken at random.
+- Roll: a list with `critical` times 0, `neutral` times 1, and `failure` times 2. One element is taken at random.
 
 **Results.**
 
 - Critical success (0): 1 rune comes out of the window. The object gains `B` in the characteristic (it creates the
-  characteristic if the object did not have it). XP is `xpfm(nível do objeto, floor(P))` times the trade rate. The well does
+  characteristic if the object did not have it). XP is `xpfm(object level, floor(P))` times the trade rate. The well does
   not change. The new object has a new number.
 - Neutral (1): the same XP. If the object has only this characteristic (or none), it "cancels": it neither loses nor gains.
   Otherwise it loses points of other characteristics and gains `B`. Message `Im0194`.
@@ -179,42 +179,42 @@ wrap-around; a negative result becomes 0. For the rune of weight `P` and bonus `
 
 **Well.** The well (`puit`) is the object's forging counter.
 
-- `perda = P`. If `puit > 0`: `puit = round(puit − perda)`. If `puit < 0`: `perda = −puit` and `puit = 0`. If `puit > 0`
-  still, `puit = round(puit − perda)` again (the game subtracts twice).
-- When the well covers the weight, `perda` remains `P`; the well does not reduce it.
-- In results 1 (without cancelling) and 2, the new object's well is `−ceil(perda que sobrou do laço)`, cut at 0. This
+- `loss = P`. If `puit > 0`: `puit = round(puit − loss)`. If `puit < 0`: `loss = −puit` and `puit = 0`. If `puit > 0`
+  still, `puit = round(puit − loss)` again (the game subtracts twice).
+- When the well covers the weight, `loss` remains `P`; the well does not reduce it.
+- In results 1 (without cancelling) and 2, the new object's well is `−ceil(loss left over from the loop)`, cut at 0. This
   replaces the value calculated above. Only in the cancelled neutral and in the critical is the new well the calculated
   one (critical: the old one).
 - The game keeps the well on the object. The server writes the same number in the item record, version 2, as an `i32`
   after the effects (spec 49). A version 1 record enters with well 0. A well of 0 or less is not kept in the list.
 
-**Loss loop.** While `perda > 0` and the list is not empty:
+**Loss loop.** While `loss > 0` and the list is not empty:
 
 - pick at random one characteristic from the list. The "high" ones are preferred if there are any: those that do not
   exist in the original, or go over the maximum. Otherwise the "low" ones. Only those that have a rune count, and in the
   neutral result the rune's own characteristic does not count;
-- with its base rune (`PWRJet = peso*bônus`): in the neutral result, it draws 1 to 100 against
-  `quebra = round(10 + P*k/PWRJet)`, where `k` is 20 if `P>50`, 50 if `10<=P<=50`, and 100 below. If the draw passes, the
+- with its base rune (`PWRJet = weight*bonus`): in the neutral result, it draws 1 to 100 against
+  `breakage = round(10 + P*k/PWRJet)`, where `k` is 20 if `P>50`, 50 if `10<=P<=50`, and 100 below. If the draw passes, the
   characteristic leaves the list until the end;
-- in the failure, and in the neutral when the draw did not pass, the characteristic loses `sorteio(1, ceil(perda/PWRJet))`.
-  Then `perda -= (PWRGjet - peso*novoValor)`. If the value went below 0, `perda += -velho*peso`. A value <= 0 disappears
+- in the failure, and in the neutral when the draw did not pass, the characteristic loses `draw(1, ceil(loss/PWRJet))`.
+  Then `loss -= (PWRGjet - weight*newValue)`. If the value went below 0, `loss += -old*weight`. A value <= 0 disappears
   from the object.
 
-**Output.** The worked object leaves. The result (new text, quantity 1) returns to the window with the rune that was left.
+**Output.** The forged object leaves. The result (new text, quantity 1) returns to the window with the rune that was left.
 If the bag already has an unworn object of the same model and the same effects text, the quantity adds to it. The number
 is that object's, and its well does not change. Without that object, a new one enters, with a new number, and the
 calculated well stays on it.
 
-**Messages.** Success: `EmKO+<novo>|1|<modelo>|<efeitos>`, `IO<personagem>|+<modelo>`, `EcK;<modelo>`, `EMKO+<novo>|1`, and
-`EMKO+<runa>|<resto>` if something was left. Neutral and failure: `Im0194` or `Im0117`, `EmKO+...`, `IO...|-<modelo>`,
-`EMKO-<velho>|1`, `EMKO+<novo>|1`, and `EMKO+<runa>|<resto>` or `EMKO-<runa>`.
+**Messages.** Success: `EmKO+<new>|1|<model>|<effects>`, `IO<character>|+<model>`, `EcK;<model>`, `EMKO+<new>|1`, and
+`EMKO+<rune>|<rest>` if something was left. Neutral and failure: `Im0194` or `Im0117`, `EmKO+...`, `IO...|-<model>`,
+`EMKO-<old>|1`, `EMKO+<new>|1`, and `EMKO+<rune>|<rest>` or `EMKO-<rune>`.
 
 The neutral result gains the same XP as the critical, and does not send a trade packet (`JX`, `JN`, `JS`, `JO`). The
 critical sends it.
 
 **Workshops in the trade list** (`JS`): skill 1 of trade 43; 113 of 44; 116 of 45; 117 of 46; 115 of 47; 118 of 48;
 119 of 49; 120 of 50; 163 and 164 of 62; 169 and 168 of 63; 165, 166 and 167 of 64. Each has 3 places, and the trade's
-level as the chance (`3;0;0;nível`). The server opens the magic workshop window with the skill and the known trade. The
+level as the chance (`3;0;0;level`). The server opens the magic workshop window with the skill and the known trade. The
 `EK` (with the half-second wait of spec 45, §18) makes the calculation of this section.
 
 **Pending items of this section:** in the critical, the game does not send `EMKO-` for the old object; the signature
@@ -229,12 +229,12 @@ the game later.
 
 When the game creates an object from the model (combat drop, trade, purchase from an NPC shop, mission or NPC delivery,
 or an administration command), it does not copy the model's effects text. Each entry of the model's text
-(`id#mín#máx#c#dado`, separated by commas, with id, mín and máx in hexadecimal) is read and becomes a value on the new
+(`id#min#max#c#dice`, separated by commas, with id, min and max in hexadecimal) is read and becomes a value on the new
 object. One creation draws only once; the whole stack (quantity) shares the same values.
 
 **What it draws.** Every entry whose id is not a weapon effect. Weapon effects (ids 91 to 101 and 108: damage, life steal,
 heal) are not drawn as characteristics. They stay on the object as an effect, with min, max and the model's dice, in the
-format `id#mín#máx#0#dado`. Ids 110, 139, 605 and 614 do both things: they stay as an effect (in the same way), and they
+format `id#min#max#0#dice`. Ids 110, 139, 605 and 614 do both things: they stay as an effect (in the same way), and they
 also draw a value. Within the draw, id 112 counts as 121 (damage).
 
 **The draw.** The fifth field is the dice `NdF+S`: it adds `N` uniform draws from 1 to `F`, plus `S`. Special case: `F = 0`
@@ -250,10 +250,10 @@ value that ends up less than or equal to 0 does not enter (if the id did not exi
 0 or less). That is why negative characteristics drawn for a new id disappear.
 
 **New object's text** (as the game writes it): first the effects (the weapon ones, and 110, 139, 605 and 614), as
-`id#mín#máx#0#dado`. Then each drawn characteristic as `id#valor#0#0#0d0+valor` (id and value in hexadecimal, and the value
-in decimal in the dice; for id 615 it is `id#0#0#valor`). The order is that of the game's map walk: by bucket (the id
+`id#min#max#0#dice`. Then each drawn characteristic as `id#value#0#0#0d0+value` (id and value in hexadecimal, and the value
+in decimal in the dice; for id 615 it is `id#0#0#value`). The order is that of the game's map walk: by bucket (the id
 modulo the table size; the table size is 16, and doubles when it goes over 75% full), with ties in insertion order.
-Weapons (types 1 to 8) with entry 812 also keep the text `32c#valor#0#0#0#valor` of the minimum value (resistance). A model
+Weapons (types 1 to 8) with entry 812 also keep the text `32c#value#0#0#0#value` of the minimum value (resistance). A model
 without effects gives an empty text.
 
 **Stacking.** The new object enters the bag and joins an object in the bag (not worn) with the same model and the same
@@ -294,7 +294,7 @@ next object number.
 ## 12. Dated certificate and incarnation weapon
 
 - **Class double certificate (models 10289 to 10300 and 6653, type 24).** The new object has no characteristic at all, only
-  the creation date text: `325#<ano>#<mês*100+dia>#<hora*100+minuto>`, all in hexadecimal. The month is counted from 0, on
+  the creation date text: `325#<year>#<month*100+day>#<hour*100+minute>`, all in hexadecimal. The month is counted from 0, on
   the server clock in UTC (`item_roll::new_effects`). The rest of type 24 keeps the model's text.
 - **Incarnation weapon (models 9544 to 9548, 10125 to 10127 and 10133).** It is drawn as a common weapon. The incarnation
   level text, `3c2#3c2#0#1` (level 1), enters after the effects that stay (weapon and resistance), and before the drawn
