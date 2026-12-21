@@ -90,7 +90,7 @@ the real server; position 11 has not been decoded (0 in 97 % of the levels).
 | 9 | requires free cell | 20 | unique level number |
 | 10 | range can be increased | | |
 
-Each effect: `[efeito, parâmetro 1, parâmetro 2, parâmetro 3, turnos, chance %, condição, dados]` (missing parameter =
+Each effect: `[effect, parameter 1, parameter 2, parameter 3, turns, chance %, condition, data]` (missing parameter =
 null; data such as `1d3+8`). A level in another format is skipped and counted.
 
 "Área (Subárea)" and the world map coordinates give the map label in the interface. Check on the real files (behind
