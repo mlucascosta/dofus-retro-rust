@@ -1,8 +1,7 @@
-# 11 — Map messages and movement (C6, C7)
+# 11 — Map messages and movement
 
 Implementation: `retro_protocol::map` and `retro_protocol::server` (types), `headless_client` (steps),
-`headless_client::fake_server` (synthetic world). Source: behavior of the real server and of the
-step probe; nothing copied.
+`headless_client::fake_server` (synthetic world). Source: the behavior of the real server, observed; nothing copied.
 
 ## Tolerant reading rule
 
@@ -75,9 +74,9 @@ After index 6, by type:
 The fake server (`fake_server`) does exactly this in the synthetic world (three maps, east and west exits), with the
 checking rule of `retro_game::pathfinding::check`.
 
-## Checked
+## Verification
 
 - Round trip of each message with synthetic samples (`retro-protocol/tests/map.rs`), extra fields preserved.
-- Real capture: `DOFUS_RETRO_CAPTURA=<arquivo>` (one message per line, as the probe prints) — **to run on the Mac**.
-- C6: `headless-client --walk <célula>` walks 1001 → 1002 → 1001 on the fake server (`tests/walk.rs`); on the Mac,
-  against the real server: `--pack <pacote> --walk <célula de saída de 6825>`.
+- Real capture: `DOFUS_RETRO_CAPTURA=<arquivo>` (one message per line, as the probe prints). **Not yet run against the real server.**
+- `headless-client --walk <célula>` walks 1001 → 1002 → 1001 on the fake server (`tests/walk.rs`). Against the real
+  server: `--pack <pacote> --walk <célula de saída de 6825>`, not yet run.
