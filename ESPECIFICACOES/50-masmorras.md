@@ -73,8 +73,8 @@ is kept per guardian model: the guardian who speaks decides which dungeon applie
 ## 3. Rooms, fixed groups and the room chain
 
 - **Fixed group.** Each room has one fixed group: a cell and a list of monsters, each with the grades it may take. The
-  grade is drawn from the list, with equal chance, when the group is formed. Fixed groups go into the map group table
-  (`grupos-mapas.txt`, spec 46 §6.16) with the respawn time of the fixed-group table (spec 46 §6.19).
+  grade is drawn from the list, with equal chance, when the group is formed. Fixed groups go into the fixed-group file
+  (`grupos-fixos.txt`, spec 46 §6.20) with the respawn time of the fixed-group table (spec 46 §6.19).
 - **Victory destination.** Each room has a destination (map and cell of the next room, or of the treasure room or exit).
   When a fight against monsters on that map ends with the character's victory, the winners are taken to the destination.
   Whoever lost is not. The rule applies to every fight on that map, not only to the fixed group. Rooms with no fixed group
@@ -137,7 +137,7 @@ does not read refuses the whole file, with its line number.
 
 The server reads `masmorras.txt` from the gather texts folder (`--gather`), as it reads `zaaps.txt`. Without the folder or
 without the file there are no dungeons, and nothing else changes. The fixed groups of the rooms do not go into this file:
-they go into `grupos-mapas.txt` (§3).
+they go into `grupos-fixos.txt` (§3).
 
 ## 6. Importer (`--only dungeons`)
 
@@ -254,7 +254,7 @@ room conditions:
 - Dungeon 1162: the treasure room has only one NPC, who speaks and does not move the player. This dungeon has no exit in the
   reference (P-M7, §12).
 
-A talk condition that only checks the key does not spend it: the labyrinth entry of dungeon 783 has no `take` (P-M3). The key
+A talk condition that only checks the key does not spend it: the labyrinth entry of dungeon 783 has no `take`. The key
 ring branch of these talks is not in the rule format, so only the real key counts (§12).
 
 **Cell state (`cell:N`).** A rule can require the character to stand on a cell. Only the cell is kept: the server does not keep
