@@ -6,9 +6,9 @@ The rule is: the laboratory defines its own format, documented here; whoever pro
 that reads the user's own data, and the repository keeps only the format, the validator and an invented synthetic sample.
 
 This document has no code. It has four parts: the inventory of what the server reads today (§1), the format
-proposal (§2), the synthetic sample for tests (§3) and the work order (§4). At the end there is the list of pending items (§5).
+proposal (§2), the synthetic sample for tests (§3) and the work order (§4). The last section lists the pending items (§5).
 
-Conventions: "reader" is the function that reads the file, with `arquivo.rs:linha` from our repository. "Mandatory" means
+Conventions: "reader" is the function that reads the file, with `file.rs:line` from our repository. "Mandatory" means
 that the absence of the file refuses the server (with the folder given); without the folder, the table stays empty. The field names
 are those of each file's table, and the validator uses these same names.
 
@@ -36,7 +36,7 @@ dialogue and monster (`crates/game-server/src/main.rs:62` to `:77`), but not `--
 
 Each effect is `id,min,max,turnos,chance,dado` (six fields, the form written by the external generator) or
 `id,min,max,terceiro,turnos,chance,dado` (seven fields). `id`, `min`, `max`, `terceiro`, `turnos` and `chance` are
-integers; `min` and `max` may be lists with `:` (effect 181). `dado` is `<n>d<faces>+<soma>` or `0d0+0` (no dice).
+integers; `min` and `max` may be lists with `:` (effect 181). `dado` is `<n>d<faces>+<sum>` or `0d0+0` (no dice).
 The readers are in `parse_effects` (`spells.rs:494`) and `Dice::parse` (`spells.rs:86`). Without the third field, the value
 `terceiro` is 0.
 
@@ -56,7 +56,7 @@ with nine fields separated by `:` (only the first eight `:` separate, because th
 | `critical targets` | number of targets per critical effect, separated by `,`, or `-` | integers |
 | `critical effects` | critical effects, same syntax as `effects` | text |
 
-**`feiticos-nivel.txt`** (optional) — `SpellTable::with_required_levels`. Three fields, `feitiço:grau:nível`: the character's level that the grade asks for; `SB` refuses (`SUE`) the grade whose level the character has not reached. Without the line, no level is asked for.
+**`feiticos-nivel.txt`** (optional) — `SpellTable::with_required_levels`. Three fields, `feitiço:grau:nível` (spell, grade, level): the character's level that the grade asks for; `SB` refuses (`SUE`) the grade whose level the character has not reached. Without the line, no level is asked for.
 
 **`feiticos-alvos.txt`** (optional) — `SpellTable::with_targets` (`spells.rs:346`). Four fields, ten with the
 six behavior ones below, or twelve with the two state ones (below).
@@ -150,20 +150,20 @@ untranslated). There is no name: the name comes from the client's language pack.
 
 **`dialogos`** — `Dialogs::parse` (`crates/game-server/src/dialogs.rs:42`), via `--dialogs`. Only ids; the texts are in the
 language pack. Three kinds of line, with `#` for comment:
-- `N<modelo>:<pergunta>`: first question of the NPC model;
-- `Q<pergunta>:<parâmetros>:<respostas>[:<ifFalse>:<condição>]`: parameters separated by `,` (they may stay empty), answers separated by `;`. `ifFalse` and `condição` come together (spec 41 §4h); the condition is that of spec 48 §3 and may have `:`;
-- `R<resposta>:<ação>`: `P<pergunta>` shows another question, `F` closes, `X` is a complex action not yet done (also closes).
+- `N<model>:<question>`: first question of the NPC model;
+- `Q<question>:<parameters>:<answers>[:<ifFalse>:<condition>]`: parameters separated by `,` (they may stay empty), answers separated by `;`. `ifFalse` and `condition` come together (spec 41 §4h); the condition is that of spec 48 §3 and may have `:`;
+- `R<answer>:<action>`: `P<question>` shows another question, `F` closes, `X` is a complex action not yet done (also closes).
 
 **`mapas/<id>_<data>.txt`** (map pack, `--pack DIR`) — `Resources::map` (`crates/retro-game/src/resources.rs:148`),
 the name is read in `maps::parse_name` (`crates/game-server/src/maps.rs:177`) and the text in `PlainMap::read`
-(`crates/retro-data/src/destination.rs:125`). Lines `campo = valor` for `id`, `width`, `height`, plus
+(`crates/retro-data/src/destination.rs:125`). Lines `field = value` for `id`, `width`, `height`, plus
 `backgroundNum`, `ambianceId`, `musicId`, `bOutdoor` and `capabilities`, and a line `mapData = ` with ten symbols per
 cell (`read_cells`, `crates/retro-data/src/map.rs:284`). The writer is the repository's converter
 (`crates/converter`), from the user's client files, not the external generator.
 
-**Map keys** — `parse_keys` (`maps.rs:185`), via `--map-keys`. One line `map:chave`.
+**Map keys** — `parse_keys` (`maps.rs:185`), via `--map-keys`. One line `map:key`.
 
-**Exits between maps** — `parse_exits` (`maps.rs:208`), via `--exits`. One line `map:célula>map:célula [lado]`, with
+**Exits between maps** — `parse_exits` (`maps.rs:208`), via `--exits`. One line `map:cell>map:cell [side]`, with
 side `top`, `bottom`, `left` or `right`. A cell cannot have two exits. There is no generator for this file; its origin
 is a pending item (§5).
 
@@ -183,8 +183,8 @@ table `account`.
 `character` and `jobs`.
 
 **Inventory and bank** (`inventarios.txt` and `banco.txt`, optional) — `Inventories::parse_text` and `BankKamas::parse_text`
-(`crates/game-server/src/inventories.rs` and `bank.rs`). Six fields per object: `dono`, `id do objeto`, `modelo`, `quantidade`,
-`posição` (empty for none) and `efeitos`; the owner `@<conta>` is the account's bank. In the database: tables `item` and `bank`.
+(`crates/game-server/src/inventories.rs` and `bank.rs`). Six fields per object: `owner`, `object id`, `model`, `quantity`,
+`posição` (empty for none) and `efeitos`; the owner `@<account>` is the account's bank. In the database: tables `item` and `bank`.
 
 ### 1.3 Fields the reader has and the generator does not yet fill
 
@@ -192,7 +192,7 @@ table `account`.
 |---|---|---|---|
 | `terceiro` of the effect (seven fields in `feiticos.txt`) | `parse_effects`, `spells.rs:494` to `:530` | The reader accepts the seven-field form; the generator does not write the value, so `terceiro` is 0. | Spec 42, R8-N1, pending item 1 |
 | Dice of effect 108 (healing) in `feiticos.txt` | `Dice::parse`, `spells.rs:86`; `middle_jet` in `fight/ai.rs` | Without the dice, the influence of healing falls back to the current calculation (`min` and `max`). The change depends on the dice. | Spec 42 §4; spec 44, item 4 of the healing jet |
-| Ninth field `ia` in `monstros.txt` | `monsters.rs:193` to `:200` | The reader accepts it. Spec 44 records that the table carried eight fields and asks that the generator export the AI. Not confirmed whether it already exports it. | Spec 44, path section |
+| Ninth field `ia` in `monstros.txt` | `monsters.rs:193` to `:200` | The reader accepts it. Spec 44 records that the table carried eight fields and asks that the generator export the AI. Not confirmed whether it already exports it. | Spec 44, "The data path" |
 | Gathering skill table (id, profession, object or graphic, minimum level, item, XP, minimum and maximum respawn) | no reader; `jobs.rs:1` to `:4` says the generated data does not carry it | Missing. | Spec 45, §4, item 1 |
 | Tool per profession | no reader | Missing. | Spec 45, §4, item 2 |
 | Animation times per graphic (`in_use`, `readying`) | no reader | Missing. | Spec 45, §4, item 3 |
@@ -262,13 +262,13 @@ Nothing else changes. The profession tool and the animation times stay out until
 
 ### 2.5 Validator errors
 
-Each error comes out on one line in the format `arquivo:linha:campo: mensagem`, for example
-`monstros.txt:12:level: não é número`. For errors between files (a `monster,grade` of `grupos-mapas.txt` without a sheet),
+Each error comes out on one line in the format `file:line:field: message`, for example
+`monstros.txt:12:level: not a number`. For errors between files (a `monster,grade` of `grupos-mapas.txt` without a sheet),
 the line is that of the file that references it, and the field is that of the reference.
 
 - All errors are listed, not only the first. The readers keep refusing at the first failure with the line number.
 - Exit code `0` with no error and `1` with an error. Absence of a mandatory file is an error; absence of an optional one is a warning.
-- Warning and error come out in the same format; the warning starts with `aviso:` before the message.
+- Warning and error come out in the same format; the warning starts with `warning:` before the message.
 - Field names are those of the table in §1.1, so that the error points to the same field as the documentation.
 
 Checks between files: each `monster,grade` of `grupos-mapas.txt` has a sheet and a line in `monstros.txt`; each
@@ -342,7 +342,7 @@ Notes on the sample:
   Effect 108 carries dice `1d3+0` to test the dice field.
 - The `drops.txt` line cites item `20001`, which does not exist in the sample. The validator must give a warning, not an error, when
   `itens.txt` is not in the folder.
-- The skill cites item `9401` and object `9301`, which also are not in the sample. The same warning applies.
+- The skill cites item `9401` and object `9301`, which are also not in the sample. The same warning applies.
 - The sample has no `itens.txt`, `lojas.txt`, `npcs.txt`, `dialogos` nor map pack. These are left for step 2,
   if they need their own test.
 
@@ -353,7 +353,7 @@ Each step is tested on its own. No user data enters the repository in any step.
 1. **Validator.** Command-line tool that reads a data folder and follows §2.2 to §2.6. It uses the same field rules as the
    readers, without copying the rules in two places: the step decides whether it extracts the fields or calls the readers.
    Tests with the sample of §3 (must pass) and with wrong lines, one per rule (each one must come out as
-   `arquivo:linha:campo`).
+   `file:line:field`).
 2. **Synthetic fixtures.** Create the folder of §3 in the repository, with the same bytes, and make the current readers
    load the sample in the server's tests. The validator runs over the same folder in the tests.
 3. **Importer.** Tool in Rust that receives, as an argument, the folder of the user's data (outside the repository, never versioned), reads the
@@ -385,10 +385,10 @@ The order of the importer's parts is given in §6.8.
 
 ### 6.1 Input
 
-- `--dump ARQUIVO`, repeatable. The files are applied in the order given. The first is the initial load; the following
+- `--dump FILE`, repeatable. The files are applied in the order given. The first is the initial load; the following
   are update scripts (INSERT, UPDATE, DROP TABLE, CREATE TABLE). Tables that the importer does not read are skipped.
-- `--out PASTA`. The folder is created if missing. The output files have the name and the format of §1 and §2.
-- `--only LISTA`, separated by commas. Chooses the tables to write (`spells`, `monsters`, `experience`). Without the
+- `--out DIR`. The folder is created if missing. The output files have the name and the format of §1 and §2.
+- `--only LIST`, separated by commas. Chooses the tables to write (`spells`, `monsters`, `experience`). Without the
   option, writes all of them.
 
 ### 6.2 SQL reader
@@ -400,18 +400,18 @@ Lexicon:
 - whitespace is ignored;
 - a line comment starts with `--` or `#` and goes to the end of the line;
 - a block comment `/* ... */` is ignored, including `/*! ... */`;
-- an identifier between backticks (`` `nome` ``) and a bare word (`INSERT`, `NULL`) are word tokens;
+- an identifier between backticks (`` `name` ``) and a bare word (`INSERT`, `NULL`) are word tokens;
 - a single-quoted string: `''` inside it is one quote; the backslash escapes `'`, `"`, `\`, and the
   characters `n`, `r`, `t`, `0`, `Z` are worth the corresponding control (`\n`, `\r`, `\t`, byte 0, `\x1a`); any
   other character after the backslash is worth itself;
 - number: integer with optional sign, or real with point and exponent. `NULL` is a value of its own.
 
 Statements handled:
-- `INSERT [INTO] tabela [(colunas)] VALUES (…), (…), …;` adds one line per tuple. Without a column list, the
+- `INSERT [INTO] table [(columns)] VALUES (…), (…), …;` adds one line per tuple. Without a column list, the
   order comes from the table definition.
-- `UPDATE tabela SET coluna = valor, … WHERE coluna = valor [AND coluna = valor …];` changes the rows that match the
+- `UPDATE table SET column = value, … WHERE column = value [AND column = value …];` changes the rows that match the
   filter. The filter accepts only equalities joined by `AND`, with optional parentheses. Any other form is an error.
-- `DROP TABLE tabela;` and `CREATE TABLE tabela (…);` empty the table. The `CREATE` also keeps the order of the columns:
+- `DROP TABLE table;` and `CREATE TABLE table (…);` empty the table. The `CREATE` also keeps the order of the columns:
   each item of the body that starts with a backtick and is not `PRIMARY`, `UNIQUE`, `KEY`, `INDEX` or `CONSTRAINT` is a column.
 - Any other statement is skipped up to the semicolon that is outside a string.
 
@@ -425,9 +425,9 @@ Source: the spell table of the dump. Each line carries the id, the sprite, the s
 critical part separated by `:`), the type, the two state texts (caster must have / must not have) and six level texts.
 A level `-1` in levels 5 and 6 means that the level does not exist; in levels 1 to 4 it is an error.
 
-Level text: at least 20 fields, separated by `,`. Fields 0 to 15 are read by position, and 19 is the end-of-turn flag, also by
+Level text: at least 20 fields, separated by `,`. Fields 0 to 15 are read by position, except 11, and 19 is the end-of-turn flag, also by
 position (the reference reads it this way, whatever the size of the text). The next-to-last field is the required character level (written in
-`feiticos-nivel.txt`, P-S1). Fields 11 and 16 and what lies between 16 and the end are not read. Field 16 is not required to be `-1`. A
+`feiticos-nivel.txt`, P-S1). Field 16 is not read (it is not required to be `-1`), and neither are fields 17 and 18; the required level is read from the next-to-last field, wherever it is. A
 text with a comma inside the effects is read shifted, exactly as the reference reads it. AP that is not a number is worth 6, as in the reference. Text
 that the reference itself cannot read (fewer than 20 fields, or a range, rate, limit, cooldown or level that is not a number) leaves the level
 empty there too: it is not an error; the level is left out and counted as an expected skip (P-S6).
@@ -553,10 +553,10 @@ what it skips and what it returns. The reader sits in a module of its own in the
 - texts between single or double quotes, with the usual escape backslashes (`\n`, `\t`, `\\`, `\"`, `\'`);
 - integer and decimal numbers, with a minus sign, and `true`, `false`, `nil`;
 - comments `-- ...` and `--[[ ... ]]`, including the `---@` annotations;
-- assignments `local nome = valor` (valid for the file where they are) and `nome = valor` (globals, valid for the files
+- assignments `local name = value` (valid for the file where they are) and `name = value` (globals, valid for the files
   read later in the same order);
 - targets with a dot or bracket (`Objeto.Nome = ...`, `TABELA[1] = 0`);
-- names already defined (`TABELA_XP`, `ESTADO.PRONTO`), which are worth the stored value. An undefined name is worth `desconhecido`,
+- names already defined (`TABELA_XP`, `ESTADO.PRONTO`), which are worth the stored value. An undefined name is worth `unknown`,
   without an error: whoever uses the value decides whether that is enough.
 
 **What it does not execute**: function calls (of object registration, of animation, of profession) are recorded as data,
@@ -569,7 +569,7 @@ becomes a warning with the line; the reader goes on to the next command that sta
 error (unclosed quotes) refuses the whole file.
 
 **Known limit**: the reader does not run functions, so a value that exists only after a function call is not
-read: it is worth `desconhecido`.
+read: it is worth `unknown`.
 
 **Open items**
 - The data files come from a copy of the game outside the repository: the importer decides which files to load and in
@@ -578,7 +578,7 @@ read: it is worth `desconhecido`.
 
 ## 8. Gathering files generated by the importer
 
-The importer reads the game's profession tables with the reader of §7 and writes four text files. The names and the
+The importer reads the game's profession tables with the reader of §7 and writes four text files (`bancadas-oficios.txt`, §10.2, comes with them). The names and the
 form are proposed here; spec 45 closes the content. None of them has comments: one line per record, fields
 separated by `:`, no spaces.
 
@@ -721,7 +721,7 @@ Rules:
 - item `n` of the list is the total experience that level `n` requires. Level 1 is worth the first item (zero). The
   convention is the same as `experiencia.txt` (§1.1);
 - the list must have the same size as `MaxPlayerLevel` (200 in the game); any other size is an error;
-- each value is an integer, without a minus sign, and never falls relative to the previous one; a fall is an error;
+- each value is an integer, without a minus sign, and never falls below the previous one; a fall is an error;
 - without the table, or with it not being a list, is an error.
 
 Output: `experiencia.txt`, one line `nível:xp` per level, from 1 up to the maximum. It is written only if all the rules
@@ -729,18 +729,18 @@ pass.
 
 ## 6.12 Command line with the script tables
 
-**New input: `--scripts ARQUIVO`.** The file is the user's data-script startup file; the paths it
+**New input: `--scripts FILE`.** The file is the user's data-script startup file; the paths it
 loads are relative to its folder. The importer reads this file and follows its order:
 - each load of a file (`requireReload`) reads that file;
 - each load of a folder (`loadPack`) reads all the script files of the folder, in name order (P-I1);
 - the calls of the startup file are data, they are not executed (§7).
 
-**Tables.** `--only` accepts `spells`, `monsters`, `experience` and `gathering`. Without `--only`, it writes all those that have
-an entry: `--dump` gives `spells` and `monsters`; `--scripts` gives `experience` and `gathering`. Asking for a table without its input
+**Tables.** `--only` accepts `spells`, `monsters`, `groups`, `experience`, `gathering`, `recipes`, `zaaps`, `catalogs` and `drops`. Without `--only`, it writes all those that have
+an entry: `--dump` gives `spells` and `monsters`; `--scripts` gives `experience`, `gathering` and `groups`. Asking for a table without its input
 is a usage error.
 
 - `experience`: `experiencia.txt` (§6.11).
-- `gathering`: `coleta-pericias.txt`, `ferramentas-oficios.txt`, `animacoes-coleta.txt` and `experiencia-oficios.txt`
+- `gathering`: `coleta-pericias.txt`, `ferramentas-oficios.txt`, `animacoes-coleta.txt` and `experiencia-oficios.txt`, and `bancadas-oficios.txt` (§10.2)
   (§8). The profession experience is the `JobLevelExp` table of the same reader.
 
 **Errors.** Each table is written or refused on its own. A table with an error writes none of its files,
@@ -774,8 +774,7 @@ Rules:
   (without it there is no grade numbering, and the report says so).
 - **Map numbering.** The order of the lines is by `id`, ascending.
 
-**Output:** `grupos-mapas.txt`, one line per map with a candidate. The table enters `--only` as `groups`; without `--only`,
-it is written together with `spells` and `monsters` when there is `--dump`. It needs `monsters` in the same run, for the
+**Output:** `grupos-mapas.txt`, one line per map with a candidate. The table enters `--only` as `groups`; it is read from the map scripts (`--scripts`, §6.16). It needs `monsters` in the same run, for the
 grade numbering, even if `monsters` is not written in it.
 
 **Open items**
@@ -823,7 +822,7 @@ importer does not read it for groups. It is still needed to number the grades, b
 
 **Rules the importer follows** (the game does it this way):
 - **Number of groups** (`mobGroupsCount`). Zero or less does not create a random group. The importer writes the number
-  as it is; the server decides (§11 of `41-servidor-jogo.md`).
+  as it is; the server decides (§14b of `41-servidor-jogo.md`).
 - **Candidates** (`allowedMobGrades`, pairs `monstro, grau`). The grade is the number the game gives the monster's grade, which is the
   grade's position in the monster's list, from 1 (§6.10). A pair whose grade was not written in `monstros.txt` comes out with a
   warning and the others stay. The script's list applies to every script map, with the pairs repeated (each entry is
@@ -865,21 +864,21 @@ of monsters; the monster table has an error (without it there is no grade number
 
 ## 6.17 Dialogue response actions
 
-Extends the `R` line of the `dialogos` file (§1.1), without changing the lines that already exist. `R<resposta>:P<pergunta>`,
-`R<resposta>:F` and `R<resposta>:X` stay valid. The `R` line has `<resposta>:<ação>`; the action is one of these:
+Extends the `R` line of the `dialogos` file (§1.1), without changing the lines that already exist. `R<answer>:P<question>`,
+`R<answer>:F` and `R<answer>:X` stay valid. The `R` line has `<answer>:<action>`; the action is one of these:
 
 | Action | Format | Optional fields | Effect |
 |---|---|---|---|
-| show question | `P<pergunta>` | no | shows the question |
+| show question | `P<question>` | no | shows the question |
 | close | `F` | no | closes |
 | complex action | `X` | no | closes (not yet done) |
-| learn profession | `J<ofício>[,<sucesso>[,<falha>]]` | `sucesso` and `falha` are question numbers | §16 of `45-coleta.md` |
-| items | `G<item>,<quantidade>` | no | gives (above zero) or takes (below zero) |
-| kamas | `K<quantia>` | no | adds; negative takes |
-| teleport | `T<mapa>,<célula>` | no | not yet done: closes as `X` |
-| start mission | `M<missão>` | no | starts at the first step (`Im054;<missão>`) and closes (spec 41 §26) |
-| advance mission | `A<missão>` | no | moves to the next step when the objectives of the current one are done; closes, without `Im` (spec 41 §26) |
-| alignment | `Y<lado>[,<trocar>]` | `trocar` is `1` to switch sides | the neutral character enters side `1`, `2` or `3`; with `trocar` `1` also whoever already has a side; sends `ZC` and the sheet; closes (spec 41 §28) |
+| learn profession | `J<job>[,<success>[,<failure>]]` | `success` and `failure` are question numbers | §16 of `45-coleta.md` |
+| items | `G<item>,<quantity>` | no | gives (above zero) or takes (below zero) |
+| kamas | `K<amount>` | no | adds; negative takes |
+| teleport | `T<map>,<cell>` | no | not yet done: closes as `X` |
+| start mission | `M<mission>` | no | starts at the first step (`Im054;<mission>`) and closes (spec 41 §26) |
+| advance mission | `A<mission>` | no | moves to the next step when the objectives of the current one are done; closes, without `Im` (spec 41 §26) |
+| alignment | `Y<side>[,<switch>]` | `switch` is `1` to switch sides | the neutral character enters side `1`, `2` or `3`; with `switch` `1` also whoever already has a side; sends `ZC` and the sheet; closes (spec 41 §28) |
 
 Examples (invented numbers): `R9201:J2` learns profession 2 and closes; `R9202:J14,9209,9210` learns 14 and shows
 question 9209, or shows 9210 if the level is not enough; `R9203:G9101,3` gives 3 of item 9101; `R9204:G9101,-2` takes 2;
@@ -887,13 +886,13 @@ question 9209, or shows 9210 if the level is not enough; `R9203:G9101,3` gives 3
 
 Reading rules:
 
-- A quantity, quantia or mission number that does not read, or a quantity equal to zero, refuses the line with its number.
+- A quantity, amount or mission number that does not read, or a quantity equal to zero, refuses the line with its number.
 - An action `J`, `G` or `K` without the mandatory fields refuses the line.
 - An `R` line with an action that is not in the table above is refused with the number, like the other lines it does not understand.
 - The generator must write `X` for the responses that do a bank, shop or other action not listed.
-- Generator mapping (from the response's source action, with the first field before `;`): giving an object `id,quantidade` becomes `G<id>,<quantidade>`; kamas becomes `K<quantia>`; learning a profession becomes `J<ofício>`; starting a mission becomes `M<missão>`; advancing a mission step (`missão;etapa`) becomes `A<missão>`. A quantity or quantia of zero, or one that does not read, and any other type (teleport, dungeon, shop, bank...) stay `X`. When the response has more than one source action, the generator joins those it understands with `+`, in the source order, with the question (`P`) last.
-- **Several actions in one response.** `R<resposta>:<ação>+<ação>...`: each part is one of the actions of the table, and an empty part or one that does not read refuses the line. The server runs `G`, `K`, `J` (without success or failure question), `M` and `A` in order, with each one's warnings going before the response; the last part decides how the dialogue goes on (`P` shows the question, the others close as always). Example (invented numbers): `R9210:M1+P9211` starts mission 1 and shows question 9211. Parts that are not `G`, `K`, `J`, `M` or `A` outside the last position are ignored. What the generator does not understand (teleport, dungeon...) leaves only what remains; if nothing remains, `X` applies.
-- **Question reached only by `ifFalse`.** The generator follows the `ifFalse` of the questions with a condition and writes their `Q` line. The `Q` line takes `:<ifFalse>:<condição>` when the question has a condition and `ifFalse`. The condition comes out already normalized to the form the server reads: `=` becomes `==`, `!` becomes `!=`, `~` becomes `==`, `&` becomes `&&` and `|` becomes `||` (what already has two characters stays); `QE!182` comes out `QE!=182` and `QEt=745` comes out `QEt==745`. The server reads `==`, `!=`, `&&` and `||` (and still `&`, `|`) and `QEt==<etapa>` holds when the character is on that step of a mission in progress (`QEt!=` never holds). A condition type that the server does not know (`NPC`, `Ce`) stays as it is and the condition does not hold.
+- Generator mapping (from the response's source action, with the first field before `;`): giving an object `id,quantity` becomes `G<id>,<quantity>`; kamas becomes `K<amount>`; learning a profession becomes `J<job>`; starting a mission becomes `M<mission>`; advancing a mission step (`mission;step`) becomes `A<mission>`. A quantity or amount of zero, or one that does not read, and any other type (teleport, dungeon, shop, bank...) stay `X`. When the response has more than one source action, the generator joins those it understands with `+`, in the source order, with the question (`P`) last.
+- **Several actions in one response.** `R<answer>:<action>+<action>...`: each part is one of the actions of the table, and an empty part or one that does not read refuses the line. The server runs `G`, `K`, `J` (without success or failure question), `M` and `A` in order, with each one's warnings going before the response; the last part decides how the dialogue goes on (`P` shows the question, the others close as always). Example (invented numbers): `R9210:M1+P9211` starts mission 1 and shows question 9211. Parts that are not `G`, `K`, `J`, `M` or `A` outside the last position are ignored. What the generator does not understand (teleport, dungeon...) leaves only what remains; if nothing remains, `X` applies.
+- **Question reached only by `ifFalse`.** The generator follows the `ifFalse` of the questions with a condition and writes their `Q` line. The `Q` line takes `:<ifFalse>:<condition>` when the question has a condition and `ifFalse`. The condition comes out already normalized to the form the server reads: `=` becomes `==`, `!` becomes `!=`, `~` becomes `==`, `&` becomes `&&` and `|` becomes `||` (what already has two characters stays); `QE!182` comes out `QE!=182` and `QEt=745` comes out `QEt==745`. The server reads `==`, `!=`, `&&` and `||` (and still `&`, `|`) and `QEt==<step>` holds when the character is on that step of a mission in progress (`QEt!=` never holds). A condition type that the server does not know (`NPC`, `Ce`) stays as it is and the condition does not hold.
 
 ## 6.18 Monster alignment
 
@@ -972,7 +971,7 @@ do not carry time. When the dump has no line for the pair, the importer uses **3
   whether the default applies, or whether the group should stay defeated.
 - **P-G7.** Open, of the server. The orientation of random groups today draws from 0 to 7; the game gives only odd. The
   fixed groups already follow the game; the random ones stay for their own step, so as not to change today's output without a test.
-- **Distinct cells (server rule, §4i).** The server does not allow two groups on the same cell. The game does not check this
+- **Distinct cells (server rule, `41-servidor-jogo.md` §4i).** The server does not allow two groups on the same cell. The game does not check this
   at placement; it stays as our rule until a decision is made.
 - **Alignment and guards.** See P-A1 (§6.18).
 
@@ -1157,19 +1156,19 @@ Optional file `roteiros-npc.txt`, read by `scripts::Scripts::parse` (`crates/gam
 One line per rule, four fields separated by `|`, only numbers and the words below. The rules of the same NPC apply in the file's order.
 
 ```
-<npc>|<estado>|<resposta>|<passos>
+<npc>|<estado>|<answer>|<passos>
 ```
 
 | Field | Values |
 |---|---|
-| `npc` | NPC model (the NPC's numeric name, as in `N<modelo>` of `dialogos`) |
-| `estado` | `-` (any), `avail:<missão>`, `open:<missão>`, `done:<missão>`, `todo:<missão>:<objetivo>`, `has:<missão>:<objetivo>`, `step:<missão>:<etapa>`, `breed:<classe>`, `item:<modelo>` (the bag has at least one), `friends:<n>` (the character's account has at least `n` friends, spec 23 §4); several conditions together joined by `+` (all hold) and `!` in front of one negates it (`open:181+has:181:1811+!has:181:1812`) |
+| `npc` | NPC model (the NPC's numeric name, as in `N<model>` of `dialogos`) |
+| `estado` | `-` (any), `avail:<mission>`, `open:<mission>`, `done:<mission>`, `todo:<mission>:<objective>`, `has:<mission>:<objective>`, `step:<mission>:<step>`, `breed:<class>`, `item:<model>` (the bag has at least one), `friends:<n>` (the character's account has at least `n` friends, spec 23 §4); several conditions together joined by `+` (all hold) and `!` in front of one negates it (`open:181+has:181:1811+!has:181:1812`) |
 | `resposta` | `-` (any), `0` (conversation just opened) or the number of the clicked answer |
-| `passos` | list separated by `;` of `ask:<pergunta>[:<resp>,<resp>...]`, `quest:<missão>`, `bring:<missão>`, `end`, `obj:<missão>:<objetivo>`, `take:<modelo>:<quantidade>`, `xp:<pontos>`, `tp:<mapa>:<célula>`, `give:<modelo>:<quantidade>`, `compass:<x>:<y>`, `fight:<monstro>:<grau>[,<monstro>:<grau>...]`, `ask:<pergunta>:<resp>,...:name`, `ask:<pergunta>:<resp>=<modelo>,...:held` (shows only the answers whose item model the bag has, in the order given), `end`, and at most one `else` (only after a `bring` or `take`), whose following steps run if it fails |
+| `passos` | list separated by `;` of `ask:<question>[:<answer>,<answer>...]`, `quest:<mission>`, `bring:<mission>`, `end`, `obj:<mission>:<objective>`, `take:<model>:<quantity>`, `xp:<points>`, `tp:<map>:<cell>`, `give:<model>:<quantity>`, `compass:<x>:<y>`, `fight:<monster>:<grade>[,<monster>:<grade>...]`, `ask:<question>:<answer>,...:name`, `ask:<question>:<answer>=<model>,...:held` (shows only the answers whose item model the bag has, in the order given), `end`, and at most one `else` (only after a `bring` or `take`), whose following steps run if it fails |
 
 The objective and step numbers are those of the server's mission catalog (`quests::incarnam`), which uses its own numbers in several cases; the generator translates those of the reference game through a table. Examples: `848|open:180+todo:180:1803|0|obj:180:1803;ask:3683` completes the objective and shows the thank-you line; `858|open:181+has:181:1811+!has:181:1812|0|take:8528:1;obj:181:1812;ask:3659;else;ask:3659` takes the item, completes and speaks, or only speaks if it is missing; `868|open:183|3250|xp:5;obj:183:1831;end` gives experience, completes and ends; `872|-|3286|tp:10302:296` ends and takes to the map.
 
-Primitives: `857|open:181+has:181:1811+!item:8528|0|give:8528:1;compass:1:1;ask:3653` puts the item in the bag (only when it does not yet have it, by the state `!item`), points the client's compass to the world coordinates (`IC<x>|<y>`) and speaks; `880|-|3333|fight:1002:2` ends the dialogue and starts the fight against a monster of the given grade (`524|avail:43|1878|quest:43;fight:469:2,469:3,469:4`: the list separated by commas puts an enemy of each model and grade; mission 43, on map 7423); `875|-|0|ask:3766:3397,7659:name` shows the question with the character's name as a parameter (`DQ3766;<nome>|3397;7659`; `ask:<pergunta>::name` is the form without answers). The compass takes coordinates because the server has no map position; the generator reads them from the `maps` language.
+Primitives: `857|open:181+has:181:1811+!item:8528|0|give:8528:1;compass:1:1;ask:3653` puts the item in the bag (only when it does not yet have it, by the state `!item`), points the client's compass to the world coordinates (`IC<x>|<y>`) and speaks; `880|-|3333|fight:1002:2` ends the dialogue and starts the fight against a monster of the given grade (`524|avail:43|1878|quest:43;fight:469:2,469:3,469:4`: the list separated by commas puts an enemy of each model and grade; mission 43, on map 7423); `875|-|0|ask:3766:3397,7659:name` shows the question with the character's name as a parameter (`DQ3766;<name>|3397;7659`; `ask:<question>::name` is the form without answers). The compass takes coordinates because the server has no map position; the generator reads them from the `maps` language.
 
 Example (NPC 870, mission 185):
 
@@ -1189,17 +1188,17 @@ Optional file `missoes.txt`, read by `quests::parse_table` (`crates/game-server/
 Three kinds of line, in order: an `Q` opens the mission, each `S` below it is a step (in file order, adjacent to each other) and each `O` below the `S` is an objective of that step.
 
 ```
-Q<missão>:<npc>:<condição>
-S<etapa>:<xp>:<kamas>:<modelo/qtd,...>:<pergunta>
-O<objetivo>:talk:<npc>
-O<objetivo>:bring:<npc>:<modelo>:<qtd>
-O<objetivo>:defeat:<monstro>:<qtd>
-O<objetivo>:discover[:<x>:<y>]
-O<objetivo>:escort:<x>:<y>
-O<objetivo>:later:<tipo>
+Q<mission>:<npc>:<condition>
+S<step>:<xp>:<kamas>:<model/qty,...>:<question>
+O<objective>:talk:<npc>
+O<objective>:bring:<npc>:<model>:<qty>
+O<objective>:defeat:<monster>:<qty>
+O<objective>:discover[:<x>:<y>]
+O<objective>:escort:<x>:<y>
+O<objective>:later:<type>
 ```
 
-`npc` is the starting NPC (0 = none) and `condição` the condition text of the source table, kept as it came (it may have `:`, which is why it is the last field). The start through the table `missoes-inicio.txt` reads this condition (section 28.1); the dialogue answer `M` does not read it. `pergunta` is the dialogue question of the step's action `1|<pergunta>`, empty if there is none. `talk` (type 1), `bring` (type 3) and `defeat` (type 6, alone) are the types the server fulfills. `discover` (type 4) does not carry a map number in the table, only the world coordinates when the objective has them. With coordinates, the server reads `DiscoverAt { x, y }`: the objective is fulfilled on arrival, by a map change, at any map at those coordinates, and, when the superarea of both maps is known, in the same superarea as the map the character came from (1,5 exists in Incarnam and in Amakna). The map positions (x, y, superarea) come from the `maps` language (`maps_pt.json`) via `--map-positions FILE` (`quests::load_positions`); without the file, no `DiscoverAt` is fulfilled. `discover` without fields stays `later`. `later` keeps the source's type and is not yet fulfilled. Type 9 (talking again with an NPC) carries the NPC in the same column as type 1 (objective 784: NPC 878), so the generator writes it as `talk:<npc>` and the server fulfills it by speaking to that NPC, like any `talk` (mission 190 opens and closes). Only a type 9 without an NPC would come out `later:9`; in the current table, none. A mission without a known step is not written.
+`npc` is the starting NPC (0 = none) and `condition` the condition text of the source table, kept as it came (it may have `:`, which is why it is the last field). The start through the table `missoes-inicio.txt` reads this condition (section 28.1); the dialogue answer `M` does not read it. `question` is the dialogue question of the step's action `1|<question>`, empty if there is none. `talk` (type 1), `bring` (type 3) and `defeat` (type 6, alone) are the types the server fulfills. `discover` (type 4) does not carry a map number in the table, only the world coordinates when the objective has them. With coordinates, the server reads `DiscoverAt { x, y }`: the objective is fulfilled on arrival, by a map change, at any map at those coordinates, and, when the superarea of both maps is known, in the same superarea as the map the character came from (1,5 exists in Incarnam and in Amakna). The map positions (x, y, superarea) come from the `maps` language (`maps_pt.json`) via `--map-positions FILE` (`quests::load_positions`); without the file, no `DiscoverAt` is fulfilled. `discover` without fields stays `later`. `later` keeps the source's type and is not yet fulfilled. Type 9 (talking again with an NPC) carries the NPC in the same column as type 1 (objective 784: NPC 878), so the generator writes it as `talk:<npc>` and the server fulfills it by speaking to that NPC, like any `talk` (mission 190 opens and closes). Only a type 9 without an NPC would come out `later:9`; in the current table, none. A mission without a known step is not written.
 
 Example (mission 173):
 
@@ -1217,9 +1216,9 @@ The generator is `ferramentas/servidor/gerar_missoes.py`. Differences from the h
 
 A rule of this port, a project decision. It is not a rule of the reference. The generator `ferramentas/servidor/gerar_inicio_missoes.py` (lines 1–10 and 23–57) lists the missions that the dialogue (`M`), the script (`quest:`) and the documents (`missao:`) do not start; the file's comment says that the reference server does not start them. The port starts them.
 
-Sibling file of `missoes.txt`, read by `QuestOpenings::load`. Absent: nothing starts by this rule. Empty line or `#` is ignored. Format: `<missão>:npc:<modelo>` or `<missão>:auto`. Repeated mission or a line that does not read: the server refuses the file with the line number. The file's order is the order of choice.
+Sibling file of `missoes.txt`, read by `QuestOpenings::load`. Absent: nothing starts by this rule. Empty line or `#` is ignored. Format: `<mission>:npc:<model>` or `<mission>:auto`. Repeated mission or a line that does not read: the server refuses the file with the line number. The file's order is the order of choice.
 
-- `npc`: opening the dialogue of that model starts at most one mission of the table, the first in file order that has not yet started, is not done, and whose `Q` line condition holds. A model that already gives a mission through the dialogue starts none of this table: a reachable answer with action `M<missão>` in `dialogos.txt`, or a step `quest:` in `roteiros-npc.txt` of that NPC. Those NPCs stay exactly as they were. The conversation that starts the `npc` mission fulfills none of its objectives; speaking again, later, is what fulfills an objective of talking to that NPC.
+- `npc`: opening the dialogue of that model starts at most one mission of the table, the first in file order that has not yet started, is not done, and whose `Q` line condition holds. A model that already gives a mission through the dialogue starts none of this table: a reachable answer with action `M<mission>` in `dialogos.txt`, or a step `quest:` in `roteiros-npc.txt` of that NPC. Those NPCs stay exactly as they were. The conversation that starts the `npc` mission fulfills none of its objectives; speaking again, later, is what fulfills an objective of talking to that NPC.
 - `auto`: the mission starts when the player does something that counts for an objective of the first step (kill, reach a map, duel, answer), and that same action counts. Starting does not end the mission in the same action, unless the step has only that objective. Several `auto` that the same action fulfills all start, in file order. In a conversation, `npc` and `auto` compete for the same single place. A generic objective that the catalog fulfills on opening any dialogue (missions 6, 63, 78, 222, 401 and 492) does not start the mission: the first conversation would start all six and 63 would pay 3000 experience at once. Reaching any map also does not start the mission.
 - The condition of the `Q` line is read only at this start. Empty allows. A text that the condition reader does not read does not allow. The dialogue answer `M` does not read this condition. The mission's minimum level also applies.
 
@@ -1227,8 +1226,8 @@ Sibling file of `missoes.txt`, read by `QuestOpenings::load`. Absent: nothing st
 
 `documentos.txt`, in the server tables folder, generated by `ferramentas/servidor/gerar_tabelas_servidor.py` from the map scripts (`onObjectUseOpenDocument`) and from `Wanted.lua` (`startFromDocHref`). One line per fact, `#` is a comment:
 
-- `placa:<mapa>:<casa>:<documento>:<data>`: the object of the cell opens the document (14 plaques: 13 on 7460, 1 on 7411).
-- `missao:<missão>:<documento>`: the document's link can start the mission (11 missions of the board of 606).
+- `placa:<map>:<cell>:<document>:<date>`: the object of the cell opens the document (14 plaques: 13 on 7460, 1 on 7411).
+- `missao:<mission>:<document>`: the document's link can start the mission (11 missions of the board of 606).
 
 The server reads with `Documents::parse` (`crates/game-server/src/documents.rs`); a malformed line or a repeated cell refuses the file. Without the file there are no plaques.
 
@@ -1254,7 +1253,7 @@ The importer (`retro-importer --only catalogs`, `crates/importer/src/catalogs.rs
 
 Synthetic sample of `monstros-extras.txt`: `253::4,5:-1`.
 
-How the game applies each one is in §32. Open: the output generator (P6). The `.auction` queue is not one of these twelve. The count check of the dump is in §34.
+How the game applies each one is in §33. Open: the output generator (P6). The `.auction` queue is not one of these twelve. The count check of the dump is in §34.
 
 ## 31. Map position and subarea
 
@@ -1307,8 +1306,8 @@ also before the monster table (`Table::with_catalog`), because three tables put 
   5 objects, 7 save point, 24 and 25 morph and return, 40 and 42 start and advance mission. A number outside this list does nothing.
 - **Object action (`acoes-objeto.txt`).** `OU` of a model that has lines runs their types (separated by `;`, arguments by `|`):
   0 teleport, 1 save point, 2 kamas, 26 objects; spends an object. Also: 6 (learns the spell, at grade 6 on
-  map 10129 and at 1 on the others; refuses a spell that does not exist or is already known), 9 (forgets a profession; refuses what is not known, `Im149<ofício>`
-  and `JR<ofício>`), 13 (learns the emote; refuses the known one), 14 (learns the profession, with the rules of the profession master; 27 asks for object 966 in the bag)
+  map 10129 and at 1 on the others; refuses a spell that does not exist or is already known), 9 (forgets a profession; refuses what is not known, `Im149<job>`
+  and `JR<job>`), 13 (learns the emote; refuses the known one), 14 (learns the profession, with the rules of the profession master; 27 asks for object 966 in the bag)
   and 24 (teleports only whoever has a side, and only to a map whose subarea the side holds). A refusal does not spend the object and stops the following types. Types 22
   and 23 (prism) are served before the table (`prism_place`, `prism_recall`). Type 25 (monster group) is not read: the reference reads the group after
   an `@` that the table's lines do not carry. The other types do nothing yet; a consumable without a line goes by the object's own life and energy
@@ -1330,13 +1329,12 @@ grade's text), one line for each grade written in `feiticos.txt`. The server rea
 come before those of monster 0, which are valid for all. Action `-1` always, `-2` once per fight, the others with the condition after `:`. A
 repeated line (same monster and object) counts as the last. When a later file of the dump redoes the table (`DROP TABLE`), an action line with level 0 (which is not the hunter's) returns to the action it had before the redo, or becomes a common draw (`-1`) if it is new. The reader keeps the earlier table (`Store::before_drop`).
 
-**`--check`.** `retro-importer --dump ... [--scripts ...] --check` reads the same tables and prints, for each table of the dump with a file of one line
-per line, how many lines it read, how many it wrote and whether it lost any (`check: <tabela> read N written M ok|DROPS k`), and at the end the ones that lose. It
+**`--check`.** `retro-importer --dump ... [--scripts ...] --check` reads the same tables and prints, for each table of the dump with a file, one line per record, how many lines it read, how many it wrote and whether it lost any (`check: <table> read N written M ok|DROPS k`), and at the end the ones that lose. It
 does not count the item rules (the file keeps only the item that has a rule), the recipes (two tables together) nor the script tables. The
-line also carries the **expected skips** (`expected skips N (motivo)`): lines that the reference itself leaves out, which do not count as loss.
+line also carries the **expected skips** (`expected skips N (reason)`): lines that the reference itself leaves out, which do not count as loss.
 The causes of the losses found by the check are in §35. No table loses lines.
 
-**Script scene (`TC`, `TV`).** The server sends `TC<cena>|<data>`; the client plays the scene and answers `TV<0 or 1>|<casa>|<direção>`; the server puts the
+**Script scene (`TC`, `TV`).** The server sends `TC<scene>|<data>`; the client plays the scene and answers `TV<0 or 1>|<cell>|<direction>`; the server puts the
 character on the cell and, if it went to the end, follows the script. The reference starts a scene only by script (the call of the start-of-game tutorial
 is commented out): the script of the four blacksmiths of the dungeons (models 1278 to 1281). `DC` on them sends question 7674 with answers 7695 and 7696; 7695
 ends the dialogue and plays the dice scene (94 to 97); a won die gives object 11525, `Im0207` and plays the chest scene (98 to 101); a won chest takes the
@@ -1365,6 +1363,6 @@ The package files that the server loads also differ in shape: Rust writes the fo
 
 ## Spell tables from the importer
 
-The tables `feiticos.txt`, `feiticos-criticos.txt`, `feiticos-alvos.txt` and `feiticos-nivel.txt` come from `retro-importer --only spells --dump 04-game.sql ... --dump 09-...sql --out <pasta à parte>`. The effect is written as `id,min,max,terceiro,turnos,chance,dados` (§6.3). An effect with six fields and no dice keeps its duration, and the effects 950 and 951 keep their state number; an earlier generator dropped both. `feiticos-classe.txt` is written empty (P-S2).
+The tables `feiticos.txt`, `feiticos-criticos.txt`, `feiticos-alvos.txt` and `feiticos-nivel.txt` come from `retro-importer --only spells --dump 04-game.sql ... --dump 09-...sql --out <separate folder>`. The effect is written as `id,min,max,terceiro,turnos,chance,dados` (§6.3). An effect with six fields and no dice keeps its duration, and the effects 950 and 951 keep their state number; an earlier generator dropped both. `feiticos-classe.txt` is written empty (P-S2).
 
 The server's tests (`game-server` and `server`) pass with these tables.
