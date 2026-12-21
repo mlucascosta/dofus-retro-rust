@@ -32,7 +32,7 @@ winit + softbuffer. Read together with `13-cena-e-desenho.md`.
   tests.
 - `main` (with a window): reads `DOFUS_RETRO_DADOS` (package folder, required), opens the core without a server, on the entry
   screen. It is not run in the development checks: it opens a window.
-- `frame_from_pack(pasta, mapa)` builds a frame from the package for `--shot`; `main` does not use it.
+- `frame_from_pack(folder, map)` builds a frame from the package for `--shot`; `main` does not use it.
 
 ## 3. What is missing
 
@@ -46,12 +46,12 @@ winit + softbuffer. Read together with `13-cena-e-desenho.md`.
 
 ## 4. Scripted mode (no window)
 
-- `bevy-shell --play ROTEIRO [--record PASTA] [--every MS] [--login ENDERECO] [--account CONTA] [--password SENHA]`
+- `bevy-shell --play SCRIPT [--record FOLDER] [--every MS] [--login ADDRESS] [--account ACCOUNT] [--password PASSWORD]`
   (with `DOFUS_RETRO_DADOS`). Assembles the Bevy `App` with `build_app(true, ...)` (no window or render), opens a fake
   window of 742 × 556 with `PrimaryWindow` only for input and sends each action through the events that `forward_input` reads.
 - Script, one action per line (empty lines and `#` are ignored): `wait MS`, `click X Y` (points of the frame),
   `key Enter|Tab|Backspace|Space`, `type TEXTO` (`$CONTA` and `$SENHA` take the values given on the command line, so the
-  script does not store the account), `shot NOME` (writes `PASTA/NN-NOME.png`, NN is the frame order). With `--every MS`, writes
+  script does not store the account), `shot NAME` (writes `FOLDER/NN-NAME.png`, NN is the frame order). With `--every MS`, writes
   a frame every MS during the `wait`s (`NN-tempo-<ms>.png`).
 - A script error says the line (`linha N: ...`) and exits before opening the server.
 - Module `shells/bevy/src/play.rs` (tests with a core that only records events: parsing, a click lands on a point of the
