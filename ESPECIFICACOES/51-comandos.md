@@ -2,7 +2,7 @@
 
 Scope: the commands the game accepts by text. There are two channels: the **map chat**, where a line starting with
 `.` is a player command, and the **administration console**, the client's `BA<texto>` message, which only answers to
-characters that have an administration group. This file grows as commands are added; each group of commands has its own section.
+characters that have an administration group. Each group of commands has its own section.
 
 ## 1. Access: groups, not numeric levels
 
@@ -19,16 +19,15 @@ can use (or "all"). The groups the game ships with:
 Both "is a player" flags are false in the three groups. There are no other groups; an unknown number is
 "no group" for access purposes.
 
-Project note: the task asked for a "GM level field on the account". The game does not do that, so the field went to the
-**character** (`group`), and the database format went from 3 to **4** (3 was already the one for hashed passwords). The
-character record went from version 1 to 2 (`group` field at the end); a v1 record is read with group `-1`. Migrating from
-format 3 to 4 only rewrites the format number; no data is lost. To create the first administrator without a
-console, the character's text line accepts the suffix `:g<número>` (before the `:j…` of the crafts, or after).
+The group is a field of the **character** (`group`), not of the account. The database format is **4** (3 is the format of
+hashed passwords). The character record is version 2 (`group` field at the end); a version 1 record is read with group `-1`.
+Migrating from format 3 to 4 only rewrites the format number. The character's text line accepts the suffix `:g<número>`
+(before the `:j…` of the crafts, or after), which is how the first administrator is created without a console.
 
 ## 2. The console (`BA<texto>`)
 
 - The message is split into words by space; the first one is the command.
-- Whoever has no group that knows it: the game **disconnects** the player (no group). This is followed: suit: without a group, the session closes.
+- Whoever has no group that knows the command: the game **disconnects** the player; this server does the same (the session closes).
 - If the group does not have the command: reply `Commande invalide !` (normal notice).
 - The comparison with the list of a restricted group is **exact, case-sensitive**; an "all" group accepts any name, and
   a name nobody implements gets no reply. The implemented commands compare case-insensitively.
@@ -37,7 +36,7 @@ console, the character's text line accepts the suffix `:g<número>` (before the 
   2 success.
 - Each console line from a character with a group is recorded in the server log (account, character, line).
 
-### commands ported
+### Commands
 
 | Command | Effect |
 |---|---|
@@ -69,7 +68,7 @@ refuses (pending item).
 Test order: help, all, noall, staff/admin, deblo, infos, master/maitre/maître/maestro, pass, interval,
 start/astrub, walkfast, vip, savepos, transfert, banque, groupe, event, auction.
 
-### ported
+### Commands
 
 | Command | Effect |
 |---|---|
@@ -94,7 +93,7 @@ start/astrub, walkfast, vip, savepos, transfert, banque, groupe, event, auction.
 - `TP` to an offline target, and the target that only enters the game after the teleport (still without `GI`): no handling.
 - The console commands have no rate limit; the game does not either.
 
-## 5. commands ported
+## 5. Administration commands: characters and items
 
 Target of a command: the game looks for the character **online** by name; where the text says "or the own one" it is because the game
 falls back to the character itself when the name does not exist (and does not reply with an error).
@@ -114,13 +113,13 @@ Pending items:
 - `ITEM`: the game draws the object's attributes (or uses the maximum with `MAX`) and accepts a fifth argument that binds the
   object to the cited player; the server does not draw object attributes yet (the shop also gives the object without attributes),
   so `jp` and the fifth argument are read and ignored. Creation objects without a template text and mount certificates
-  (the game handles each one separately) were not ported.
+  (the game handles each one separately) are not implemented.
 - `LEVEL`: the game also gives 5 capital points, 1 spell point and the spells of the level; the server does not yet store
   these points. Without an experience table the level goes up but the experience has no value of its own.
 - `KAMAS` and `LEVEL` with a name that is not online fall back to the own character, as in the game.
 - `SETGROUPE`: the game only looks for characters online; here too.
 
-## 6. commands ported
+## 6. Administration commands: fights and effects
 
 | Command | Effect |
 |---|---|
@@ -133,21 +132,21 @@ Pending items:
 
 Pending items:
 - **`SPAWN`** (monster group on the cell of whoever types, in the format `monstro,graumin,graumax;…`, grade drawn among those
-  that fit the range, group that is not fixed): not ported. It requires groups created at run time; today the groups of a map come from the table and each one is found by its order number (`Monsters::group(mapa, k, …)`), and
+  that fit the range, group that is not fixed): not implemented. It requires groups created at run time; today the groups of a map come from the table and each one is found by its order number (`Monsters::group(mapa, k, …)`), and
   the presence, the encounter and the fight start from that number. A record of groups created at run time touches `monsters.rs`,
-  `combat.rs` and the presence (and the work of the dungeons).
-  It is left for its own round.
+  `combat.rs` and the presence (and the dungeons).
+  It is left for later.
 - `STARTFIGHT` when the fight has already started: the game calls the start again and replies the same text; here nothing changes and the
   reply is the same.
 - `ENERGIE`: the game accepts a negative sum (energy below zero). The server uses -1 as "dead"; a sum below
-  zero, or a dead target, changes nothing (pending item).
+  zero, or a dead target, changes nothing.
 - Of the game's catalog commands still without code: `WHO`/`WHOALL` (they need a class name and IP), `MUTE`/`JAIL`/
   `BAN…` (account state does not exist yet), `RES` (ghost and phoenix statue exist, but the game changes states
   that we do not store yet), `KICKALL`, `SHUTDOWN`/`EXIT`/`ETATSERVER`, `MORPH`/`SIZE`, `ADDNPC`/`DELNPC`, the trap ones
   (`…TRIGGER`), the fight-map ones (`…FIGHTPOS`, `…SF`), the mission, crafting and guild ones, the sub-area monster ones
   and the raw packet ones (`SEND…`).
 
-## 7. Moderation and lookup batch 1
+## 7. Moderation and lookup
 
 Code in `session/console_admin.rs`; state in `moderation.rs` (in the `Presence`); replies to the player in Portuguese in
 `retro_game::texts` (`admin_*`). One test per command.
@@ -160,7 +159,7 @@ Code in `session/console_admin.rs`; state in `moderation.rs` (in the `Presence`)
 | `ETATSERVER <n>` | stores the server state (1 without a number) |
 | `SHOWITEM`, `SHOWBANK <nome>` | objects (number, model, quantity) and kamas of the character or of the account's bank |
 | `JAIL <nome>`, `UNJAIL <nome>` | prison: map 666, one of four cells drawn at random; an administration group cannot be jailed; target in a fight or offline: error; `UNJAIL` takes to the save point only those who are on the prison map |
-| `BAN <nome> [dias]`, `BANACCOUNT <conta>`, `BANBYID <n>`, `UNBAN <nome>` | ban or free the account (without days, forever); whoever is online receives the kick (in a fight, only the `Im1201` notice); a banned account no longer chooses a character. Memory only: the refusal at login and the saving belong to S1 |
+| `BAN <nome> [dias]`, `BANACCOUNT <conta>`, `BANBYID <n>`, `UNBAN <nome>` | ban or free the account (without days, forever); whoever is online receives the kick (in a fight, only the `Im1201` notice); a banned account no longer chooses a character. Memory only: the refusal at login and the saving belong to the login server |
 | `KICKALL` | kicks (`M04`) everyone who has no group |
 | `RES [nome]` | dead from energy comes back with 1000; the others get full life; in a fight: error |
 | `SHUTDOWN <1\|0> [min]`, `EXIT` | schedules (30 min without a number) or cancels the restart; at 15 min or less it blocks fights; warns everyone (`Im115`); at the end of the countdown, or with `EXIT`, the server clock saves and exits (`net::restart_tick`). The game, when cancelling, leaves the fights blocked; here they are released |
@@ -172,9 +171,9 @@ Code in `session/console_admin.rs`; state in `moderation.rs` (in the `Presence`)
 | `JOBLEFT` | releases the workshop that is waiting |
 
 Pending items: IP commands (`BANIP`, `BANBYIP`, `UNBANIP`, `MUTEIP`, `UNMUTEIP`; the game server does not store the IP), `KICKFIGHT`,
-`RENAMEPERSO` (the name is the key of the objects), `SPAWN` (§6), `XPJOB`, `LJOB` and the rest of set 2.
+`RENAMEPERSO` (the name is the key of the objects), `SPAWN` (§6), `XPJOB`, `LJOB` and the rest of §8.
 
-## 8. Administration batch 2
+## 8. Administration, second group
 
 Code in `session/console_lot2.rs`; replies in Portuguese in `retro_game::texts` (`admin_*`). One test per command.
 
@@ -196,14 +195,13 @@ Code in `session/console_lot2.rs`; replies in Portuguese in `retro_game::texts` 
 
 ### Recorded ban
 
-The ban (`BAN`, `BANACCOUNT`, `BANBYID`, `UNBAN`) now goes to the database (`store`, table `bans`: account and the second
+The ban (`BAN`, `BANACCOUNT`, `BANBYID`, `UNBAN`) goes to the database (`store`, table `bans`: account and the second
 when it ends, or without an end), on each change, and the server reads it again on startup. The refusal when choosing a character (`AS`)
-already existed (§7) and now holds after a restart.
+(§7) holds after a restart.
 
-Pending items of set 2:
+Pending items:
 - `SPAWN` (§6), the IP ones (`BANIP`, `BANBYIP`, `UNBANIP`, `MUTEIP`, `UNMUTEIP`: the game server does not store the IP).
-- `KICKFIGHT`, `ENDFIGHT`, `ENDFIGHTNULL`, `ENDFIGHTALL`, `CLEANFIGHT`: they touch the fight engine, which another front is
-  touching.
+- `KICKFIGHT`, `ENDFIGHT`, `ENDFIGHTNULL`, `ENDFIGHTALL`, `CLEANFIGHT`: they touch the fight engine, which is changed elsewhere.
 - `MORPH`, `SIZE`, `DEMORPHALL`, `FULLMORPH`, `UNFULLMORPH` (the character has no changeable appearance), `TITRE`, `INV`,
   `EMOTE`, `LSPELL`, `UNLSPELL`, `GETCASES`, `RETURNTP`, `SAVETHAT`, `APPLYTHAT`.
 - Traps (`ADDTRIGGER`...), map (`ERASEMAP`, `RMOBS`, `MOVEMOB`, `ADDNPC`, `DELNPC`...), sub-area monsters,
@@ -211,7 +209,7 @@ Pending items of set 2:
 - `RENAMEPERSO`: whoever is online sees the old name until they enter again; the name is the key of the objects and of the stall
   and of nothing else the server stores by name (to check when the name stops being a key).
 
-## 9. Batch 2 of player commands
+## 9. Player commands, second group
 
 | Command | Effect |
 |---|---|
@@ -230,12 +228,12 @@ Pending items: `.groupe` (group with the other characters of the same connection
 `LISTMAP`: lists the maps that are in the same world position as the map of whoever types, `número | ` for each one, by the
 world position table of the importer (spec 46 §31); without a position for the map, a line warns.
 
-## 10. Batch 3 of administration and the group
+## 10. Administration and the group
 
 Code: `session/console_lot3.rs` (commands), `edits.rs` (adjustments to the commands, memory only: the server goes back to the tables on restart),
 `parties.rs` and `session/party.rs` (group). Texts in `retro_game::texts` (block "Console, lote 3").
 
-**Group packets (S12b).** `PF+<id>` / `PF-<id>`: follow (compass `IC` on the followed one's cell, reply `PF+<id>`; the followed one
+**Group packets.** `PF+<id>` / `PF-<id>`: follow (compass `IC` on the followed one's cell, reply `PF+<id>`; the followed one
 receives `Info` 052 with the name of whoever follows them); `PF-` undoes it (compass erased, `PF-`, the followed one receives `Info` 053). `PG+<id>` /
 `PG-<id>`: the same for the whole group (`Info` 0178). `PW`: lists `x;y;mapa;2;id;nome` of each member. Leaving the group undoes
 following. The live sheet `PM~` goes to the whole group when the member's life, level or position change (`LIFE` command, sheet
@@ -281,12 +279,12 @@ redone, end of fight).
 stays stored for `RETURNTP`. The placement, NPC, shop, placed groups and trigger adjustments last while the server
 runs.
 
-Pending items of set 3: solved in set 4 (§11), except `GSMOBSUBAREA` and `ADDMOBSUBAREA`, which only store the numbers (the
+Open items: solved in §11, except `GSMOBSUBAREA` and `ADDMOBSUBAREA`, which only store the numbers (the
 group draw does not read them), and the pen cells of `A1` and `C1`, which do not yet enter the real pen.
 
-## 11. Batch 4 : the last commands and the real effects
+## 11. The last commands and the real effects
 
-With this set the catalog closes at 158 of 158 commands (module `session/console_lot4.rs`; one test per command).
+The catalog is complete: 158 of 158 commands (module `session/console_lot4.rs`; one test per command).
 
 Administrator:
 
@@ -301,7 +299,7 @@ Player:
 | Command | What it does |
 |---|---|
 | `.groupe` | puts into a group the characters in play at the same address as whoever types (`Parties::join`, without an invitation) |
-| `.event` | enters the open event (`Events`: open, full, same network, already started); the event itself has no games yet (the reference has two and reads the table of a database that the package does not bring; marked as such) |
+| `.event` | enters the open event (`Events`: open, full, same network, already started); the event itself has no games yet (the reference has two and reads a database table that the package does not bring) |
 | `.auction [mostrar\|preço]` | the auctioneer's sale queue: up to 3 per seller, price from 10 to 1.000.000; the exchange with the auctioneer is not done, the "aberto" state is marked by code |
 | `.master [nome]` | turns master mode on and off, or passes the leadership to another group member; notifies the group |
 | `.pass` | turns on and off, for the follower, the option to pass the turn |
@@ -310,7 +308,7 @@ Player:
 Master mode: whoever has the mode on takes the group's followers to the same map and cell on each map change
 (`Order::Teleport`). When the master enters a fight that already exists (`GA903`), each follower on the same map and outside a fight receives `Order::JoinFight` and enters the same fight after the seconds of its `.interval`. Leaving the group, or changing the leader, erases the master and the options of whoever leaves. Substitute: `.pass` only stores the option.
 
-Real effects (before, they only stored the signal), each with a test:
+Real effects, each with a test:
 
 | Signal | Effect |
 |---|---|
