@@ -16,7 +16,8 @@ Server   ███████████████████░  96%
 Client   █████████████████░░░  87%
 ```
 
-The total is the mean of the server (26 areas) and the client (36 areas).
+The total is the mean of the server (26 areas) and the client (36 items, C1 to C25 with their sub-items, grouped below
+into 14 areas; the code and the specifications cite those C ids).
 
 ## Server (96%)
 
@@ -53,20 +54,20 @@ The total is the mean of the server (26 areas) and the client (36 areas).
 
 | Area | State | What is missing |
 |---|---|---|
-| Protocol, data readers, maps, path, line of sight | done | — |
-| Map drawing | done | a side-by-side check against the original client, by eye |
-| Figures and animations | partial | painting and directions checked by eye; accessory cell; mount in a fight |
-| Entry, servers, characters, creation | partial | registration, nickname choice, server list and character migration screens |
-| Game bar | partial | icons of the spells and items tabs; dragging objects onto the bar; the tabs are drawn upright, the mold turns them |
-| Inventory and equipment | partial | sheet of a worn item; kind filters above the bag; custom sets |
-| Spells and characteristics | done | scrolling of a long spells list |
-| Fight interface | partial | spectator mode; fight waiting room; part of the result screens |
-| NPC, dialogue, quests, trades, bank, jobs | partial | market and player market drawing; public and safe crafting; list scrolling |
-| World and social (friends, group, emotes, world map, guild) | partial | ignored players tab; world map zoom; the guild window covers the bar buttons |
-| Sound | done | listening check by the author |
-| Effects and particles | partial | 23 particle effects without animation |
-| Bevy shell | partial | sound and a local map (it opens the entry screen only) |
-| Tutorial and quests through the client | partial | frames per step |
+| Protocol, data readers, maps, path, line of sight (C1–C12, C22, C23) | done | — |
+| Map drawing (C13) | done | a side-by-side check against the original client, by eye |
+| Figures and animations (C14–C16) | partial | painting and directions checked by eye; accessory cell; mount in a fight |
+| Entry, servers, characters, creation (C17) | partial | registration, nickname choice, server list and character migration screens |
+| Game bar (C18) | partial | icons of the spells and items tabs; dragging objects onto the bar; the tabs are drawn upright, the mold turns them |
+| Inventory and equipment (C18c) | partial | sheet of a worn item; kind filters above the bag; custom sets |
+| Spells and characteristics (C18a, C18b) | done | scrolling of a long spells list |
+| Fight interface (C19, C21f–C21h) | partial | spectator mode; fight waiting room; part of the result screens |
+| NPC, dialogue, quests, trades, bank, jobs (C20, C20c–C20e) | partial | market and player market drawing; public and safe crafting; list scrolling |
+| World and social: friends, group, emotes, world map, guild (C20b) | partial | ignored players tab; world map zoom; the guild window covers the bar buttons |
+| Sound (C21) | done | listening check by the author |
+| Effects and particles (C21e) | partial | 23 particle effects without animation |
+| Bevy shell (C24) | partial | sound and a local map (it opens the entry screen only) |
+| Tutorial and quests through the client (C25) | partial | frames per step |
 
 Interface measures from real-pack tests: all 295 interface molds of the data pack are in use; one test clicks 313
 controls of the game screens without a single panic and lists the ones that do nothing.

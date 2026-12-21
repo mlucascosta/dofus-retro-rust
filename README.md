@@ -39,7 +39,7 @@ What each bar counts (strict counting, from the tables of [PORTE.md](PORTE.md); 
   jobs, trade, guilds, houses, mounts, alignment, dungeons, admin commands, saving and the data importer. What is
   left is mostly data the reference itself does not have (empty tables, quests without a known start) and checks
   against a running original server.
-- **Client (87%)**: 36 areas of the client: map and character drawing, animations, sound, every interface
+- **Client (87%)**: 36 items of the client (grouped into 14 areas in PORTE.md): map and character drawing, animations, sound, every interface
   window, fights, the shortcut bar, the inventory, keyboard shortcuts and the two shells. What is left needs a
   person: looking at the screens and listening to the sounds side by side with the original, and playing whole
   sessions with the window.
@@ -96,7 +96,7 @@ The port goes in small increments, one feature at a time:
 | `crates/login-server` | Login server: accounts, server list, queue |
 | `crates/game-server` | Game server: characters, maps, NPCs, shops, trades, parties, fights (spells, effects, formulas, monster AI), jobs |
 | `crates/server` | Both servers in one binary, with end-to-end tests |
-| `crates/importer` | Reads the game database dump and writes the server tables into the embedded database |
+| `crates/importer` | Reads the game database dump and writes the server's data tables into the data pack (outside the repository) |
 | `crates/store` | Embedded database used by the servers (accounts, characters, bans, friends, items; spec 49) |
 | `shells/bevy` | First step of a Bevy shell (outside the default workspace members) |
 
