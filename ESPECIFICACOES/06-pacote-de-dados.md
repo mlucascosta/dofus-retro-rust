@@ -42,8 +42,8 @@ environment variable `DOFUS_RETRO_DADOS`.
  ]}
 ```
 
-- `id` unique and stable; `caminho` relative, without `..`; `familia` is one of the 17 rows of the "Destination of each SWF" table
-  in `PORTE.md` (`retro_data::pack::FAMILIES`).
+- `id` unique and stable; `caminho` relative, without `..`; `familia` is one of the families in `retro_data::pack::FAMILIES`
+  (the target formats are in `04-destino-dos-swf.md`).
 - `estado`: `convertido` (the target exists: a file, or a non-empty folder), `falhou` (the converter log says the last attempt
   failed; `motivo` gives why) or `pendente`.
 - Types: `idioma`, `mapa`, `figura`, `ilustracao`, `item`, `feitico`, `grafico_de_mapa`, `interface`, `musica`,
