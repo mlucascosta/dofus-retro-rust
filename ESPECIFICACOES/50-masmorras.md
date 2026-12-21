@@ -461,7 +461,7 @@ with `alone`): in a group the marks 566 to 568 stay at 0. Now each member fights
 heal. (2) The group of 7 monsters on map 488 (`255`, three `104`, three `48`) was a real defeat, not a fallen ally: the four
 ended without life and without knocking down the enemies; but in the saved test the fighters did not even have the spell list (`PACK_SPELLS`
 was only filled by `spend`, which the saved state does not call): `party_from_saved_state` now reads the spells from the `SL` and calls
-`spend`. The draw of 488 became a stand-in in the group's state (only 104, two per group, like that of 188), because the real draw
+`spend`. The draw of 488 became a stand-in the group's state (only 104, two per group, like that of 188), because the real draw
 only gives the pair of 104 in groups of 6 to 8. (3) The group waits for a new draw of up to four monsters (80 attempts), instead of
 attacking seven.
 **Blocker.** In the saved test member 0 beats the group `[(31, 2), (63, 3)]` of 174 alone; member 1, against
@@ -1382,7 +1382,7 @@ Ten rooms of ten by the branch through 8543 and six of six by the direct branch 
 
 **Done.**
 - Quest **10** (NPC 463 on 7546; questions 1903, answers 1648 and 1641 `M10`, the condition `QE!=10` holds): four deliveries of item 6788 (NPC 464, 482, 467, 453), the talk, the generic objective 59 (rule), the delivery of 6787 and the last of 6788 to 477; pays 1000, 2000 plus 500 kamas, 2000 plus 250 kamas and 5000 XP, and ends (056). Test `character_plays_quest_10_to_the_end_over_sockets`, 14 s in debug.
-- Quest **13** (NPC 468 on 7391; question 1895, answer 1642 `M13`, the condition `QE!=13` holds): generic objective 65 (rule), the talk, objective 67 and the delivery of 6862 to 497 (7545) and the last talk; pays 750, 3000, 3000 and 9000 plus 2500 kamas, and ends. Objective 67 ("discover the creature's lair") got a stand-in in `quests.rs`: map 7323, the only fixed group of monster 453 (the same that gives 6862 with chance 100 in `drops.txt`). Engine test `the_lair_objective_of_quest_13_reads_the_map_of_its_fixed_group`; socket test `character_plays_quest_13_to_the_end_over_sockets`, 14 s.
+- Quest **13** (NPC 468 on 7391; question 1895, answer 1642 `M13`, the condition `QE!=13` holds): generic objective 65 (rule), the talk, objective 67 and the delivery of 6862 to 497 (7545) and the last talk; pays 750, 3000, 3000 and 9000 plus 2500 kamas, and ends. Objective 67 ("discover the creature's lair") got a stand-in `quests.rs`: map 7323, the only fixed group of monster 453 (the same that gives 6862 with chance 100 in `drops.txt`). Engine test `the_lair_objective_of_quest_13_reads_the_map_of_its_fixed_group`; socket test `character_plays_quest_13_to_the_end_over_sockets`, 14 s.
 - Stand-ins of the two tests: the generic objective (59 and 65), the NPCs' delivery and step-passing rules (no package script reads them) and the items in the backpack (6787 and 6788 with no source in the package; 6862 falls from monster 453). Real steps: the start by the table, real exits and grades, notices 054, 055, 056, 08, 045.
 - Side finding: when the next step's talk is already marked in the dialogue's opening (a talk objective), the next step appears with the talk marked (`62,1`) and the payment of the previous step comes out in the same talk.
 
@@ -1517,7 +1517,7 @@ Test times: 775, 40 s; 777, 38 s; 781, 48 s; 772, 26 s (`--release` build).
 
 ## T304 (the stand-ins 1 to 6 of quests checked against the reference)
 
-Each stand-in in list (b) 1 to 6 of `PORTE.md` was looked for in the dump's tables (`quest_objective`, `npcs`, `npc_template`) and in all of the reference's data scripts (maps, NPCs, quests, the wanted board). Result, item by item:
+Each stand-in list (b) 1 to 6 of `PORTE.md` was looked for in the dump's tables (`quest_objective`, `npcs`, `npc_template`) and in all of the reference's data scripts (maps, NPCs, quests, the wanted board). Result, item by item:
 
 1. **NPC 813 and the wanted ones' groups: no data.** The dump does not place 813 (nor 488) on any map and no map script lists him; his script is in a folder of untested scripts, with no position. The twelve monsters of the board also have no position: the board only trades the trophy for a reward (the character wears the trophy in the disguise slot and answers guard 606). They remain as marked stand-ins (`STAND_INS`, `WANTED_STAND_INS`).
 2. **Discover a map: only two objectives have a map in the reference, and both are already on the server.** 264 (quest 45, map 7571) and 750 (quest 173, map 10307, in the package as a coordinate). The other type-4 objectives only carry a place name in the dump; with no data, they stay as stand-ins.

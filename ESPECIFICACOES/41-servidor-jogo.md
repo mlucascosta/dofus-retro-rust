@@ -64,7 +64,7 @@ text (`characters.txt`), one line per character:
 - ASK has no sheet field in the protocol: the sheet comes only with `As` when entering the map.
 - Visual proof: graphic client with `--script saida:25:434:675` created the character Prova (class 1, male)
   and the screen shows the figure with the name and the life bar 50 on map 25. The walk to the exit did not happen in that
-  run (the client did not send `GA`); see the the server record.
+  run (the client did not send `GA`); see the server record.
 
 ### 3b. Create and delete (S2, second part)
 
@@ -734,7 +734,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   `SPELL_RANGE`); effects other than attributes (damage, resistance, etc.) change nothing; `Ow` load (the Rust client does not read it; not sent);
   the jets come out at the minimum, not drawn.
 - `--give` (proof) puts the object with the model's base effects, like an item gained in the fight; before, it went without effects and the sheet
-  did not change (finding of the the server proof).
+  did not change (finding of the server proof).
 - Synthetic tests (effects invented with the constants, no real model id): reading of the text and value of the fourth
   field, sum and accumulation, `As` after wearing and taking off (maximum life, AP, strength), prospecting higher than a drop's ceiling
   (`fight::tests::the_prospection_of_the_worn_objects_lets_a_higher_ceil_drop`), AP and MP of the fight's turn coming from the sheet
