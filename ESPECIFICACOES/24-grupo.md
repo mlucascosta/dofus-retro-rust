@@ -8,22 +8,22 @@ Players who walk and fight together. Written from the behavior of the real serve
 
 | Message | Direction | What it says |
 |---|---|---|
-| `PI<nome>` | client | invites the player with that character name |
-| `PIK<quem convidou>\|<quem foi convidado>` | server | there is an open invitation (both receive it) |
-| `PIE<motivo>` | server | the invitation was not made: `n` not found, `a` already in a group, `f` group full |
+| `PI<name>` | client | invites the player with that character name |
+| `PIK<inviter>\|<invitee>` | server | there is an open invitation (both receive it) |
+| `PIE<reason>` | server | the invitation was not made: `n` not found, `a` already in a group, `f` group full |
 | `PA` | client | accepts the invitation |
 | `PR` | client | declines the invitation (whoever invited cancels with the same message) |
 | `PR` | server | the invitation closed without a group |
-| `PCK<nome do líder>` | server | the character is in a group |
-| `PL<membro>` | server | who leads |
-| `PM+<membro>\|...` | server | joined (on creation all of them come) |
-| `PM~<membro>\|...` | server | a member's numbers changed (life, level) |
-| `PM-<membro>` | server | left |
+| `PCK<leader name>` | server | the character is in a group |
+| `PL<member>` | server | who leads |
+| `PM+<member>\|...` | server | joined (on creation all of them come) |
+| `PM~<member>\|...` | server | a member's numbers changed (life, level) |
+| `PM-<member>` | server | left |
 | `PV` | client | leaves the group |
-| `PV<membro>` | client | removes that member (leader only) |
-| `PV[<quem>]` | server | the character is outside the group (with a number: removed by that member) |
+| `PV<member>` | client | removes that member (leader only) |
+| `PV[<who>]` | server | the character is outside the group (with a number: removed by that member) |
 
-A member is `id;nome;figura;cor;cor;cor;itens;vida,máximo;nível;iniciativa;prospecção;lado`.
+A member is `id;name;sprite;color;color;color;items;life,max;level;initiative;prospecting;side`.
 
 - The group has a leader; if they leave, the server picks another and sends `PL`.
 - A group of one is dissolved by the server (`PV` for whoever is left).
