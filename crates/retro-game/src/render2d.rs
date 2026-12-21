@@ -134,7 +134,7 @@ fn quest_mark(
     let frame = {
         let s = rec.sheet(sheet);
         let an = s.animations.first()?;
-        animator.frame(an, crate::animation::PLAYER_FRAME_RATE, now_ms)
+        animator.frame(an, s.frames_per_second, now_ms)
     };
     let mut p = rec.piece(sheet, 0, frame)?;
     let k = 1.0 / p.zoom;
@@ -175,7 +175,7 @@ pub fn draw_actor(
     if let Some((f, m)) = mount {
         if let Some((anim, flip)) = select(rec.sheet(f), &a.action, a.direction, "_Back") {
             let sheet = rec.sheet(f);
-            let q = a.animator.frame(&sheet.animations[anim], crate::animation::PLAYER_FRAME_RATE, now_ms);
+            let q = a.animator.frame(&sheet.animations[anim], sheet.frames_per_second, now_ms);
             let e = (if flip { -size.0 } else { size.0 }, size.1);
             // the saddle (attachment "0" of the back layer) says where the rider sits
             let an = &sheet.animations[anim];
@@ -201,7 +201,7 @@ pub fn draw_actor(
             let sheet = rec.sheet(f);
             let an = sheet.animations[anim].clone();
             let z = sheet.zoom.max(1) as f32;
-            let q = a.animator.frame(&an, crate::animation::PLAYER_FRAME_RATE, now_ms);
+            let q = a.animator.frame(&an, sheet.frames_per_second, now_ms);
             let e = (if flip { -size.0 } else { size.0 }, size.1);
             // the top of the visible art, not of the crop: the crop may have transparent rows above the head
             let (top, _) = rec.visible_rows(f, anim, q);
@@ -245,7 +245,7 @@ pub fn draw_actor(
     if let Some((f, m)) = mount {
         if let Some((anim, flip)) = select(rec.sheet(f), &a.action, a.direction, "_Front") {
             let sheet = rec.sheet(f);
-            let q = a.animator.frame(&sheet.animations[anim], crate::animation::PLAYER_FRAME_RATE, now_ms);
+            let q = a.animator.frame(&sheet.animations[anim], sheet.frames_per_second, now_ms);
             let e = (if flip { -size.0 } else { size.0 }, size.1);
             if let Some(p) = animation_piece(rec, f, anim, q, origin, e, slot_colors(&m.colors)) {
                 scene.push(order, Drawing::Piece(p));

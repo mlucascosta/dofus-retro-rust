@@ -204,7 +204,7 @@ pub fn for_map(
         let (n, fps, random) = {
             let f = rec.sheet(sheet);
             let a = &f.animations[anim];
-            (a.frames.len(), crate::animation::PLAYER_FRAME_RATE, a.random)
+            (a.frames.len(), f.frames_per_second, a.random)
         };
         let frame = match p.fixed_frame {
             Some(q) => (q as usize).min(n.saturating_sub(1)),

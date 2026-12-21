@@ -1165,6 +1165,40 @@ impl Script {
                     Self::click_cell(app, cell);
                     return Some(format!("summons with spell {spell} on cell {cell}"));
                 }
+                // then the summons are made stronger, as an osamodas plays them: a spell that neither hurts nor
+                // summons (more AP or MP, more power, less damage taken, a heal) on one of my summons, the most hurt
+                // one first; each spell once a turn
+                let mine: Vec<&retro_game::fight::Fighter> = f
+                    .fighters
+                    .values()
+                    .filter(|x| x.summoned && !x.dead && x.life > 0 && x.team.is_some() && x.team == me.team)
+                    .collect();
+                let support = levels
+                    .iter()
+                    .filter(|(id, l)| {
+                        !hurts(l)
+                            && !l.effects.iter().any(|e| e.effect == SUMMON_EFFECT)
+                            && !self.turn_tries.contains_key(id)
+                    })
+                    .find_map(|(id, l)| {
+                        let mut by_hurt = mine.clone();
+                        by_hurt.sort_by_key(|x| x.life * 100 / x.max_life.max(1));
+                        by_hurt
+                            .into_iter()
+                            .map(|x| x.cell)
+                            .find(|c| {
+                                f.check_cast(grid, l, *c).is_ok()
+                                    && f.check_limits(*id, l, *c).is_ok()
+                                    && clickable_point(grid, *c).is_some()
+                            })
+                            .map(|c| (*id, c))
+                    });
+                if let (Some((spell, cell)), true) = (support, actions < 12) {
+                    *self.turn_tries.entry(spell).or_default() += 1;
+                    app.game.select_spell(spell);
+                    Self::click_cell(app, cell);
+                    return Some(format!("boosts a summon with spell {spell} on cell {cell}"));
+                }
                 let spell = levels
                     .iter()
                     .filter(|(_, l)| hurts(l))

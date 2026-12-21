@@ -6,10 +6,6 @@ use retro_data::sheet::{Event, FrameSheet, SheetAnimation};
 /// Protocol direction (0 to 7) → animation letter on the sheet and whether it flips. Sheets have five directions
 /// (`S R L F B`); the other three come from flipping. **To be checked with the original client open** (open item
 /// in `05-figura.md`): this is the only place of this rule.
-/// Frame rate of every clip timeline: a movie loaded by the program plays at the rate of the root movie (the preloader,
-/// 60 frames a second), whatever rate its own file declares (spec 13).
-pub const PLAYER_FRAME_RATE: f64 = 60.0;
-
 pub const SHEET_DIRECTION: [(&str, bool); 8] =
     [("R", false), ("F", false), ("S", false), ("F", true), ("R", true), ("B", true), ("L", false), ("B", false)];
 

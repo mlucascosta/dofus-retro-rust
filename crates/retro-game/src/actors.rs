@@ -179,7 +179,7 @@ impl MapActor {
         if let Some(f) = rec.sprite(self.sprite) {
             if let Some((a, _)) = select(rec.sheet(f), &self.action, self.direction, "") {
                 let sheet = rec.sheet(f);
-                events = self.animator.advance(&sheet.animations[a], crate::animation::PLAYER_FRAME_RATE, now_ms);
+                events = self.animator.advance(&sheet.animations[a], sheet.frames_per_second, now_ms);
             }
             // an emote that ended becomes its held pose when the sprite has one (sitting), or standing again
             let emote = self.action.strip_prefix("emote").and_then(|n| n.parse::<u32>().ok());

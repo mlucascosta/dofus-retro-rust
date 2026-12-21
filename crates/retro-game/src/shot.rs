@@ -206,6 +206,8 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     // the world-map panel of the map of the frame
     ui.toggle(crate::windows::Kind::WorldMap, &mut game);
     others.push(("world-map.png".to_owned(), draw(&ui, &game, rec)));
+    // the world map lives in the travel panels, not in `window`: toggled again, it closes
+    ui.toggle(crate::windows::Kind::WorldMap, &mut game);
     ui.window = None;
     // the character sitting (the held pose of the "sit" emote), turned to the other side, with the emotes panel closed
     {
@@ -604,7 +606,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     } else {
         rec.sheet_at(&format!("feiticos/{nested}")).map_or(0, |f| {
             let sheet = rec.sheet(f);
-            let fps = crate::animation::PLAYER_FRAME_RATE;
+            let fps = if sheet.frames_per_second > 0.0 { sheet.frames_per_second } else { 12.0 };
             let n = sheet.animations.first().map_or(1, |a| a.frames.len());
             (n as f64 / fps * 500.0) as u64
         })

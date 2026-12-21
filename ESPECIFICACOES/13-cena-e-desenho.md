@@ -41,12 +41,7 @@ misturado por cima com transparência normal multiplicada pela opacidade.
 
 ## 4. Animação
 
-O quadro sai do **tempo** (ms desde o início × 60), não do número de quadros desenhados. Todo clipe anda a **60 quadros
-por segundo**, seja qual for a velocidade gravada no seu SWF (e em `quadros_por_segundo` da folha): o programa é um filme
-AS2 (Flash 8) cuja raiz é o `preloader.swf`, de 60 quadros por segundo, e um filme carregado por outro anda na velocidade
-da raiz. Conferido em 21/12/2026 no cabeçalho dos SWF do cliente de Mac (`preloader.swf` 60, `loader.swf` 20, figura 80
-60, figura 83 12); antes o porte usava a velocidade de cada folha, e as figuras de 40 (a maioria) andavam 1,5 vez mais
-devagar.
+O quadro sai do **tempo** (ms desde o início × quadros por segundo da folha), não do número de quadros desenhados.
 Laço volta ao início; sem laço para no último. Eventos da folha (`som`, `fim`, `parar`, `remover`) disparam **uma
 vez** quando o quadro é alcançado (também quando vários quadros passam entre dois passos). `parar` congela no quadro;
 `fim` (ou o último quadro sem laço) avisa o dono, que volta à animação parada; `remover` tira o efeito.

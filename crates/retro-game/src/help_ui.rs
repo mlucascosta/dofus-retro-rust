@@ -29,6 +29,11 @@ const DEPTH: i64 = 200;
 
 /// Depth of the parts drawn over the banner.
 const BANNER_DEPTH: i64 = 1;
+/// Depth of what the banner circle shows (compass, clock, face): over the bar's own chrono disk, which the bar draws
+/// over the chat (depth 3 in `ui.rs`).
+const CIRCLE_DEPTH: i64 = 4;
+/// Part of the circle placer's side that the dark disk takes: the face fits in it.
+const FACE_IN_CIRCLE: f32 = 0.6;
 
 /// Height of the title bar of a window the content hangs from.
 const TITLE_BAR: f32 = 20.0;
@@ -721,6 +726,8 @@ struct BannerSpots {
     help: Option<(f32, f32)>,
     slots: Vec<(f32, f32)>,
     circle: Option<(f32, f32)>,
+    /// Side of the circle's placer: the face drawn in it fits this.
+    circle_side: f32,
 }
 
 /// The icon molds of the banner and the button each one sits on.
@@ -852,7 +859,10 @@ impl HelpUi {
         }
         spots.help = rect(rec, "_btnHelp").map(|r| (r.0 + 8.0, r.1 + 8.0));
         spots.slots = BANNER_SLOTS.iter().filter_map(|n| rect(rec, n)).map(|r| (r.0, r.1)).collect();
-        spots.circle = rect(rec, "_mcCircleXtraPlacer").map(|r| (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0));
+        if let Some(r) = rect(rec, "_mcCircleXtraPlacer") {
+            spots.circle = Some((r.0 + r.2 / 2.0, r.1 + r.3 / 2.0));
+            spots.circle_side = r.2.min(r.3);
+        }
         spots
     }
 
@@ -1522,7 +1532,7 @@ impl HelpUi {
         let here = game.map.as_ref().and_then(|m| rec.lang.maps.describe(m.id)).map(|(_, x, y)| (x, y));
         match (game.compass, here) {
             (Some((tx, ty)), Some((x, y))) => {
-                template::draw(c, rec, "UI_BannerCompassBack", centre, &plain, BANNER_DEPTH);
+                template::draw(c, rec, "UI_BannerCompassBack", centre, &plain, CIRCLE_DEPTH);
                 // the arrow points to the dominant side of the target (quarter turns; the mold points up)
                 let (dx, dy) = (tx - x, ty - y);
                 let quarters: u8 = if dx.abs() >= dy.abs() {
@@ -1539,15 +1549,26 @@ impl HelpUi {
                 self.draw_turned(c, rec, "UI_BannerCompassArrow", centre, quarters);
             }
             (Some(_), None) => {
-                template::draw(c, rec, "UI_BannerCompassBack", centre, &plain, BANNER_DEPTH);
+                template::draw(c, rec, "UI_BannerCompassBack", centre, &plain, CIRCLE_DEPTH);
             }
             (None, _) => {
                 if game.compass.is_none() && self.clock.is_none() {
-                    template::draw(c, rec, "UI_BannerCompassBack", centre, &plain, BANNER_DEPTH);
-                    template::draw(c, rec, "UI_BannerCompassNoArrow", centre, &plain, BANNER_DEPTH);
+                    template::draw(c, rec, "UI_BannerCompassBack", centre, &plain, CIRCLE_DEPTH);
+                    // the circle shows the character's face by default (its "artwork" mode, `artworks/faces/<gfx>`)
+                    let face =
+                        game.own_actor().and_then(|a| face_art(rec, a.sprite, &a.colors, centre, spots.circle_side));
+                    match face {
+                        Some(p) => c.push(
+                            crate::scene::DrawOrder { layer: crate::scene::layer::UI, depth: CIRCLE_DEPTH + 1 },
+                            Drawing::Piece(p),
+                        ),
+                        None => {
+                            template::draw(c, rec, "UI_BannerCompassNoArrow", centre, &plain, CIRCLE_DEPTH);
+                        }
+                    }
                 } else {
                     let (h, m) = self.clock.unwrap_or((0, 0));
-                    template::draw(c, rec, "UI_BannerClockBack", centre, &plain, BANNER_DEPTH);
+                    template::draw(c, rec, "UI_BannerClockBack", centre, &plain, CIRCLE_DEPTH);
                     self.draw_turned(c, rec, "UI_BannerClockArrowHours", centre, ((h % 12) / 3) as u8);
                     self.draw_turned(c, rec, "UI_BannerClockArrowMinutes", centre, (m % 60 / 15) as u8);
                 }
@@ -1558,7 +1579,7 @@ impl HelpUi {
     /// A mold drawn apart and turned by quarter turns around its origin.
     fn draw_turned(&self, c: &mut Scene, rec: &mut Resources, mold: &str, at: (f32, f32), quarters: u8) {
         let mut apart = Scene::new(c.width, c.height, [0, 0, 0, 0]);
-        template::draw(&mut apart, rec, mold, at, &Fills::default(), BANNER_DEPTH + 2);
+        template::draw(&mut apart, rec, mold, at, &Fills::default(), CIRCLE_DEPTH + 2);
         c.absorb(apart, |d| match d {
             Drawing::Piece(mut p) => {
                 p.rotation = (p.rotation + quarters) % 4;
@@ -1858,4 +1879,26 @@ impl HelpUi {
     pub fn banner_slots(&self) -> &[(f32, f32)] {
         &self.banner.slots
     }
+}
+
+/// The face of a figure (`ilustracoes/faces/<gfx>`, frame 0 of its `raiz` animation) in the character's colors, centred on
+/// `centre`, fitted inside the dark disk of the circle (the original masks a larger face to the disk; this keeps it whole). None without a face in the pack.
+fn face_art(
+    rec: &mut Resources,
+    gfx: u32,
+    colors: &[retro_protocol::ids::Color; 3],
+    centre: (f32, f32),
+    side: f32,
+) -> Option<crate::scene::Piece> {
+    let sheet = rec.sheet_at(&format!("ilustracoes/faces/{gfx}"))?;
+    let anim = rec.sheet(sheet).animations.iter().position(|a| a.name == "raiz").unwrap_or(0);
+    let mut p = rec.piece(sheet, anim, 0)?;
+    let (w, h) = rec.art_size(sheet, anim)?;
+    let z = p.zoom.max(1.0);
+    let s = if w.max(h) > 0.0 && side > 0.0 { side * FACE_IN_CIRCLE / w.max(h) } else { 1.0 };
+    p.scale = (s, s);
+    p.x = centre.0 - w * s / 2.0 + p.anchor.0 / z * s;
+    p.y = centre.1 - h * s / 2.0 + p.anchor.1 / z * s;
+    p.colors = crate::scene::slot_colors(colors);
+    Some(p)
 }
