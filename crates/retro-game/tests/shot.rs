@@ -20,7 +20,15 @@ fn map_and_fight_frames() {
     let mut rec = Resources::open(&pack, "pt").unwrap();
     let m = &synthetic::maps()[0];
     let g = Grid::from_cells(m.plain.width, m.plain.height, &m.plain.cells);
-    let o = ShotOptions { map: m.plain.id, cell: Some(m.input), sprite: None, fight: true, now_ms: 0, effect: None };
+    let o = ShotOptions {
+        map: m.plain.id,
+        cell: Some(m.input),
+        sprite: None,
+        fight: true,
+        now_ms: 0,
+        effect: None,
+        classes: false,
+    };
     let f = frames(&mut rec, &o).unwrap();
     let names: Vec<&str> = f.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(

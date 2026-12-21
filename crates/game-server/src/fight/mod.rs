@@ -34,6 +34,8 @@ pub use pvp::{HonorEnd, PvpEnding};
 mod states;
 mod strike;
 pub use strike::Weapon;
+#[cfg(test)]
+mod class_spells;
 mod summons;
 #[cfg(test)]
 mod test_support;

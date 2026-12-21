@@ -136,6 +136,8 @@ pub enum Role {
     GiveUp,
     /// Spell bar slot (1 to 14).
     Shortcut(u8),
+    /// The weapon place of the spell bar: strikes with the worn weapon (the fist without one).
+    Weapon,
     OpenStats,
     OpenSpells,
     OpenInventory,
@@ -1076,6 +1078,10 @@ impl Ui {
         let role = if templated { self.game_role_at(x, y) } else { None };
         let slot = match role {
             Some(Role::Shortcut(n)) => Some(n),
+            Some(Role::Weapon) => {
+                game.select_weapon();
+                return vec![];
+            }
             Some(_) => None,
             None if !templated => spell_slot_at(x, y),
             None => None,
@@ -1854,6 +1860,14 @@ impl Ui {
         }
         // spell bar: the spell icon (or the first letters of its name) in each slot
         let selected = game.fight.as_ref().and_then(|f| f.selected_spell);
+        // the weapon place: the icon of the worn weapon (empty for the fist, as in the game)
+        let weapon = game.items.values().find(|i| i.position == Some(retro_protocol::inventory::slot::WEAPON));
+        if let Some(icon) = weapon.and_then(|w| crate::windows::item_icon(rec, w.model, 24.0)) {
+            set(Role::Weapon, Fill::Pieces(vec![icon]));
+        }
+        if selected == Some(crate::fight::WEAPON) {
+            set(Role::Weapon, Fill::Selected);
+        }
         for slot in 1..=ui_roles::SHORTCUTS {
             if let Some(sp) = game.spells.iter().find(|f| f.in_bar() == Some(slot)) {
                 match crate::windows::spell_icon(rec, sp.id) {

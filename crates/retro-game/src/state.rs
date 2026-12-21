@@ -960,6 +960,7 @@ impl GameState {
             if f.phase != FightPhase::Ended {
                 let r = match (f.phase, f.selected_spell) {
                     (FightPhase::Placement, _) => f.place(cell),
+                    (_, Some(crate::fight::WEAPON)) => f.strike(cell),
                     (_, Some(spell)) => match self.spell_levels.get(&spell) {
                         Some(l) => f.cast(&map.grid, spell, l, cell),
                         None => Err(FightRefusal::UnknownSpell),
@@ -1150,6 +1151,11 @@ impl GameState {
     }
 
     /// In a fight: chooses the spell for the next cell click (in my turn).
+    /// Picks the weapon strike for the next cell click (the weapon place of the bar); a second click drops it.
+    pub fn select_weapon(&mut self) {
+        self.select_spell(crate::fight::WEAPON);
+    }
+
     pub fn select_spell(&mut self, spell: u32) {
         if let Some(f) = self.fight.as_mut().filter(|f| f.my_turn()) {
             f.selected_spell = if f.selected_spell == Some(spell) { None } else { Some(spell) };

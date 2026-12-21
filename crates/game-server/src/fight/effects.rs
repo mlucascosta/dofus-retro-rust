@@ -624,7 +624,17 @@ impl Fight {
             }
             // 171, 183 and 184 store the roll. 179 and 186 store it after the target's 782 and 781.
             // 171 is the loss read with 115. 179 comes off a spell heal's roll. 183, 184 and 186 feed the damage formula.
-            171 | 183 | 184 => self.rolled_buff(caster, target, e, roll, spell, n, false),
+            // more summons (182) is a rolled buff like 183 and 184 (`applyEffect_182`)
+            171 | 182 | 183 | 184 => self.rolled_buff(caster, target, e, roll, spell, n, false),
+            // the return of spell holds the highest spell level it sends back, its second value (`applyEffect_106`);
+            // without one it puts nothing
+            106 if e.max == -1 => Vec::new(),
+            106 => {
+                let b = self.add_buff(target, caster, 106, e.max, e.turns, spell);
+                vec![ServerMessage::FightBuff(gie_packet(&b, target, caster, spell, Some(e)))]
+            }
+            // the sacrifice holds 0 (`applyEffect_765`): the hits on the target go to its caster (`Fight::sacrifice`)
+            765 => self.quiet_buff(caster, target, 765, e.turns, spell, Some(e)),
             179 | 186 => self.rolled_buff(caster, target, e, roll, spell, n, true),
             185 => self.rooted_summon(caster, e, cell),
             // a hidden target shows itself before the unbewitch (spec 43 R11)

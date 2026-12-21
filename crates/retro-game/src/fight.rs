@@ -40,6 +40,8 @@ pub struct Fighter {
 
 /// The place of the turns left in the fields of a lasting effect (`GIE`, after the effect and the fighter).
 pub const EFFECT_TURNS: usize = 4;
+/// The pick of the weapon strike in `selected_spell` (no spell has this number).
+pub const WEAPON: u32 = u32::MAX;
 
 /// Why the client does not send a request (the texts for the player are in [`crate::texts`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +77,7 @@ pub struct FightState {
     /// Instant (ms of the game clock) at which the current turn ends.
     pub turn_ends_ms: Option<u64>,
     /// Spell chosen in the bar, waiting for a target cell.
+    /// The spell picked for the next cell click; [`WEAPON`] for the weapon strike.
     pub selected_spell: Option<u32>,
     /// Spells cast, as the server announced them (caster, spell, cell), last ones at the end.
     pub casts: Vec<(i64, u32, i32)>,
@@ -465,6 +468,14 @@ impl FightState {
     }
 
     /// Asks to cast the spell (with its current level) on the cell.
+    /// The weapon strike on a cell (`GA303`): in my turn; the server checks the reach of the weapon.
+    pub fn strike(&self, cell: i32) -> Result<C, FightRefusal> {
+        if !self.my_turn() {
+            return Err(FightRefusal::NotMyTurn);
+        }
+        Ok(C::UseWeapon(CellId(u16::try_from(cell).map_err(|_| FightRefusal::OutOfRange)?)))
+    }
+
     pub fn cast(&self, grid: &Grid, spell: u32, level: &SpellLevel, cell: i32) -> Result<C, FightRefusal> {
         self.check_cast(grid, level, cell)?;
         self.check_limits(spell, level, cell)?;

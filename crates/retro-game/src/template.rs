@@ -895,8 +895,10 @@ impl Pass<'_> {
             "Container" if c.param("backgroundRenderer").is_some() => {
                 // an item slot whose background the original draws by code (its template is a handful of one-pixel
                 // parts): a frame and its inside. A background that is a drawn piece is left to its own art.
+                // a background made only of plain rectangles is coloured by code too (the slots of the spell bar)
                 let by_code = c.text_param("backgroundRenderer").and_then(|n| rec.template(n)).is_some_and(|t| {
-                    !t.components.is_empty() && t.components.iter().all(|x| x.width <= 2.0 && x.height <= 2.0)
+                    !t.components.is_empty()
+                        && t.components.iter().all(|x| (x.width <= 2.0 && x.height <= 2.0) || x.kind == "Rectangle")
                 });
                 if by_code {
                     self.slot(rect, false, &f.tint);

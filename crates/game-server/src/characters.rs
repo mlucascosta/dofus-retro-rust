@@ -556,6 +556,9 @@ impl Characters {
     }
 }
 
+/// The places of the spell bar of the game: two rows of seven.
+pub const BAR_PLACES: u8 = 14;
+
 impl Character {
     /// The spells of the class at the level of the character (the starting ones and those learned on the way up), with
     /// the grades raised by spell points (spec 41 §4l).
@@ -565,7 +568,18 @@ impl Character {
         }
         let raised = |spell| self.spell_levels.iter().find(|(s, _)| *s == spell).map(|(_, level)| *level);
         let base = classes.at_level(self.breed.0, self.level);
-        base.iter().map(|k| crate::spells::Starting { level: raised(k.spell).unwrap_or(k.level), ..*k }).collect()
+        let mut known: Vec<crate::spells::Starting> =
+            base.iter().map(|k| crate::spells::Starting { level: raised(k.spell).unwrap_or(k.level), ..*k }).collect();
+        // a spell learned on the way up takes the first free place of the spell bar, in the order it was learned, as
+        // the author plays the game ("era para estar preenchido"); the reference leaves it off the bar (place 126)
+        let mut taken: Vec<u8> = known.iter().map(|k| k.place).filter(|p| (1..=BAR_PLACES).contains(p)).collect();
+        for k in known.iter_mut().filter(|k| !(1..=BAR_PLACES).contains(&k.place)) {
+            if let Some(free) = (1..=BAR_PLACES).find(|p| !taken.contains(p)) {
+                k.place = free;
+                taken.push(free);
+            }
+        }
+        known
     }
 
     /// Adds the characteristic and spell points of the levels just gained (spec 42 §3).

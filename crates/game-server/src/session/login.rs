@@ -1600,7 +1600,7 @@ mod tests {
                 realm.handle(&mut s, &format!("SB{learned_later}")).messages,
                 vec![ServerMessage::SpellUpgradeRefused]
             );
-            // the third level teaches the second spell, at the place of no shortcut, and the list goes out again
+            // the third level teaches the second spell, on the first free place of the bar, and the list goes out again
             realm.characters.get_mut(id).expect("Bow").level = 3;
             let Some(ServerMessage::Spells(list)) = learned_on_level_up(&test_support::world_of(&mut realm), id, 2)
             else {
@@ -1608,7 +1608,7 @@ mod tests {
             };
             let place = |spell| list.iter().find(|l| l.id == spell).map(|l| (l.level, l.position.clone()));
             assert_eq!(place(starting), Some((1, "1".to_owned())));
-            assert_eq!(place(learned_later), Some((1, "7e".to_owned())), "breed {breed}");
+            assert_eq!(place(learned_later), Some((1, "2".to_owned())), "breed {breed}");
             assert!(
                 learned_on_level_up(&test_support::world_of(&mut realm), id, 3).is_none(),
                 "nothing more at level 4"

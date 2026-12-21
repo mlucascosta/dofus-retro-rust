@@ -104,6 +104,14 @@ pub const ISLAND_EXITS: &[(u32, &[i32])] = &[
 const STALEMATE_TURNS: u32 = 10;
 /// The spell effect that summons a creature (its first value is the monster).
 const SUMMON_EFFECT: u32 = 181;
+/// The spell effect that heals.
+const HEAL_EFFECT: u32 = 108;
+/// Effects of a spell a character casts on itself to fight better (the armours, more AP, MP, power or damage, less
+/// damage taken, a heal): a spell all of whose effects are among these is a self support.
+const SELF_SUPPORT: [u32; 22] =
+    [105, 108, 110, 111, 112, 114, 115, 117, 118, 119, 121, 123, 125, 126, 128, 138, 142, 144, 165, 178, 182, 265];
+/// Life (percent of the maximum) under which a character heals itself.
+const HEAL_UNDER: i64 = 60;
 const WALK_KEY: u32 = 1_000_000;
 
 /// One goal of the script.
@@ -1198,6 +1206,37 @@ impl Script {
                     app.game.select_spell(spell);
                     Self::click_cell(app, cell);
                     return Some(format!("boosts a summon with spell {spell} on cell {cell}"));
+                }
+                // a character makes itself stronger on its first turn (armours, more AP, MP or power), as the guides
+                // play the classes, and heals itself when its life runs low; each spell once a turn
+                let first_turn = f.my_turns <= 1;
+                let low = me.life * 100 < me.max_life.max(1) * HEAL_UNDER;
+                let own = levels
+                    .iter()
+                    .filter(|(id, l)| {
+                        !l.effects.is_empty()
+                            && l.effects.iter().all(|e| SELF_SUPPORT.contains(&e.effect))
+                            && !self.turn_tries.contains_key(id)
+                    })
+                    .filter(|(_, l)| {
+                        let heals = l.effects.iter().any(|e| e.effect == HEAL_EFFECT);
+                        if heals {
+                            low
+                        } else {
+                            first_turn
+                        }
+                    })
+                    .find(|(id, l)| {
+                        f.check_cast(grid, l, me.cell).is_ok()
+                            && f.check_limits(**id, l, me.cell).is_ok()
+                            && clickable_point(grid, me.cell).is_some()
+                    })
+                    .map(|(id, _)| *id);
+                if let (Some(spell), true) = (own, actions < 12) {
+                    *self.turn_tries.entry(spell).or_default() += 1;
+                    app.game.select_spell(spell);
+                    Self::click_cell(app, me.cell);
+                    return Some(format!("supports itself with spell {spell} on cell {}", me.cell));
                 }
                 let spell = levels
                     .iter()

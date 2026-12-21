@@ -36,6 +36,51 @@ pub struct ShotOptions {
     /// Spell effect (`feiticos/<n>`) shown halfway in the fight frame instead of the default one (e.g. a particle
     /// effect, to check its executor).
     pub effect: Option<u32>,
+    /// Only the animations of the twelve classes ([`class_frames`]), to compare them with the game.
+    pub classes: bool,
+}
+
+/// The animations of a class figure drawn by [`class_frames`]: standing, walking, running, the attacks and spell casts
+/// (`anim0` to `anim8`), the bonus, the hit and the death.
+pub const CLASS_ANIMATIONS: [&str; 15] = [
+    "static", "walk", "run", "anim0", "anim1", "anim2", "anim3", "anim4", "anim5", "anim6", "anim7", "anim8", "bonus",
+    "hit", "die",
+];
+/// Moments of each animation drawn, in milliseconds from its start.
+pub const CLASS_MOMENTS: [u64; 4] = [0, 150, 300, 600];
+/// Side of the square cut around the figure.
+const CLASS_CUT: u32 = 160;
+
+/// For each class (male figure `<class>0` of the pack) and each of [`CLASS_ANIMATIONS`] at each of [`CLASS_MOMENTS`],
+/// the square around the character: `classe-<class>-<animation>-<moment>.png`.
+fn class_frames(ui: &Ui, game: &mut GameState, rec: &mut Resources, cell: i32) -> Vec<(String, Image)> {
+    let mut out = Vec::new();
+    let Some((cx, cy)) = game.map.as_ref().map(|m| m.grid.center(cell)) else { return out };
+    for class in 1..=12u32 {
+        let sprite = class * 10;
+        if rec.sprite(sprite).is_none() {
+            continue;
+        }
+        for action in CLASS_ANIMATIONS {
+            for t in CLASS_MOMENTS {
+                let start = 10_000;
+                game.now_ms = start + t;
+                if let Some(a) = game.actors.get_mut(&ME) {
+                    a.sprite = sprite;
+                    a.action = action.into();
+                    a.direction = 1;
+                    a.animator = crate::animation::Animator::new(start, true);
+                }
+                let frame = draw(ui, game, rec);
+                let x = (cx as i64 - i64::from(CLASS_CUT) / 2).max(0) as u32;
+                let y = (cy as i64 - i64::from(CLASS_CUT) * 3 / 4).max(0) as u32;
+                if let Some(cut) = frame.crop(x, y, CLASS_CUT, CLASS_CUT) {
+                    out.push((format!("classe-{class}-{action}-{t}.png"), cut));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Walkable, non-edge cell nearest to the middle of the map (by cell number).
@@ -88,6 +133,9 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     );
     game.apply(&S::MapActors(vec![ActorChange::Enter(me)]));
     let mut ui = Ui::new(Some(&mut *rec));
+    if o.classes {
+        return Ok(class_frames(&ui, &mut game, rec, cell));
+    }
     // the login screens drawn from the pack (templates, program art and styles)
     ui.account = texts::SHOT_ACCOUNT.into();
     ui.password = texts::SHOT_ACCOUNT.into();

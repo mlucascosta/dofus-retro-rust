@@ -63,6 +63,7 @@ fn read_options() -> Result<Options, String> {
             fight: false,
             now_ms: 0,
             effect: None,
+            classes: false,
         },
     };
     let mut args = std::env::args().skip(1);
@@ -92,6 +93,7 @@ fn read_options() -> Result<Options, String> {
             "--sprite" => o.shot_options.sprite = Some(value()?.parse().map_err(|_| texts::INVALID_NUMBER)?),
             "--time" => o.shot_options.now_ms = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
             "--fight" => o.shot_options.fight = true,
+            "--classes" => o.shot_options.classes = true,
             "--efeito" => o.shot_options.effect = Some(value()?.parse().map_err(|_| texts::INVALID_NUMBER)?),
             "-h" | "--help" => return Err(String::new()),
             other => return Err(texts::unknown_option(other)),

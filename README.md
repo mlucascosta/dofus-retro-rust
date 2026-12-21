@@ -6,6 +6,20 @@ This repository contains only original Rust code, documentation and synthetic te
 no art, maps, sounds, texts or data from Dofus. To see real art or play against real data, you need your own legal
 installation of the game client and your own data (see [Data pack](#data-pack)). See [NOTICE.md](NOTICE.md).
 
+## What this is, and what it is not
+
+- A **lab**: a study of how the Dofus Retro client and servers work, and a test bed for porting them to Rust. It is
+  not a product, not a game service and not a private server, and it is not for commercial use.
+- **Nothing here is for piracy.** The repository holds no game file and no way around buying or owning the game. It
+  only reads files you already have from your own legal install, on your own machine.
+- **All rights belong to Ankama.** Dofus, Dofus Retro, their names, worlds, characters, art, maps, music, sounds,
+  texts, data and code are the property of Ankama. If Ankama asks, any part of this project comes down.
+
+## Use of AI
+
+This project was written with the help of AI coding assistants: they drafted code, tests and documentation under
+the author's direction. The author reviews, tests and answers for every change that enters the repository.
+
 ## Status
 
 A work in progress. [PORTE.md](PORTE.md) lists every feature with its state and what is left; the
@@ -94,5 +108,6 @@ full-screen sprite; it has no input or sound yet.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Dofus is a trademark of Ankama; this project is not affiliated with or endorsed by
-Ankama. See [NOTICE.md](NOTICE.md).
+MIT, see [LICENSE](LICENSE), for the original code and documentation of this repository only. Dofus is a trademark
+of Ankama, and all rights on Dofus and Dofus Retro belong to Ankama; this project is not affiliated with or endorsed
+by Ankama. See [NOTICE.md](NOTICE.md).

@@ -7461,7 +7461,11 @@ fn newborn_learns_the_class_spell_and_raises_spells_after_real_fights_over_socke
     assert!(want.contains(&144), "the class table teaches 144 by level 3");
     assert_eq!(list.len(), want.len(), "the list holds every spell of level 3: {list:?}");
     let new = list.iter().find(|s| s.id == 144).expect("spell 144 in SL");
-    assert_eq!((new.level, new.position.as_str()), (1, "7e"), "the new spell comes at level 1, place 126");
+    // the new spell takes the first place of the bar the other spells leave free
+    let taken: Vec<u8> =
+        list.iter().filter(|s| s.id != 144).filter_map(|s| u8::from_str_radix(&s.position, 16).ok()).collect();
+    let free = (1..=14u8).find(|p| !taken.contains(p)).expect("a free place on the bar");
+    assert_eq!((new.level, new.position.clone()), (1, format!("{free:x}")), "the new spell comes at level 1: {list:?}");
     assert!(starting.iter().all(|s| list.iter().any(|l| l.id == *s)), "the starting spells stay: {list:?}");
 
     // the sheet of the last fight holds the spell points of two levels
