@@ -191,7 +191,7 @@ table `account`.
 | Field or table | Where it is in the reader | Status | Origin |
 |---|---|---|---|
 | `terceiro` of the effect (seven fields in `feiticos.txt`) | `parse_effects`, `spells.rs:494` to `:530` | The reader accepts the seven-field form; the generator does not write the value, so `terceiro` is 0. | Spec 42, R8-N1, pending item 1 |
-| Dice of effect 108 (healing) in `feiticos.txt` | `Dice::parse`, `spells.rs:86`; `middle_jet` in `fight/ai.rs` | Without the dice, the influence of healing falls back to the current calculation (`min` and `max`). The change depends on the dice. | Spec 42 §5; spec 44, item 4 of the healing jet |
+| Dice of effect 108 (healing) in `feiticos.txt` | `Dice::parse`, `spells.rs:86`; `middle_jet` in `fight/ai.rs` | Without the dice, the influence of healing falls back to the current calculation (`min` and `max`). The change depends on the dice. | Spec 42 §4; spec 44, item 4 of the healing jet |
 | Ninth field `ia` in `monstros.txt` | `monsters.rs:193` to `:200` | The reader accepts it. Spec 44 records that the table carried eight fields and asks that the generator export the AI. Not confirmed whether it already exports it. | Spec 44, path section |
 | Gathering skill table (id, profession, object or graphic, minimum level, item, XP, minimum and maximum respawn) | no reader; `jobs.rs:1` to `:4` says the generated data does not carry it | Missing. | Spec 45, §4, item 1 |
 | Tool per profession | no reader | Missing. | Spec 45, §4, item 2 |

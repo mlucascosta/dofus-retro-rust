@@ -659,7 +659,7 @@ pub fn alternating_order(team0: &[(i64, i64)], team1: &[(i64, i64)]) -> Vec<i64>
     order
 }
 
-/// The bonus of the number of characters that carry a fight (spec 42 §XP): the characters whose level is above a third
+/// The bonus of the number of characters that carry a fight (spec 41 §4n): the characters whose level is above a third
 /// of the highest level count (at most 8), and the count maps to 0.5, 0.5, 2.1, 3.2, 4.3, 5.4, 6.5, 7.8 or 9.
 fn party_bonus(winners: &[u32]) -> f64 {
     let top = winners.iter().copied().max().unwrap_or(0);
