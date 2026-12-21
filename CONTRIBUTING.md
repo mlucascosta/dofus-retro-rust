@@ -5,8 +5,8 @@ This is a personal study lab. Issues and pull requests are welcome, under these 
 1. **No game content and no third-party code.** Never add art, maps, sounds, texts, data or code of the game, or
    code copied from other projects. Describe behaviour in your own words in a specification and write the Rust from
    it. See [NOTICE.md](NOTICE.md).
-2. **Specification first.** A change to a format, message or game rule starts in `ESPECIFICACOES/` (Brazilian
-   Portuguese), then the code and its tests.
+2. **Specification first.** A change to a format, message or game rule starts in `ESPECIFICACOES/` (English),
+   then the code and its tests.
 3. **English** for code, identifiers, comments, tests, command-line options and commit messages. Player-facing text
    goes only in `retro_game::texts` (Brazilian Portuguese).
 4. **No `unsafe`** (`unsafe_code = "forbid"` in the workspace).
