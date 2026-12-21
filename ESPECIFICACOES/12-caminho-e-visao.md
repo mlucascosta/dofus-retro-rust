@@ -1,8 +1,7 @@
 # 12 — Grid, path, line of sight and zones
 
 Implementation: `retro_game::grid`, `retro_game::pathfinding`, `retro_game::sight`. Written from the behavior of the
-real server, measured with a test rig that
-runs the rules in isolation; no code copied.
+real server; no code is copied.
 
 ## Grid
 
@@ -23,7 +22,7 @@ and division that truncates toward zero (also true for negative numbers, which a
 A* in 8 directions (4 in fights), only through walkable and unoccupied cells; step cost = its length on screen
 (53 for horizontals, 27 for verticals, ~29.7 for diagonals); estimate = on-screen distance to the target. Ties: the
 one that entered the queue first. The original may choose another path of the same length; the server accepts any
-valid path. **To check with the client open**: the cost of each direction (today, the on-screen distance).
+valid path. **Not checked against the original client:** the cost of each direction, here the on-screen distance.
 
 Compression for the protocol: one step per straight stretch, with the direction and the cell at the end of the stretch; a stretch of more than
 64 cells is split.
@@ -51,13 +50,12 @@ cross (`tamanho` steps in each fight direction), `L` line (`tamanho` steps past 
 with no straight line, only the target); `P` and those not implemented on the server (`T`,
 `O`, `D`, `R`) = only the target. Only cells inside the map enter, without repeats.
 
-## Checked
+## Verification
 
-rig against the real server, on 150 real maps (one per ~60 server map scripts),
-fixed draw: **2.480 search paths accepted with the same number of steps and the same path returned; 1.483
-random paths (straight ones, many wrong) with the same check; 2.550 lines of sight; 1.200 zones; 2.550
-distances — 0 differences.** Test: `retro-game/tests/real_server.rs` (behind `DOFUS_RETRO_SERVER_DATA` and
-`DOFUS_RETRO_RIG`); the repository's cases are synthetic (`tests/caminho_sintetico.rs`).
+Against the real server, on 150 real maps, the rules agree with the server: search paths (the same number of steps
+and the same path returned), random paths (straight and wrong ones alike, same verdict), lines of sight, zones and
+distances. Differences: none. The check is `retro-game/tests/real_server.rs` (behind `DOFUS_RETRO_SERVER_DATA` and
+`DOFUS_RETRO_RIG`); the repository's own cases are synthetic (`tests/caminho_sintetico.rs`).
 
 Not checked: end-of-movement actions (they depend on the server's scripts; the client does not know them and the server
 cuts the path at them), aggressive monsters, interactive objects and the fight rules (tackle, traps, occupied cells),
