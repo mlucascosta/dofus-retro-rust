@@ -7,22 +7,21 @@ The character's guild: what it is, who is in it, joining and leaving. Written fr
 
 | Message | Direction | What it says |
 |---|---|---|
-| `gS<nome>\|<brasão>\|<direitos>` | server | the character is in this guild (on entering the game and on joining the guild); the crest is four fields (background, color, symbol, color) |
+| `gS<name>\|<crest>\|<rights>` | server | the character is in this guild (on entering the game and on joining the guild); the crest is four fields (background, color, symbol, color) |
 | `gIG` / `gIM` | client | asks for the guild in general / for the members |
-| `gIG<válida>\|<nível>\|<piso>\|<experiência>\|<teto>` | server | the guild in general (`válida`: has enough members) |
-| `gIM+<membro>\|...` | server | the members |
-| `gJR<nome>` | client | invites the player with this character name |
-| `gJR<nome>` | server | the invitation was sent (to the inviter) |
-| `gJr<quem convida>\|<nome dele>\|<guilda>` | server | someone invites the character |
-| `gJK<quem convidou>` / `gJE<quem convidou>` | client | accepts / declines |
-| `gJKa<nome>` / `gJKj` | server | this player joined / the character joined |
-| `gJE<motivo>` | server | the invitation failed: `u` not found, `a` already has a guild, `o` busy, `d` no right, `c` declined |
-| `gK<nome>` | client | removes this member; with its own name, leaves the guild |
-| `gKK<quem fez>\|<quem saiu>` | server | a member left |
-| `gKE<motivo>` | server | nobody left |
+| `gIG<valid>\|<level>\|<floor>\|<experience>\|<ceiling>` | server | the guild in general (`valid`: has enough members) |
+| `gIM+<member>\|...` | server | the members |
+| `gJR<name>` | client | invites the player with this character name |
+| `gJR<name>` | server | the invitation was sent (to the inviter) |
+| `gJr<inviter>\|<inviter's name>\|<guild>` | server | someone invites the character |
+| `gJK<inviter>` / `gJE<inviter>` | client | accepts / declines |
+| `gJKa<name>` / `gJKj` | server | this player joined / the character joined |
+| `gJE<reason>` | server | the invitation failed: `u` not found, `a` already has a guild, `o` busy, `d` no right, `c` declined |
+| `gK<name>` | client | removes this member; with its own name, leaves the guild |
+| `gKK<who acted>\|<who left>` | server | a member left |
+| `gKE<reason>` | server | nobody left |
 
-A member is `id;nome;nível;figura;cargo;experiência dada;parte dada;direitos;conectado;alinhamento;horas desde a
-última conexão`. Rank 1 is the leader.
+A member is `id;name;level;sprite;rank;experience given;share given;rights;connected;alignment;hours since last connection`. Rank 1 is the leader.
 
 - Other parts of the guild come via `gI` with other letters (collectors, enclosures, houses) and are not read.
 - The rights are a number with one bit per permission (invite, expel, change ranks...); the client offers the action and
@@ -47,13 +46,12 @@ reserve panel (the original uses its own box).
   upper box, in a key color that the original paints by code, is hidden; the lower one, in the same position,
   receives the lines.
 - Clicking a line selects the member; the right end of the selected line becomes "Expulsar" (or "Sair", on my own
-  row), and a click on it sends `gK<nome>`. Below, how many members there are and how many are connected.
+  row), and a click on it sends `gK<name>`. Below, how many members there are and how many are connected.
 
 ## 3. To check and to do
 
 - In the template: crest, member sheet with ranks and rights (the original opens `UI_GuildMemberInfos` when clicking the member;
   here the action sits at the end of the row), customization tabs, collectors, paddocks and houses.
-
 - Create guild (with the crest), change a member's rank, rights and share of experience, the rank names.
 - Drawn crest, collectors, enclosures and guild houses, guild chat.
 - (done, members tab only) The window through the `UI_Guild` template.
