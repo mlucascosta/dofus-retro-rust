@@ -134,6 +134,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     game.apply(&S::MapActors(vec![ActorChange::Enter(me)]));
     let mut ui = Ui::new(Some(&mut *rec));
     if o.classes {
+        ui.screen = Screen::Game;
         return Ok(class_frames(&ui, &mut game, rec, cell));
     }
     // the login screens drawn from the pack (templates, program art and styles)
