@@ -743,9 +743,40 @@ pub struct Store {
     db: Database,
 }
 
+/// Reads the schema version of an existing file without changing it, when it reads as a redb file.
+fn format_on_disk(path: &Path) -> Option<u32> {
+    let db = redb::ReadOnlyDatabase::open(path).ok()?;
+    let format = (|| {
+        let tx = db.begin_read().ok()?;
+        let meta = tx.open_table(META).ok()?;
+        let value = meta.get("format").ok()??;
+        let bytes = value.value().to_vec();
+        drop(value);
+        let (mut r, _) = Reader::new("meta", &bytes, NEWEST).ok()?;
+        r.u32().ok()
+    })();
+    let _ = db.close();
+    format
+}
+
+/// The path of the backup made before a file of an older format is migrated (the file path plus `.bak`).
+fn backup_path(path: &Path) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".bak");
+    std::path::PathBuf::from(name)
+}
+
 impl Store {
     /// Opens the file, creating it and its tables when missing. A file written by a newer format is refused.
+    /// A file of an older format is copied to `<path>.bak` before the migration writes anything.
     pub fn open(path: &Path) -> Result<Self, String> {
+        if let Some(format) = format_on_disk(path) {
+            if format < FORMAT {
+                let backup = backup_path(path);
+                std::fs::copy(path, &backup)
+                    .map_err(|e| format!("store: cannot back up {} to {}: {e}", path.display(), backup.display()))?;
+            }
+        }
         let db = Database::create(path).map_err(|e| db_err(&path.display().to_string(), e))?;
         Self::prepare(db)
     }
@@ -1663,6 +1694,76 @@ mod tests {
         let error = store.save_players(&twice).unwrap_err();
         assert!(error.contains("appears twice"), "{error}");
         assert_eq!(store.load().unwrap().players.items, players.items, "the refused save left the old state");
+    }
+
+    #[test]
+    fn an_older_file_is_backed_up_before_migrating_and_a_current_one_is_not() {
+        let path = std::env::temp_dir().join(format!("store-backup-{}.redb", std::process::id()));
+        let backup = backup_path(&path);
+        let fresh = std::env::temp_dir().join(format!("store-fresh-{}.redb", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&backup);
+        let _ = std::fs::remove_file(&fresh);
+        {
+            let db = Database::create(&path).unwrap();
+            let tx = db.begin_write().unwrap();
+            {
+                let mut meta = tx.open_table(META).unwrap();
+                let mut w = Writer::new(NEWEST);
+                w.u32(14);
+                meta.insert("format", w.finish().as_slice()).unwrap();
+                tx.open_table(BANK).unwrap().insert("conta", encode_bank(700).as_slice()).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let original = std::fs::read(&path).unwrap();
+        let store = Store::open(&path).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), original, "the backup is the whole file before the migration");
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.players.banks, vec![("conta".into(), 700)]);
+        let tx = store.db.begin_read().unwrap();
+        let meta = tx.open_table(META).unwrap();
+        let bytes = meta.get("format").unwrap().unwrap().value().to_vec();
+        drop(meta);
+        drop(tx);
+        assert_eq!(Reader::new("meta", &bytes, NEWEST).unwrap().0.u32().unwrap(), FORMAT);
+        drop(store);
+        std::fs::write(&backup, b"kept").unwrap();
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), b"kept", "opening a current file does not replace the backup");
+        drop(reopened);
+        let created = Store::open(&fresh).unwrap();
+        assert!(!backup_path(&fresh).exists(), "a new file has nothing to back up");
+        drop(created);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&backup).unwrap();
+        std::fs::remove_file(&fresh).unwrap();
+    }
+
+    #[test]
+    fn a_failed_backup_refuses_the_open_and_leaves_the_old_file_untouched() {
+        let path = std::env::temp_dir().join(format!("store-backup-fail-{}.redb", std::process::id()));
+        let backup = backup_path(&path);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&backup);
+        {
+            let db = Database::create(&path).unwrap();
+            let tx = db.begin_write().unwrap();
+            {
+                let mut meta = tx.open_table(META).unwrap();
+                let mut w = Writer::new(NEWEST);
+                w.u32(14);
+                meta.insert("format", w.finish().as_slice()).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        let original = std::fs::read(&path).unwrap();
+        std::fs::create_dir(&backup).unwrap();
+        let error = Store::open(&path).unwrap_err();
+        assert!(error.contains("cannot back up"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), original, "the migration did not run without the backup");
+        std::fs::remove_dir(&backup).unwrap();
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
