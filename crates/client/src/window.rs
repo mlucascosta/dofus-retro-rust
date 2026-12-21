@@ -37,6 +37,8 @@ struct Shell {
     mods: ModifiersState,
     error: Option<String>,
     exit_code: Option<u8>,
+    /// When the last frame was asked for (milliseconds since the start).
+    last_frame_ms: Option<u64>,
 }
 
 /// The press of a key as the shortcuts of the screens read it: the key without its modifiers, and the modifiers held.
@@ -225,12 +227,15 @@ impl ApplicationHandler for Shell {
             el.exit();
             return;
         }
-        if let Some(j) = &self.window {
-            j.request_redraw();
+        // one frame per period at most: the loop also wakes for input and network, which must not draw more often
+        let period = if self.drive.frame_ms == 0 { 16 } else { self.drive.frame_ms };
+        if self.last_frame_ms.is_none_or(|t| now >= t + period) {
+            self.last_frame_ms = Some(now);
+            if let Some(j) = &self.window {
+                j.request_redraw();
+            }
         }
-        el.set_control_flow(ControlFlow::WaitUntil(
-            Instant::now() + Duration::from_millis(if self.drive.frame_ms == 0 { 16 } else { self.drive.frame_ms }),
-        ));
+        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(period)));
     }
 }
 
@@ -247,6 +252,7 @@ pub fn run(app: App, drive: Drive) -> Result<u8, String> {
         mods: ModifiersState::default(),
         error: None,
         exit_code: None,
+        last_frame_ms: None,
     };
     el.run_app(&mut shell).map_err(|e| e.to_string())?;
     match shell.error {
