@@ -1,11 +1,10 @@
 # 52 — Familiars, mounts and paddocks
 
 Scope: the familiar (item of type 18, used in position 8), the mount (dragoperu, dragopeste, etc., with the certificate as
-item) and the paddock (the property where mounts are created). This file grows by rounds; each round has its own
-section. Game rules; where something is not clear, it stays out and goes into the list of pending items of the section.
+item) and the paddock (the property where mounts are created). Game rules; where something is not clear, it stays out and goes into the list of pending items of the section.
 
-**Status: rules not yet proven against the real server running.** Checked by reading the data and the behavior of the
-game; not yet seen in a Dofus Retro client.
+**Status: rules not yet checked against the real server.** They come from the data and the behavior of the
+game; not yet seen in the original client.
 
 ## 1. Familiars
 
@@ -89,7 +88,7 @@ for 178 (`b2`) and 112 (`70`), 1 for the others; the familiar's state effects (8
 717) do not count. If the item already has the characteristic, the new value is the old one plus `ganho`, at most the `teto`; if it does not have it,
 the characteristic is born with `ganho` (without the cut of the cap).
 
-After eating: if the life points reached 0 or less, the familiar dies (1.8). The last-food effect now holds
+After eating: if the life points reached 0 or less, the familiar dies (1.8). The last-food effect holds
 the food's model (hex).
 
 ### 1.6 Recovering life (food 2239)
@@ -126,20 +125,18 @@ with a value greater than the points, it keeps the value. The characteristic now
 
 ### 1.10 Pending items
 
-- P-F1: (resolved) the potion follows the game: only the item is marked, the state does not change (1.7).
-- P-F2: (resolved in section 7.9) the exchange with the NPC that revives the familiar.
-- P-F3: using the potion item through the item menu (use action) stays pending; only feeding by position is done.
-- P-F4: the game goes through a familiar's characteristics by a hash table; the server goes through them in ascending
+- The exchange with the NPC that revives the familiar: see 7.9.
+- Using the potion item through the item menu (use action) is not implemented; only feeding by position is done.
+- The game goes through a familiar's characteristics by a hash table; the server goes through them in ascending
   number order. It only matters when a food appears in two characteristics.
-- P-F5: the date of the last meal is shown in UTC (the game uses the server's clock).
-- P-F7: (part resolved in section 6) a new familiar is born without the model's characteristics; the perfect creation by `jet` stays
-  pending (P-F10).
-- P-F8: the lost fight: the game spends the familiar's life in every lost fight that is not a challenge, and also when the
+- The date of the last meal is shown in UTC (the game uses the server's clock).
+- A new familiar is born without the model's characteristics (section 6); the perfect creation by `jet` is not implemented.
+- The lost fight: the game spends the familiar's life in every lost fight that is not a challenge, and also when the
   character abandons the fight in which energy is lost; the server does the same in both cases (only fights against monsters
   exist today).
-- P-F9: the game keeps the corpulence as a number and shows it as 7 or 0; the community speaks of obese and thin. The server only
+- The game keeps the corpulence as a number and shows it as 7 or 0; the community speaks of obese and thin. The server only
   has what the game has (the number's sign); the client decides the drawing.
-- P-F6: the game checks, on dying in the fight, that the dead model exists in the item table; the server only checks whether it is 0.
+- The game checks, on dying in the fight, that the dead model exists in the item table; the server only checks whether it is 0.
 
 ## 2. Mounts
 
@@ -234,14 +231,14 @@ percentage of experience. Being mounted is not stored.
 
 ### 2.9 Pending items
 
-- P-M1: (resolved in section 5) the certificate, the stable and equipping exist; breeding (P-C2) stays pending.
-- P-M2: the rest of tiredness (the game takes 10 of tiredness from every mount each hour) and the tiredness that rises in the paddock stay
-  pending, together with the paddock.
-- P-M3: (the map part was resolved in section 7.9; the fight stays pending) the appearance of the mounted character on the map and in the fight (the mount in the drawing) and the notice to the other players stay
-  pending: the server does not yet resend the character on the map.
-- P-M4: the server option "subscription" (the game refuses mounting with `Im1115`) and the house (`Im1117`) do not exist here.
-- P-M5: (resolved in section 4) the percentage stays with the character.
-- P-M6: the energy only falls (the game also lowers it when entering the fight with tiredness ≥ 220): this wear stays pending.
+- The certificate, the stable and equipping are in section 5; breeding is in section 7.
+- The rest of tiredness (the game takes 10 of tiredness from every mount each hour) is in 7.3. The tiredness that rises
+  in the paddock is not implemented.
+- Not implemented: the appearance of the mounted character in the fight (the mount in the drawing), and the notice to the
+  other players. The map part is in 7.9; the server does not yet resend the character on the map.
+- The server option "subscription" (the game refuses mounting with `Im1115`) and the house (`Im1117`) are not implemented.
+- The percentage stays with the character (section 4).
+- The energy only falls here; the game also lowers it when entering the fight with tiredness ≥ 220. Not implemented.
 
 ## 3. Paddocks
 
@@ -271,9 +268,9 @@ When the character requests the content of a map that has a paddock, the server 
 `Rp<dono>;<preço>;<tamanho>;<máximo de objetos>;;`. With no owner stored, the owner is `0` and the price is the base price. (The game
 adds the name and the emblem of the owning guild; the guild does not exist here, so the field stays empty.)
 
-### 3.4 What the game does and is not yet here (pending items)
+### 3.4 What the game does and is not here (pending items)
 
-- P-C1 (stable): the client opens the stable by a dialogue action, receives `ECK16|<montarias do estábulo>~<montarias
+- Stable (section 5): the client opens the stable by a dialogue action, receives `ECK16|<montarias do estábulo>~<montarias
   criando>` and works it by `Er<letra><número>`: `C` certificate to stable (the mount of the certificate, read from the effect
   995, becomes the player's and the certificate disappears; full stable: `Im1105`), `c` stable to certificate (an
   item of the color's certificate is born, with the effects 995, 996 and 997 of the mount's number, owner and name), `g` stable to
@@ -282,19 +279,19 @@ adds the name and the emblem of the owning guild; the guild does not exist here,
   100 mounts per player (paddock without owner) or 100 in total (paddock with owner). When the exchange closes, the certificates without a
   mount that the player takes are removed from them. The table of certificates by color is in `mount_colors`. Without the stable
   there is no way for the server to give an equipped mount to a player (only by code).
-- P-C2 (breeding): putting the mount to breed (`Ep`), taking it out, the breeding objects (durability, maximum of objects, the
+- Breeding (`Ep`): putting the mount to breed, taking it out, the breeding objects (durability, maximum of objects, the
   effect of each one on love, maturity and resistance), the tiredness that rises with movement, the young one (gestation, the
   drawing of the color and the capabilities, the ancestors) and the `Ee` message of the young one.
-- P-C3 (purchase and sale): buying the paddock (only the guild leader, after a time of the guild, within the limit of the guild's
+- Purchase and sale: buying the paddock (only the guild leader, after a time of the guild, within the limit of the guild's
   paddocks, with the price), selling (price or withdrawing), the owner, the guild and the `Rp` notice updated for whoever is on the map.
   They depend on guilds.
-- P-C4 (mounts on the map): showing the mounts that breed as map actors (`GM`) and the breeding objects (`GDO`) when
+- Mounts on the map: showing the mounts that breed as map actors (`GM`) and the breeding objects (`GDO`) when
   the character enters the map; the automatic movement of the mounts.
-- P-C5: the rest of 10 tiredness per hour of the mounts (section 2, P-M2).
+- The rest of 10 tiredness per hour of the mounts (section 2, 2.9).
 
 ## 4. The experience percentage on the character
 
-Resolves P-M5. In the game the percentage that the character gives the mount (0 to 90) is a field of the **character**, not of the mount.
+In the game the percentage that the character gives the mount (0 to 90) is a field of the **character**, not of the mount.
 Therefore:
 
 - the character has the field `porcentagem da montaria`, from 0 to 90, which starts at 0 and applies with or without an equipped mount;
@@ -307,17 +304,14 @@ Therefore:
   In the migration from format 6, each character receives the percentage of its equipped mount, or 0 if it has none; the
   game offers no other value, the game's default is 0.
 
-P-M5 is resolved.
-
 ## 5. The stable and the mount certificate
 
-Resolves the stable part of P-C1 and P-M1. Breeding (`Ep`, objects, young ones) and the purchase of the paddock stay
-pending (P-C2, P-C3).
+Breeding (`Ep`, objects, young ones) and the purchase of the paddock are in section 7.
 
 ### 5.1 Where a mount is
 
 A mount is in one of four places: **equipped** (the character takes it), **in the stable** of a paddock, **breeding**
-(P-C2, does not exist here) or **in the certificate** (an item of the player). The server keeps the place: equipped (`equipada`), or the
+(section 7) or **in the certificate** (an item of the player). The server keeps the place: equipped (`equipada`), or the
 paddock's map where it is in the stable; without either of these it is one of a certificate. Storage (format 8; see also section 4): the mount's record
 goes to version 3 and gains the stable's map (empty = none); version 2 is read without a stable.
 
@@ -337,7 +331,7 @@ when the character is on map 10332; if that paddock does not exist, nothing open
 `ECK16|<montarias do estábulo do jogador, sem os filhotes de tamanho 50, separadas por ;>~<montarias criando>` (the breeding list
 stays empty) and, for each young one of size 50 of the player in the stable, `Ee~<pacote>`. The exchange stays open until `EV`.
 The game also refuses (`Im183`) whoever has 5 or more of dishonor, and checks the right to use the guild's paddock: with no honor
-or guild here, this stays pending. The game sends the young ones half a second after the `ECK`; the server sends them right after.
+or guild here, this is not implemented. The game sends the young ones half a second after the `ECK`; the server sends them right after.
 
 ### 5.4 The `Er<letra><número>` packets (only with the stable open)
 
@@ -358,42 +352,43 @@ is full when the player has 100 mounts in it (paddock without owner, the only ca
 On leaving the exchange (`EV`) the game answers `EV` and takes out of the bag, with `OR`, every certificate (type 97) whose mount of effect 995
 does not exist.
 
-### 5.5 Divergences and pending items of this round
+### 5.5 Divergences and pending items
 
-- P-S1: the game does not check the owner when taking out or equipping from the stable, and the stable of a paddock without owner is a single list, of
+- The game does not check the owner when taking out or equipping from the stable, and the stable of a paddock without owner is a single list, of
   all players; the server only accepts the player's own mounts (a client that sends the number of another mount does not take it).
   It also does not let a mount be in two places: the certificate only counts if the mount is a certificate's.
-- P-S2: the game's `ECK16` list puts one extra `;` per mount of another player in the same stable;
+- The game's `ECK16` list puts one extra `;` per mount of another player in the same stable;
   the server only joins the player's. The order is that of the mount's number (the game uses the order of entry into the stable).
-- P-S3: the paddock with owner (limit of 100 in total), the guild's stable and the list of the mounts breeding depend on P-C2 and P-C3.
-- P-S4: when putting the mount in the stable with the mount too tired to dismount, the game leaves the character "mounted" with no
+- The paddock with owner (limit of 100 in total), the guild's stable and the list of the mounts breeding depend on breeding
+  and on the purchase (section 7 and 3.4).
+- When putting the mount in the stable with the mount too tired to dismount, the game leaves the character "mounted" with no
   mount; the server leaves it on foot.
-- P-S5: the game, when opening the stable by action 70, also checks whether there is a young one to be born (`checkBaby`): it belongs to breeding (P-C2).
-- P-S6: the game creates the mount of a certificate delivered as an account gift (gelded and at the maximum); gifts do not exist
+- The game, when opening the stable by action 70, also checks whether there is a young one to be born (`checkBaby`): it belongs to breeding (section 7).
+- The game creates the mount of a certificate delivered as an account gift (gelded and at the maximum); gifts do not exist
   here, so only the certificate of a mount that exists counts.
 
 ## 6. The new familiar
 
-Resolves the clear part of P-F7. When creating a familiar object (type 18) by any normal path (shop, drop, profession,
+When creating a familiar object (type 18) by any normal path (shop, drop, profession,
 NPC gift), the game does **not** copy the model's effect text: the object is born with no numeric characteristic;
 only the state (life 10, date 0, corpulence 0) exists, and the server shows it on first use (1.3). The characteristics
 come with the meals. Only the "perfect" creation (the console, at the maximum) gives characteristics at birth: the game takes them from the
 `jet` field of the model (one of the options separated by `|`, with the same chance), at the maximum value of each effect. That part
-stays pending: the `jet` is not in `familiares.txt` (P-F10). The perfect object keeps the model's text, as before.
+is not implemented: the `jet` is not in `familiares.txt`. The perfect object keeps the model's text, as before.
 
 Pending items of this section:
 
-- P-F10: the `jet` field of `familiares.txt` (importer and perfect creation, above).
-- P-F2 and P-F3 stay pending for reasons that are not about familiars: the ghost exchange with the NPC depends on a dialogue action of item exchange that the server does not have,
+- The `jet` field of `familiares.txt` (importer and perfect creation, above).
+- The ghost exchange with the NPC depends on a dialogue action of item exchange that the server does not have,
   and the use of an item by the menu (`OU`) does not exist on the server (only the
   moving to the familiar's position); the game's rule for the potion (marking only the item, only if the worn familiar's item
   is within the conditions of the potion's model, and only outside a fight) is that of section 1.7 and the use menu will reuse it.
-- P-M6 (energy falling when entering a fight with high tiredness) and P-M2 (the rest of tiredness) stay pending: they were not read
-  in this section with the rigor of the other rules, and the fight and the mount clock do not exist here.
+- Energy falling when entering a fight with high tiredness (see 2.9): not checked against the game, and the fight does
+  not make this check here.
 
-## 7. Breeding, paddocks and the remaining `R` packets (S15)
+## 7. Breeding, paddocks and the remaining `R` packets
 
-With this section the 11 `R` packets exist (`Rd`, `Rp`, `Rf`, `Rn`, `Rr`, `Rx`, `Rc`, `Rb`, `Rs`, `Rv`, `Ro`). Code:
+The 11 `R` packets are implemented: `Rd`, `Rp`, `Rf`, `Rn`, `Rr`, `Rx`, `Rc`, `Rb`, `Rs`, `Rv`, `Ro`. Code:
 `game_server::breeding` (pure rules, tested with fixed draws), `session/park.rs` (packets), `mounts` (state) and
 `retro_game::mount_panels` (client model). Player texts in `retro_game::texts`.
 
@@ -425,7 +420,7 @@ full paddock).
 
 ### 7.3 Tiredness, rest and the clock
 
-Every hour every mount loses 10 of tiredness (`rest_hour`, `rest_all`; resolves P-M2 and P-C5). The server, every 30 s, lets each
+Every hour every mount loses 10 of tiredness (`rest_hour`, `rest_all`). The server, every 30 s, lets each
 mount of each paddock use a drawn object and crosses those that can (`breeding::tick`), and sends the new durability to the map. The
 movement state is approximate: in the game the mount walks around the paddock and uses the object of the neighboring cell; here the draw plays that role.
 
@@ -438,7 +433,6 @@ lost. The litter is 1 or 2 (the reproduction capability adds 1 per parent). The 
 (`CROSSINGS`) or from a drawn ancestor; the ancestors are the 14 of the mother and the father shuffled by generation; the young one is born with
 size 50, level 1 and serenity 5000, in the paddock's stable, and may gain a drawn or inherited capability. The wild male or
 female disappears after the birth. The young ones are counted when opening the stable (`Im1111` with the quantity, `Im1105`, `Im1112`).
-Resolves P-S5 and the gestation part of P-C2.
 
 ### 7.5 Persistence
 
@@ -458,8 +452,7 @@ stable and of the paddock (`ECK16`, `Ee`, `Ef`, `Rd`, `Rv`) in `GameState::mount
 
 ### 7.8 Pending items
 
-- P-C2b, P-C6, P-F2: resolved in section 7.9.
-- P-C4: resolved in part (7.9): the mounts are map actors; the path is missing: the mount does not walk around the paddock on its own.
+- The mounts are map actors (7.9); the path is missing: the mount does not walk around the paddock on its own.
 
 ### 7.9 Objects placed, mount on the map and the ghost exchange
 
