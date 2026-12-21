@@ -448,8 +448,7 @@ the MP is spent. Each step adds 1 to the phase and takes 1 from the count; when 
   targets rule (`apply_spell`), and the wait.
 - (e) A buff is **not** filtered for a fighter that already carries it, neither in the list nor in the repetition. The game
   does not filter, and the casting check did not refuse it in the cases checked. So a range 0 buff repeats while AP pays:
-  with 6 AP and a 2 AP buff, the monster casts three buffs on itself. (The earlier filter was removed because the game does not
-  do it.)
+  with 6 AP and a 2 AP buff, the monster casts three buffs on itself.
 
 **Outside AI 1.** The long-range damage cast (the walk to range of the grade's damage spell) is not AI 1's: AI 1 only does the
 adjacent attack and the walk to the nearest enemy. AIs 2 and 3 and the monster of AI 102 keep their own rules.
@@ -457,7 +456,7 @@ adjacent attack and the walk to the nearest enemy. AIs 2 and 3 and the monster o
 ## 31. AI 2: step, lists by type and the phase table
 
 **Step.** AI 2 runs the phase, then adds 1 to the phase, then drops the count. A repeated action undoes the step: phase and count
-stay as they were. The stop by zero AP and MP is not a state in the port (27, item 6).
+stay as they were. The stop by zero AP and MP is not a state in the port (27, item 7).
 
 **Lists by type.** Not by effect: attack = type 0; ally buff = type 1; enemy buff = type 2; heal = type 3; teleport = type 4;
 trap = type 5; summon = the spell that has effect 181. The type list comes from `feiticos-tipos.txt` (28).
@@ -468,7 +467,7 @@ action; phase 7 has no action.
 | Phase | Action | Only with | List | After (phase, count) |
 |---|---|---|---|---|
 | 1 | summon | AP > 0 | high; if empty, low | (0, 7) if it acted |
-| 2 | buff | AP > 0 | high; if empty, low | (1, 6); stores the target if it was an attack |
+| 2 | buff | AP > 0 | high; if empty, low | (1, 6); stores the target |
 | 3 | attack | AP > 0 | **high only** | (2, 5); stores the target |
 | 4 | heal | AP > 0 | high; if empty, low | (3, 4); no stored target |
 | 5 | attack | AP > 0 **or** MP > 0 | high; if empty, low | (4, 3); stores the target |
@@ -478,7 +477,7 @@ Differences from AI 1 (27): AI 2 has the summon, heal and phase 6 phases; phase 
 list when AP is zero and MP is not; the count is reset with one value per phase (7, 6, 5, 4, 3, 2), not with 4 and 3. A monster
 with neither AP nor MP in phases 1 to 5 does nothing, and the count goes on.
 
-**Repetition (stored target).** Stored for attack, buff, heal and attack (phases 2 to 5), and never for summon or phase 6.
+**Repetition (stored target).** Stored for buff and attack (phases 2, 3 and 5); never for summon, heal or phase 6.
 In the next step, if a stored target with a cell exists, the game tries to cast again on the same cell. Accepted: the target
 stays stored and phase and count do not change. Refused: the target is forgotten and the step does nothing more. As in AI 1,
 the repetition spends no count, so a zero-cost spell with no other limit repeats without end, limited only by the step guard
@@ -534,13 +533,13 @@ AI 3 has the same six phases and the same step as AI 2 (31, 32), with one differ
   Accepted: the step is undone and the target stays stored. Refused: the target is forgotten and the step ends without a phase.
 - **Phase 6, with a target (the nearest living enemy, summons included).** First the enemy buff and then the trap (32, item 6).
   If neither acts and there is MP, the monster **walks away** (14), at most its MP. If it walked and MP remains, records (5, 2).
-- **Phase 6, without a target.** Walks away, which does nothing: without an enemy the count of 14 gives zero.
+- **Phase 6, without a target.** Walks away (14), which does nothing: without an enemy, nothing moves.
 - The waiting times (1250 ms, and 1000 ms without a target) are not ported.
 
 **Difference that matters.** AI 2 walks to the nearest enemy in phase 6; AI 3 walks away from it.
 
-**Chain removed.** The monster's turn no longer uses the old chain (buff, cast without moving, heal, long-range spell, the retreat and the walk of that
-chain) has no caller once AI 2 and AI 3 use the phase loop, and is removed. The summon step stays, as phase 1.
+**Chain removed.** The old chain (buff, cast without moving, heal, long-range spell, retreat and walk) is no longer used by the
+monster's turn. It has no caller once AI 2 and AI 3 use the phase loop, so it is removed. The summon step stays, as phase 1.
 
 ## 34. The monster of AI 102: lists by type
 
@@ -686,7 +685,7 @@ in that order, with the neighbour in each direction (fight mode). A cell `c` cou
 cell sets `dist` and `cellID`. The result is -1 if `cellID` equals the start cell, otherwise `cellID`. There is no draw: a tie keeps the
 first direction in a-h order (the comparison is strict).
 
-**Port.** `Fight::nearest_cell_around_ga`, with the grid as a parameter. It uses `Grid::neighbor(c, d, true)` with `d` = a 0 to h 7, which
+**Port.** `Fight::nearest_cell_around_ga`, with the grid as a parameter. It uses `Grid::neighbor(c, d, true)` with `d` from 0 to 7 (directions a to h), which
 returns -1 for the even directions in the fight (a, c, e, g), and `Grid::walkable(c, true)`. A cell counts as occupied only with a fighter of
 life above zero (the game removes the dead; the port keeps them with life zero), the same as `nearest_foe`.
 
@@ -858,13 +857,13 @@ checked neither for the character nor for the monster. Message 1174 is checked o
 | 5 (states) | no state model | pending (47) |
 | 6 (AP) | `monster_may_launch` | same |
 | 8 (line) | `direction_rules`, message 1173 | same (60) |
-| 9 (sight) | the game treats 67 and common sight as if/else branches; 67 only does the neighbour check | corrected: the sight signal of 67 is off when `feiticos-alvos` is read, and `direction_rules` is its only check |
+| 9 (sight) | the game treats 67 and common sight as if/else branches; 67 only does the neighbour check | the sight signal of 67 is off when `feiticos-alvos` is read; `direction_rules` is its only check |
 | 10 (range) | `spell_range` | same (`max` at least `min`) |
 | 11 and 12 (cooldown, per turn) | `on_cooldown`, `launches` | same |
 | 13 (kraken) | not in the port | pending |
 | 14 (per target) | `monster_may_launch` with the fighter of the cell | same |
 
-With this correction, a spell 67 with sight on passes when the neighbouring cell sees the target, even if the middle cell blocks the sight.
+A spell 67 with sight on passes when the neighbouring cell sees the target, even if the middle cell blocks the sight.
 
 ## 65. Monster of AI 102: buff choice without filters
 
@@ -953,7 +952,7 @@ so that filter does not apply.
 
 **Port.** `is_next_to` looks at the neighbours `1, 3, 5, 7`, the same set as the game's rule. The waiting time is not used: the AI has no delay between steps.
 
-**Not confirmed.** The game's A* path swaps the destination when it has no free cell around it; the port does not, and the frequency of that case was not measured.
+**Not confirmed.** The game's A* path swaps the destination when it has no free cell around it; the port does not, and how often that case happens is not known.
 
 ## 77. Monster of AI 100 (AI 100)
 
@@ -1056,7 +1055,7 @@ without an action number, since the code writes zero and the protocol has no suc
 **Monster of AI 107 (count 4 per turn; a new AI each turn, so the barrel's list starts empty).** Each step:
 1. If the barrel is loaded by someone: casts 1675 on its own cell (a spell of the monster's list; without it, nothing). If it cast, the game's time is 2500 ms (no wait in the port).
 2. Otherwise: goes through the fighters in the game's order and keeps the living ones of another team or with state 1 (soul), that are not next to the barrel (none of its four
-   diagonal neighbours), that are on one of the four diagonal lines of the barrel (the direction is measured from the target to the barrel; the distance 666 never limits), and
+   diagonal neighbours), that are on one of the four diagonal lines of the barrel (the direction is taken from the target to the barrel; the distance 666 never limits), and
    that the full casting check of 1674 accepts. It removes those already in the barrel's list. If any remain, it casts 1674 at the first and puts it in the list, whether the cast
    happened or not.
 3. The count falls by one per step.
@@ -1135,16 +1134,16 @@ The hidden target in the choice is in 89.
 
 Both use the fighter's glyphs (`glyphs`) and a cast with a result. A cast that the check refuses, or of a spell the monster lacks, counts as "did not work".
 
-**Game rule, AI 18 (count 4; the marks `par`, `ímpar` and `ok` and the stop start again each turn).** Each step:
-1. Looks for monster 1045: the first fighter of the monster's team whose monster is 1045 (team map order). If it has state 30, removes it, turns on `par` and puts state 30 (1 turn) on
-   the disciple. If it has 29, the same with `ímpar` and 29. The two are read in this order, and the search runs again each step.
+**Game rule, AI 18 (count 4; the marks `even`, `odd` and `ok` and the stop start again each turn).** Each step:
+1. Looks for monster 1045: the first fighter of the monster's team whose monster is 1045 (team map order). If it has state 30, removes it, turns on `even` and puts state 30 (1 turn) on
+   the disciple. If it has 29, the same with `odd` and 29. The two are read in this order, and the search runs again each step.
 2. If `ok` is on and the disciple has MP: walks up to monster 1045 (no monster 1045, or already next to it: no walk). If it walked, the turn ends.
-3. Otherwise, with `par` it casts 1072 on its own cell; with `ímpar` (and not `par`), 1073. **The game turns `ok` on when the cast did not work** (a cast that works returns 0). When `ok`
+3. Otherwise, with `even` it casts 1072 on its own cell; with `odd` (and not `even`), 1073. **The game turns `ok` on when the cast did not work** (a cast that works returns 0). When `ok`
    turns on, for each glyph on the disciple's cell it puts buff 128 (value 1, 1 turn, spell 1072) and sends action packet 78.
 4. The count falls by one.
 
 **Game rule, AI 20 (count 2; the mark `coop` starts false each turn).** Each step:
-1. Finds the nearest enemy at 0 to 10 cells, or 0 to 60 (the search of 87).
+1. Finds the nearest enemy at 0 to 10 cells, or 0 to 60 (the search of 87, with 60 in place of 50).
 2. Walks up to it if it can (`move_near`).
 3. Without `coop`: if the monster's cell is one of its glyphs, it searches again at 0 to 10 and tries 445 on the enemy's cell (no enemy counts as a good result). If that did not work, it
    walks up to the enemy, tries 445 again, and `coop` takes that second result. If it worked, `coop` turns on.
@@ -1157,7 +1156,7 @@ to the enemy at each step), the last one that is neither the enemy's nor a glyph
 **Choice:** the path is the greedy four-direction one, not the game's shortest path between cells.
 
 **Not confirmed or not ported.** (1) The action packet 78 has the format `id,,1`, which is not that of the other MP packets; the port sends the buff only. (2) Buff 128 gives no MP at once
-(it only marks), as in the game. (3) `par` and `ímpar` are the AI's state; only states 29 and 30 of monster 1045 turn them on, and who puts those states is outside this area. (4) The draw is seeded.
+(it only marks), as in the game. (3) `even` and `odd` are the AI's state; only states 29 and 30 of monster 1045 turn them on, and who puts those states is outside this area. (4) The draw is seeded.
 
 ## 91. AI 110 to 121
 
@@ -1252,6 +1251,6 @@ Only monster 1045 uses AI 17. Of the package's AI numbers, the numbers 0, 15, 16
 4. Still without acting, with AP and no target: the far attack; with a target: the melee attack. The attack casts on the zone with the most enemies (the first spell of the list with the maximum, `best_target_zone`, 87; cell from 15 to 463). Without a zone, the best spell (`best_spell_for_target`, 46) is cast on the first enemy by life, weakest first, for which there is one.
 5. Still without acting and with MP, walks around the nearest enemy. Without AP and MP, the turn ends.
 
-**Quirk kept.** The game's cast returns 0 when it worked and another code when the rules refuse; the jump and the attack return the spell's duration (300 in the table, never zero) in that second case. So a cast that worked does NOT count as "acted", and one the rules refuse does count. The port keeps this (`ia17_cast` returns true when it refuses). "Static" is the list of monsters the game never loads (a fighter marker the port does not have).
+**Quirk kept.** The game's cast returns 0 when it worked and another code when the rules refuse; the jump and the attack return the spell's duration (300 in the table, never zero) in that second case. So a cast that worked does NOT count as "acted", and one the rules refuse does count. The port keeps this (`ia17_cast` returns true when it refuses). "Static" is a fighter marker that exists only in a special game fight, and the port does not have it (87).
 
 **Today's data.** Monster 1045 has spell 1071 (buff), 1074 (summon, range 4), 1118 (jump, range 1 to 8, effect 4) and 1115 (melee). Lists: summons [1074], melee [1115], far empty, jump [1118]. In practice it walks around, jumps to the enemy's side and hits in melee; the buff 1071 and the summon are never cast by AI 17.
