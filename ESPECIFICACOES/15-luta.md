@@ -1,69 +1,69 @@
-# 15 — Luta (C19)
+# 15 — Fight (C19)
 
-Especificação própria, escrita a partir do comportamento do servidor real e dos formatos
-medidos nele. Implementação: `retro_protocol::fight` (mensagens), `retro_game::fight` (estado e conferências do lado do
-cliente), `retro_game::state` (ligação com o jogo), `retro_game::ui` (painel de reserva), `headless_client::fake_server`
-(luta inventada para os testes).
+Own specification, written from the behavior of the real server and the formats measured on it. Implementation:
+`retro_protocol::fight` (messages), `retro_game::fight` (state and client-side checks), `retro_game::state` (link to the game),
+`retro_game::ui` (reserve panel), `headless_client::fake_server`
+(invented fight for the tests).
 
-## 1. Mensagens do servidor
+## 1. Server messages
 
-| Mensagem | Forma | Tipo no código |
+| Message | Form | Type in code |
 |---|---|---|
-| entrou na luta | `GJK<estado>\|<cancelar>\|<duelo>\|<espectador>\|<tempo ms>\|<tipo>` | `FightJoined(FightJoin)` |
-| células de posicionamento | `GP<células do time 0>\|<células do time 1>\|<meu time>` (duas letras por célula, o alfabeto do caminho) | `FightPlaces` |
-| troca de célula no posicionamento | `GIC\|<id>;<célula>;1\|...` | `FightCells` |
-| pronto | `GR<0\|1><id>` | `FighterReady` |
-| começo | `GS` | `FightStarted` |
-| ordem dos turnos | `GTL\|<id>\|...` | `TurnOrder` |
-| começo de turno | `GTS<id>\|<tempo ms>[\|<turno>]` | `TurnStarted` |
-| fim de turno, pronto para o próximo | `GTF<id>`, `GTR<id>` | `TurnFinished`, `TurnReady` |
-| estado dos lutadores | `GTM\|<id>;1` (morto) ou `\|<id>;0;<vida>;<PA>;<PM>;<célula ou -1>;;<vida máxima>` | `FighterStates` |
-| sequência de ações | `GAS<id>`, `GAF<n>\|<id>` | `ActionStarted`, `ActionFinishedBy` |
-| fim | `GE<duração ms>\|<personagem>\|<tipo>\|` e uma entrada `2;<id>;<nome>;<nível>;<figura>;<morto>;<xp mín>;<xp>;<xp máx>;<xp ganho>;;;;<kamas>\|` por personagem (spec 41 §4o); `retro_protocol::fight::read_fight_end` lê | `FightEnded`, `FightEnd` |
+| entered the fight | `GJK<estado>\|<cancelar>\|<duelo>\|<espectador>\|<tempo ms>\|<tipo>` | `FightJoined(FightJoin)` |
+| placement cells | `GP<células do time 0>\|<células do time 1>\|<meu time>` (two letters per cell, the path alphabet) | `FightPlaces` |
+| cell swap during placement | `GIC\|<id>;<célula>;1\|...` | `FightCells` |
+| ready | `GR<0\|1><id>` | `FighterReady` |
+| start | `GS` | `FightStarted` |
+| turn order | `GTL\|<id>\|...` | `TurnOrder` |
+| start of turn | `GTS<id>\|<tempo ms>[\|<turno>]` | `TurnStarted` |
+| end of turn, ready for the next | `GTF<id>`, `GTR<id>` | `TurnFinished`, `TurnReady` |
+| fighters' state | `GTM\|<id>;1` (dead) or `\|<id>;0;<vida>;<PA>;<PM>;<célula ou -1>;;<vida máxima>` | `FighterStates` |
+| sequence of actions | `GAS<id>`, `GAF<n>\|<id>` | `ActionStarted`, `ActionFinishedBy` |
+| end | `GE<duração ms>\|<personagem>\|<tipo>\|` and one entry `2;<id>;<nome>;<nível>;<figura>;<morto>;<xp mín>;<xp>;<xp máx>;<xp ganho>;;;;<kamas>\|` per character (spec 41 §4o); `retro_protocol::fight::read_fight_end` reads | `FightEnded`, `FightEnd` |
 
-Ações de luta dentro de `GA;<tipo>;<origem>;<dados>` (`FightAction`): `300`/`301` feitiço lançado (`<feitiço>,<célula>,
-<figura>,<nível>,...`; 301 = golpe crítico), `100` vida (`<alvo>,<±n>`), `102` PA e `129` PM (`<lutador>,<±n>`). O
-andar na luta é o mesmo `GA<ação>;1;<id>;<caminho>` de fora dela. A morte chega pelo `GTM` (`;1`) e pela vida em zero;
-um número de ação próprio para morte não foi confirmado no servidor real e não é usado.
+Fight actions inside `GA;<tipo>;<origem>;<dados>` (`FightAction`): `300`/`301` spell cast (`<feitiço>,<célula>,
+<figura>,<nível>,...`; 301 = critical hit), `100` life (`<alvo>,<±n>`), `102` AP and `129` MP (`<lutador>,<±n>`). Walking
+in the fight is the same `GA<ação>;1;<id>;<caminho>` as outside it. Death arrives through `GTM` (`;1`) and through life at zero;
+a dedicated action number for death has not been confirmed on the real server and is not used.
 
-Do cliente (já existiam): `Gp<célula>` posicionar, `GR1`/`GR0` pronto, `GA001<caminho>` andar, `GA300<feitiço>;<célula>`
-lançar, `Gt` passar o turno, `GKK<ação>` fim do andar.
+From the client (these already existed): `Gp<célula>` place, `GR1`/`GR0` ready, `GA001<caminho>` walk, `GA300<feitiço>;<célula>`
+cast, `Gt` pass the turn, `GKK<ação>` end of walk.
 
-## 2. Estado no cliente
+## 2. Client state
 
-`FightState`: fase (posicionamento, turnos, fim), células de posicionamento dos dois times e o meu, lutadores (time,
-célula, vida, PA, PM, morto, pronto), ordem, quem joga e quando o turno acaba, feitiço escolhido na barra, feitiços
-lançados. O time de um lutador é o da primeira célula de posicionamento em que aparece. A luta começa no `GJK` e é
-esquecida no carregamento de mapa depois do `GE`.
+`FightState`: phase (placement, turns, end), placement cells of the two teams and mine, fighters (team,
+cell, life, AP, MP, dead, ready), order, who plays and when the turn ends, spell chosen on the bar, spells
+cast. A fighter's team is that of the first placement cell in which it appears. The fight starts at `GJK` and is
+forgotten on map loading after `GE`.
 
-## 3. Conferências antes de mandar (o servidor decide)
+## 3. Checks before sending (the server decides)
 
-- Posicionar: só na fase de posicionamento, numa célula do meu time, livre.
-- Andar: no meu turno; caminho nas quatro direções de luta, desviando dos outros lutadores, com no máximo os PM que
-  restam (`reachable` dá as células alcançáveis).
-- Lançar: no meu turno; PA suficientes; distância entre o alcance mínimo e o máximo do nível (aumento de alcance não é
-  contado); "só em linha" exige a mesma coluna ou linha da grade; "célula livre" exige célula sem lutador; "linha de
-  visão" exige a linha do mapa (`12`) **e** nenhum lutador nas células do meio (esta segunda parte **a conferir** contra
-  o servidor; a do mapa já foi conferida em C12). `castable` dá as células válidas.
-- Recusa: um motivo (`FightRefusal`) e um texto para o jogador em `retro_game::texts::fight_refusal`.
+- Place: only in the placement phase, on a free cell of my team.
+- Walk: on my turn; path in the four fight directions, avoiding the other fighters, with at most the MP that
+  remain (`reachable` gives the reachable cells).
+- Cast: on my turn; enough AP; distance between the minimum and maximum range of the level (range increase is not
+  counted); "only in line" requires the same column or row of the grid; "free cell" requires a cell with no fighter; "line of
+  sight" requires the map line (`12`) **and** no fighter in the middle cells (this second part **to check** against
+  the server; the map part was already checked in C12). `castable` gives the valid cells.
+- Refusal: one reason (`FightRefusal`) and one text for the player in `retro_game::texts::fight_refusal`.
 
-## 4. Na tela
+## 4. On screen
 
-A cena lógica (`13` §6) destaca: no posicionamento, as células do meu time; no meu turno, as células alcançáveis, ou o
-alcance do feitiço escolhido. Clique numa célula: posiciona, anda ou lança (com feitiço escolhido); clique na barra
-escolhe o feitiço; Enter com o chat vazio: pronto (posicionamento) ou passar o turno.
+The logical scene (`13` §6) highlights: in placement, the cells of my team; on my turn, the reachable cells, or the range of the chosen spell.
+Click on a cell: places, walks or casts (with the spell chosen); click on the bar
+chooses the spell; Enter with an empty chat: ready (placement) or passes the turn.
 
-O painel de luta de hoje é a **reserva própria** (texto simples no painel de baixo: fase ou turno, tempo, PA/PM, vida
-de cada lutador). Pela regra do autor (19/11/2026), a tela de luta tem de usar os gráficos e o leiaute do pacote
-(famílias `interface` e `leiaute-1`), com a ligação componente → papel como em `14`; isso **ainda não foi feito**: os
-nomes dos moldes de luta no pacote real não foram identificados aqui (não há pacote real nesta máquina).
+Today's fight panel is the **own reserve** (plain text in the bottom panel: phase or turn, time, AP/MP, life
+of each fighter). By the author's rule (19/11/2026), the fight screen must use the graphics and layout of the package
+(families `interface` and `leiaute-1`), with the component → role link as in `14`; this **has not been done yet**: the
+names of the fight templates in the real package were not identified here (there is no real package on this machine).
 
-## 5. Como se testa
+## 5. How it is tested
 
-- Mensagens: ida e volta com amostras sintéticas no formato do servidor (`retro-protocol/tests/fight.rs`).
-- Estado e conferências: mapa sintético, sem pacote (`retro-game/tests/fight.rs`).
-- Luta inteira sem janela contra o servidor falso (`client/tests/headless_fight.rs`): chegar perto do grupo, posicionar,
-  ficar pronto, ver alcançáveis, andar, escolher feitiço, ver alcance, lançar até o monstro cair, voltar ao mapa. As
-  regras da luta do servidor falso são inventadas (todo feitiço custa 3 PA, alcance 1 a 6, tira 10 de vida).
-- Quadros sem servidor: `client --shot <pasta> --map <n> --fight` grava o posicionamento e um turno com o alcance
-  (`retro-game/tests/shot.rs` com o pacote sintético). **Contra o servidor real real: não rodado.**
+- Messages: round trip with synthetic samples in the server format (`retro-protocol/tests/fight.rs`).
+- State and checks: synthetic map, no package (`retro-game/tests/fight.rs`).
+- Whole fight without a window against the fake server (`client/tests/headless_fight.rs`): get close to the group, place,
+  stand ready, see the reachable cells, walk, choose a spell, see the range, cast until the monster falls, return to the map. The
+  fight rules of the fake server are invented (every spell costs 3 AP, range 1 to 6, takes 10 life).
+- Frames without a server: `client --shot <pasta> --map <n> --fight` records the placement and a turn with the range
+  (`retro-game/tests/shot.rs` with the synthetic package). **Against the real server: not run.**

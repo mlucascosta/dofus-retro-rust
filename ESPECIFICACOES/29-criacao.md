@@ -1,78 +1,78 @@
-# 29 — Criação na bancada (ofícios, terceira parte)
+# 29 — Crafting at the workbench (trades, third part)
 
-Fazer um item numa bancada com uma habilidade de criação: abrir, pôr ingredientes, pedir, receber. Escrito a partir
-do comportamento do servidor real e dos dados do idioma. Mensagens em `retro-protocol`
-(`inventory::CraftResult`, `EXCHANGE_CRAFT`), estado em `retro_game::state` (`craft`), painel em
-`retro_game::character` (`craft_rows`, `recipe_for`), receitas em `retro_data::typed_lang` (`recipes`,
+Making an item at a workbench with a crafting skill: open, put in ingredients, ask, receive. Written from
+the behaviour of the real server and from the language data. Messages in `retro-protocol`
+(`inventory::CraftResult`, `EXCHANGE_CRAFT`), state in `retro_game::state` (`craft`), panel in
+`retro_game::character` (`craft_rows`, `recipe_for`), recipes in `retro_data::typed_lang` (`recipes`,
 `Skill::craftable`).
 
-## 1. Dados do idioma
+## 1. Language data
 
-- `skills`: uma habilidade de criação traz a lista dos modelos de item que ela faz.
-- `crafts`: para cada modelo de item, os ingredientes (modelo e quantidade).
-- `interactiveobjects`: a bancada é um objeto interativo como os outros (`28-colheita.md`); a habilidade de criação
-  está na lista de habilidades do tipo de objeto.
+- `skills`: a crafting skill carries the list of item models it makes.
+- `crafts`: for each item model, the ingredients (model and quantity).
+- `interactiveobjects`: the workbench is an interactive object like the others (`28-colheita.md`); the crafting skill
+  is in the skill list of the object type.
 
-## 2. Abrir
+## 2. Opening
 
-- O pedido é o mesmo da colheita: `GA500<casa>;<habilidade>`, ao lado do objeto.
-- O servidor responde abrindo uma troca do tipo 3: `ECK3|<espaços>;<habilidade>`. Os espaços são quantos
-  ingredientes diferentes cabem: 2 abaixo do nível 10 do ofício, depois 4 + nível ÷ 20, e 9 no nível 100.
-- A bancada em si é animada para todos no mapa por `GDF` (em uso, e depois de um tempo voltando).
+- The request is the same as for gathering: `GA500<casa>;<habilidade>`, next to the object.
+- The server answers by opening an exchange of type 3: `ECK3|<espaços>;<habilidade>`. The spaces are how many
+  different ingredients fit: 2 below level 10 of the trade, then 4 + level ÷ 20, and 9 at level 100.
+- The workbench itself is animated for everyone on the map by `GDF` (in use, and after a while going back).
 
-## 3. Ingredientes
+## 3. Ingredients
 
-- `EMO+<item>|<quantidade>` põe, `EMO-<item>|<quantidade>` tira (as mesmas mensagens da troca entre jogadores).
-- O servidor confirma com `EMKO+<item>|<total posto>` ou `EMKO-<item>`.
-- Nada sai da bolsa enquanto a criação não é pedida.
+- `EMO+<item>|<quantidade>` puts in, `EMO-<item>|<quantidade>` takes out (the same messages as the exchange between players).
+- The server confirms with `EMKO+<item>|<total posto>` or `EMKO-<item>`.
+- Nothing leaves the bag until the crafting is requested.
 
-## 4. Criar
+## 4. Crafting
 
-- `EK` pede a criação com o que está posto.
-- O servidor procura uma receita da habilidade com exatamente esses ingredientes e quantidades.
-  - Não há: `EcEI`; nada se perde.
-  - Há: sorteia o sucesso pela chance do nível do ofício e do número de ingredientes (nível 100 sempre acerta).
-    - Sucesso: os ingredientes saem (`OQ`/`OR`), o item entra (`OAKO` ou `OQ`), `EmKO+<item>|1|<modelo>|<efeitos>`
-      mostra o que foi feito, `EcK;<modelo>` fecha a tentativa.
-    - Falha: os ingredientes saem, `EcEF`.
-  - Nos dois casos vêm a experiência do ofício (`JX`) e um balão sobre o personagem para o mapa
-    (`IO<ator>|+<modelo>`, `-<modelo>` ou `-`).
-- Depois de uma tentativa que correu, a bancada fica vazia.
-- `EV` fecha a bancada.
+- `EK` requests the crafting with what is put in.
+- The server looks for a recipe of the skill with exactly these ingredients and quantities.
+  - None: `EcEI`; nothing is lost.
+  - There is one: it draws the success by the chance of the trade's level and the number of ingredients (level 100 always succeeds).
+    - Success: the ingredients leave (`OQ`/`OR`), the item enters (`OAKO` or `OQ`), `EmKO+<item>|1|<modelo>|<efeitos>`
+      shows what was made, `EcK;<modelo>` closes the attempt.
+    - Failure: the ingredients leave, `EcEF`.
+  - In both cases the trade's experience (`JX`) and a bubble over the character for the map come
+    (`IO<ator>|+<modelo>`, `-<modelo>` or `-`).
+- After an attempt that ran, the workbench is empty.
+- `EV` closes the workbench.
 
-## 5. No cliente em Rust
+## 5. In the Rust client
 
-- A resposta `ECK3|…` abre o painel "Bancada" (painel de reserva): a habilidade e a contagem de ingredientes, o que
-  está posto (com "Tirar"), a receita que o idioma reconhece para esses ingredientes, a linha "Criar", o resultado da
-  última tentativa, e a bolsa (com "Pôr"). Cada clique põe ou tira uma unidade.
-- O resultado também vira aviso no chat.
-- Servidor falso: a bancada do mapa sintético (gráfico 13) aceita a habilidade 7, tem 2 espaços e conhece uma
-  receita (2 do item 100 fazem 1 do item 101, 5 de experiência); nunca falha.
+- The answer `ECK3|…` opens the "Bancada" panel (reserve panel): the skill and the ingredient count, what is put in (with "Tirar"), the
+  recipe the language recognises for these ingredients, the "Criar" line, the result of the
+  last attempt, and the bag (with "Pôr"). Each click puts in or takes out one unit.
+- The result also becomes a notice in the chat.
+- Fake server: the workbench of the synthetic map (graphic 13) accepts skill 7, has 2 spaces and knows one
+  recipe (2 of item 100 make 1 of item 101, 5 experience); it never fails.
 
-## 5b. A bancada pelo molde do pacote
+## 5b. The workbench through the package's template
 
-Com o pacote real a bancada é desenhada pelo molde `UI_Craft` (o painel de reserva fica para pacote sem o molde):
+With the real package the workbench is drawn by the template `UI_Craft` (the reserve panel stays for a package without the template):
 
-- No alto à direita, a faixa escura com a habilidade e quantos ingredientes estão postos; embaixo dela, a bolsa (só o
-  que ainda não foi posto) com os kamas. À esquerda, o visor do item escolhido.
-- Embaixo, a grade comprida dos ingredientes: uma fileira de casas quadradas, tantas quantas cabem (doze no molde).
-- No canto de baixo à esquerda, a casa do resultado: com ingredientes postos, o item que a receita do idioma
-  reconhece; sem ingredientes, o último item feito. A marca d'água da casa some quando ela tem item. Ao lado, uma
-  palavra sobre a última tentativa ("Criado", "Falhou", "Nada a criar").
-- Primeiro clique escolhe o item, o segundo no mesmo item e na mesma grade põe uma unidade (da bolsa) ou tira uma
-  (da bancada). Uma escolha feita numa grade não vale na outra.
-- "Criar" só aparece, e só responde, com ingrediente posto; manda `EK`. Fechar sai da bancada (`EV`).
+- At the top right, the dark band with the skill and how many ingredients are put in; below it, the bag (only
+  what has not yet been put in) with the kamas. On the left, the display of the chosen item.
+- Below, the long grid of ingredients: one row of square slots, as many as fit (twelve in the template).
+- In the bottom left corner, the result slot: with ingredients put in, the item the language's recipe
+  recognises; without ingredients, the last item made. The slot's watermark disappears when it has an item. Beside it, a
+  word about the last attempt ("Criado", "Falhou", "Nada a criar").
+- The first click chooses the item, the second on the same item and in the same grid puts in one unit (from the bag) or takes one out
+  (from the workbench). A choice made in one grid does not count in the other.
+- "Criar" only appears, and only responds, with an ingredient put in; it sends `EK`. Closing leaves the workbench (`EV`).
 
-Regra geral das grades de itens que saiu daqui: uma grade tem quatro colunas, a não ser que seja baixa demais para
-quatro casas ou estreita demais (menos de 30 pontos por casa); aí as casas são quadradas, da altura da grade.
+General rule for item grids that came out of here: a grid has four columns, unless it is too short for
+four slots or too narrow (less than 30 points per slot); then the slots are square, the height of the grid.
 
-## 6. A conferir e a fazer
+## 6. To check and to do
 
-- No molde: livro de receitas (o painel grande da esquerda, escondido), botões de repetir, filtros por tipo.
+- In the template: recipe book (the large panel on the left, hidden), repeat buttons, filters by type.
 
-- Janela pelo molde do pacote (`UI_Craft`): grade de ingredientes, grade da bolsa, item feito com ícone.
-- Lista das receitas da habilidade para escolher (o original tem o livro de receitas do ofício).
-- Repetir a criação (várias de uma vez), assinar o item, criação segura entre dois jogadores, forjamagia.
-- Balão `IO` sobre o personagem e mensagens `Im` do resultado.
-- A chance de sucesso mostrada ao jogador.
-- Nada disto foi provado contra o servidor real.
+- Window through the package template (`UI_Craft`): ingredient grid, bag grid, made item with icon.
+- List of the skill's recipes to choose from (the original has the trade's recipe book).
+- Repeating the crafting (several at once), signing the item, safe crafting between two players, forjamagia (spell forging).
+- `IO` bubble over the character and `Im` messages of the result.
+- The chance of success shown to the player.
+- None of this has been proven against the real server.

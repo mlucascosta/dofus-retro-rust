@@ -1,302 +1,302 @@
-# 46. Formato de dados do laboratório
+# 46. Laboratory data format
 
-Este documento trata de um ponto que muda o projeto antes de ele ser público: o repositório não pode levar dado do jogo.
-Hoje o servidor lê tabelas de texto que um gerador externo, fora do repositório, escreve numa pasta de dados.
-A regra nova é: o laboratório define o próprio formato, documentado aqui; quem produz os arquivos é um importador em Rust
-que lê os dados do próprio usuário, e o repositório guarda só o formato, o validador e uma amostra sintética inventada.
+This document deals with a point that changes the project before it becomes public: the repository cannot carry game data.
+Today the server reads text tables that an external generator, outside the repository, writes into a data folder.
+The new rule is: the laboratory defines its own format, documented here; whoever produces the files is an importer in Rust
+that reads the user's own data, and the repository keeps only the format, the validator and an invented synthetic sample.
 
-Esta rodada não tem código. O texto tem quatro partes: o inventário do que o servidor lê hoje (§1), a proposta de
-formato (§2), a amostra sintética para testes (§3) e a ordem de trabalho (§4). Ao fim há a lista de pendências (§5).
+This round has no code. The text has four parts: the inventory of what the server reads today (§1), the format
+proposal (§2), the synthetic sample for tests (§3) and the work order (§4). At the end there is the list of pending items (§5).
 
-Convenções: "leitor" é a função que lê o arquivo, com `arquivo.rs:linha` do nosso repositório. "Obrigatório" quer dizer
-que a ausência do arquivo recusa o servidor (com a pasta dada); sem a pasta, a tabela fica vazia. Os nomes dos campos
-são os da tabela de cada arquivo, e o validador usa esses mesmos nomes.
+Conventions: "reader" is the function that reads the file, with `arquivo.rs:linha` from our repository. "Mandatory" means
+that the absence of the file refuses the server (with the folder given); without the folder, the table stays empty. The field names
+are those of each file's table, and the validator uses these same names.
 
-## 1. Inventário do que o servidor lê hoje
+## 1. Inventory of what the server reads today
 
-### 1.1 Tabelas de dados
+### 1.1 Data tables
 
-Os caminhos vêm das opções de linha de comando (`--spells DIR`, `--monsters DIR`, `--items FILE`, `--shops FILE`,
-`--npcs FILE`, `--dialogs FILE`, `--map-keys FILE`, `--exits FILE`, `--pack DIR`). O binário `server`
-(`crates/server/src/main.rs:76` a `:86`) aceita todas; o binário `game-server` aceita as de mapa, item, loja, NPC,
-diálogo e monstro (`crates/game-server/src/main.rs:62` a `:77`), mas não `--spells`.
+The paths come from the command-line options (`--spells DIR`, `--monsters DIR`, `--items FILE`, `--shops FILE`,
+`--npcs FILE`, `--dialogs FILE`, `--map-keys FILE`, `--exits FILE`, `--pack DIR`). The binary `server`
+(`crates/server/src/main.rs:76` to `:86`) accepts all of them; the binary `game-server` accepts those of map, item, shop, NPC,
+dialogue and monster (`crates/game-server/src/main.rs:62` to `:77`), but not `--spells`.
 
-**`feiticos.txt`** — leitor `SpellTable::parse` (`crates/game-server/src/spells.rs:236`), carregado por `spells::load`
-(`spells.rs:472`, linha de leitura em `:478`). Obrigatório. Uma linha por feitiço e nível (nível de 1 a 6).
+**`feiticos.txt`** — reader `SpellTable::parse` (`crates/game-server/src/spells.rs:236`), loaded by `spells::load`
+(`spells.rs:472`, read line at `:478`). Mandatory. One line per spell and level (level from 1 to 6).
 
-| Campo | Significado | Tipo |
+| Field | Meaning | Type |
 |---|---|---|
-| `spell` | número do feitiço | inteiro sem sinal |
-| `level` | nível, de 1 a 6 | inteiro |
-| `AP` | custo em PA | inteiro |
-| `min range` | alcance mínimo | inteiro |
-| `max range` | alcance máximo | inteiro |
-| `LOS` | precisa de linha de visão: `1` sim, `0` não | flag |
-| `effects` | efeitos separados por `\|`, ou `-` para nenhum | texto |
+| `spell` | spell number | unsigned integer |
+| `level` | level, from 1 to 6 | integer |
+| `AP` | cost in AP | integer |
+| `min range` | minimum range | integer |
+| `max range` | maximum range | integer |
+| `LOS` | needs line of sight: `1` yes, `0` no | flag |
+| `effects` | effects separated by `\|`, or `-` for none | text |
 
-Cada efeito é `id,min,max,turnos,chance,dado` (seis campos, forma que o gerador escreve) ou
-`id,min,max,terceiro,turnos,chance,dado` (sete campos). `id`, `min`, `max`, `terceiro`, `turnos` e `chance` são
-inteiros; `min` e `max` podem ser listas com `:` (efeito 181). `dado` é `<n>d<faces>+<soma>` ou `0d0+0` (sem dado).
-Os leitores estão em `parse_effects` (`spells.rs:494`) e `Dice::parse` (`spells.rs:86`). Sem o terceiro campo, o valor
-`terceiro` é 0.
+Each effect is `id,min,max,turnos,chance,dado` (six fields, the form the generator writes) or
+`id,min,max,terceiro,turnos,chance,dado` (seven fields). `id`, `min`, `max`, `terceiro`, `turnos` and `chance` are
+integers; `min` and `max` may be lists with `:` (effect 181). `dado` is `<n>d<faces>+<soma>` or `0d0+0` (no dice).
+The readers are in `parse_effects` (`spells.rs:494`) and `Dice::parse` (`spells.rs:86`). Without the third field, the value
+`terceiro` is 0.
 
-As tabelas irmãs (`feiticos-criticos.txt`, `feiticos-alvos.txt`, `feiticos-nivel.txt`) só trazem os níveis que `feiticos.txt` traz: o gerador deixa fora o nível sem PA no dump (o feitiço 365, por exemplo) e os leitores recusam a linha de um nível que `feiticos.txt` não tem (volta T166).
+The sister tables (`feiticos-criticos.txt`, `feiticos-alvos.txt`, `feiticos-nivel.txt`) only carry the levels that `feiticos.txt` carries: the generator leaves out the level without AP in the dump (spell 365, for example) and the readers refuse the line of a level that `feiticos.txt` does not have (round T166).
 
-**`feiticos-criticos.txt`** (opcional) — `SpellTable::with_criticals` (`spells.rs:296`). Uma linha por feitiço e nível,
-com nove campos separados por `:` (só os oito primeiros `:` separam, porque os efeitos críticos podem ter `:`).
+**`feiticos-criticos.txt`** (optional) — `SpellTable::with_criticals` (`spells.rs:296`). One line per spell and level,
+with nine fields separated by `:` (only the first eight `:` separate, because the critical effects may have `:`).
 
-| Campo | Significado | Tipo |
+| Field | Meaning | Type |
 |---|---|---|
-| `spell`, `level` | feitiço e nível (o par precisa existir em `feiticos.txt`) | inteiros |
-| `critical rate` | taxa de crítico | inteiro |
-| `failure rate` | taxa de falha | inteiro |
-| `failure ends turn` | a falha encerra o turno | flag |
-| `sprite` | número do sprite | inteiro |
-| `sprite infos` | texto do sprite, ou `-` | texto |
-| `critical targets` | número de alvos por efeito crítico, separados por `,`, ou `-` | inteiros |
-| `critical effects` | efeitos críticos, mesma sintaxe de `effects` | texto |
+| `spell`, `level` | spell and level (the pair must exist in `feiticos.txt`) | integers |
+| `critical rate` | critical rate | integer |
+| `failure rate` | failure rate | integer |
+| `failure ends turn` | the failure ends the turn | flag |
+| `sprite` | sprite number | integer |
+| `sprite infos` | sprite text, or `-` | text |
+| `critical targets` | number of targets per critical effect, separated by `,`, or `-` | integers |
+| `critical effects` | critical effects, same syntax as `effects` | text |
 
-**`feiticos-nivel.txt`** (opcional) — `SpellTable::with_required_levels`. Três campos, `feitiço:grau:nível`: o nível do personagem que o grau pede; `SB` recusa (`SUE`) o grau cujo nível o personagem não alcançou. Sem a linha, nenhum nível é pedido.
+**`feiticos-nivel.txt`** (optional) — `SpellTable::with_required_levels`. Three fields, `feitiço:grau:nível`: the character's level that the grade asks for; `SB` refuses (`SUE`) the grade whose level the character has not reached. Without the line, no level is asked for.
 
-**`feiticos-alvos.txt`** (opcional) — `SpellTable::with_targets` (`spells.rs:346`). Quatro campos, dez com os
-seis de comportamento abaixo, ou doze com os dois de estados (abaixo).
+**`feiticos-alvos.txt`** (optional) — `SpellTable::with_targets` (`spells.rs:346`). Four fields, ten with the
+six behavior ones below, or twelve with the two state ones (below).
 
-| Campo | Significado | Tipo |
+| Field | Meaning | Type |
 |---|---|---|
-| `spell`, `level` | feitiço e nível | inteiros |
-| `area` | dois caracteres por efeito (críticos incluídos), ou `-` | texto |
-| `targets` | um número por efeito, separados por `,`, ou `-` | inteiros |
-| `line only` | só lança em linha (5º campo, só com dez campos) | flag |
-| `needs empty` | exige célula vazia | flag |
-| `per turn` | limite por turno | inteiro |
-| `per target` | limite por alvo | inteiro |
-| `cooldown` | recarga em turnos | inteiro |
-| `modifiable range` | o alcance máximo soma o efeito 117 do lançador | flag |
-| `needed states` | números de estado que o lançador tem de ter, separados por `,`, ou `-` (opcional; só com doze campos) | inteiros |
-| `forbidden states` | números de estado que o lançador não pode ter, separados por `,`, ou `-` (opcional; só com doze campos) | inteiros |
+| `spell`, `level` | spell and level | integers |
+| `area` | two characters per effect (criticals included), or `-` | text |
+| `targets` | one number per effect, separated by `,`, or `-` | integers |
+| `line only` | casts only in a line (5th field, only with ten fields) | flag |
+| `needs empty` | requires an empty cell | flag |
+| `per turn` | limit per turn | integer |
+| `per target` | limit per target | integer |
+| `cooldown` | cooldown in turns | integer |
+| `modifiable range` | the maximum range adds the caster's effect 117 | flag |
+| `needed states` | state numbers the caster must have, separated by `,`, or `-` (optional; only with twelve fields) | integers |
+| `forbidden states` | state numbers the caster may not have, separated by `,`, or `-` (optional; only with twelve fields) | integers |
 
-Os dois campos de estado são opcionais: sem eles (quatro ou dez campos), as listas ficam vazias e a checagem não recusa nada. O leitor é `with_targets` (`spells.rs`), e o uso está na spec 47, §8.
+The two state fields are optional: without them (four or ten fields), the lists stay empty and the check refuses nothing. The reader is `with_targets` (`spells.rs`), and the use is in spec 47, §8.
 
-**`feiticos-tipos.txt`** (opcional) — `SpellTable::with_types` (`spells.rs:414`). Dois campos: `spell:type`, com
-`type` de 0 a 255. Um feitiço repetido é recusado.
+**`feiticos-tipos.txt`** (optional) — `SpellTable::with_types` (`spells.rs:414`). Two fields: `spell:type`, with
+`type` from 0 to 255. A repeated spell is refused.
 
-**`feiticos-classe.txt`** — `ClassSpells::parse` (`spells.rs:440`), lido em `spells.rs:488`. Obrigatório (pode ficar
-vazio). Quatro campos: `breed` (número da classe), `spell`, `level` e `place` (posição na barra, de 1 a 30). A ordem
-das linhas de uma classe é a ordem das posições. Uma linha com quinto campo, `breed:spell:1:126:from`, é um feitiço
-aprendido ao chegar ao nível `from` do personagem (posição 126, sem atalho, como o jogo manda); o servidor o inclui na
-lista `SL` do personagem desse nível em diante e reenvia a lista quando uma subida de nível o ensina (T125).
+**`feiticos-classe.txt`** — `ClassSpells::parse` (`spells.rs:440`), read at `spells.rs:488`. Mandatory (it may stay
+empty). Four fields: `breed` (class number), `spell`, `level` and `place` (position on the bar, from 1 to 30). The order
+of a class's lines is the order of the positions. A line with a fifth field, `breed:spell:1:126:from`, is a spell
+learned on reaching level `from` of the character (position 126, no shortcut, as the game sends); the server includes it in the
+`SL` list of the character from that level onward and resends the list when a level-up teaches it (T125).
 
-**`monstros.txt`** — `Table::parse` (`crates/game-server/src/monsters.rs:193`), carregado por `Table::load`
-(`monsters.rs:265`, leitura em `:273`). Obrigatório. Oito campos, ou nove com o nono opcional.
+**`monstros.txt`** — `Table::parse` (`crates/game-server/src/monsters.rs:193`), loaded by `Table::load`
+(`monsters.rs:265`, read at `:273`). Mandatory. Eight fields, or nine with the optional ninth.
 
-| Campo | Significado | Tipo |
+| Field | Meaning | Type |
 |---|---|---|
-| `monster` | número do monstro | inteiro |
-| `grade` | grau, de 1 a 12 | inteiro |
-| `figure` | figura (sprite) | inteiro |
-| `size` | escala do sprite em percentual, maior que zero | inteiro |
-| `color1`, `color2`, `color3` | cores em hexadecimal | texto |
-| `level` | nível | inteiro |
-| `ia` (nono, opcional) | número da IA do grau; sem ele, `0` (não portada) | inteiro de 0 a 255 |
+| `monster` | monster number | integer |
+| `grade` | grade, from 1 to 12 | integer |
+| `figure` | figure (sprite) | integer |
+| `size` | sprite scale in percent, greater than zero | integer |
+| `color1`, `color2`, `color3` | colors in hexadecimal | text |
+| `level` | level | integer |
+| `ia` (ninth, optional) | number of the grade's AI; without it, `0` (not ported) | integer from 0 to 255 |
 
-**`grupos-mapas.txt`** — segunda parte de `Table::parse` (`monsters.rs:193`). Obrigatório. Seis campos:
+**`grupos-mapas.txt`** — second part of `Table::parse` (`monsters.rs:193`). Mandatory. Six fields:
 
-| Campo | Significado | Tipo |
+| Field | Meaning | Type |
 |---|---|---|
-| `map` | número do mapa | inteiro |
-| `groups` | número de grupos; `-1` quando não há o dado | inteiro |
-| `minSize`, `fixedSize`, `maxSize` | tamanhos do grupo; `-1` quando não há o dado | inteiros |
-| `candidates` | pares `monster,grade` separados por `\|`; cada um precisa existir em `monstros.txt` | texto |
+| `map` | map number | integer |
+| `groups` | number of groups; `-1` when there is no data | integer |
+| `minSize`, `fixedSize`, `maxSize` | group sizes; `-1` when there is no data | integers |
+| `candidates` | pairs `monster,grade` separated by `\|`; each one must exist in `monstros.txt` | text |
 
-Só um grupo por mapa é colocado hoje (o cabeçalho de `monsters.rs:9` a `:10` diz isso).
+Only one group per map is placed today (the header of `monsters.rs:9` to `:10` says so).
 
-**`monstros-fichas.txt`** — `Table::with_sheets` (`monsters.rs:357`). Obrigatório para cada grau de `monstros.txt`.
-Nove campos, ou onze com os dois opcionais.
+**`monstros-fichas.txt`** — `Table::with_sheets` (`monsters.rs:357`). Mandatory for each grade of `monstros.txt`.
+Nine fields, or eleven with the two optional ones.
 
-| Campo | Significado | Tipo |
+| Field | Meaning | Type |
 |---|---|---|
-| `monster`, `grade` | monstro e grau (precisam existir em `monstros.txt`) | inteiros |
-| `level`, `life`, `AP`, `MP`, `initiative` | ficha | inteiros |
-| `r1..r7` | sete resistências, separadas por `,` | inteiros |
-| `spells` | `spell@level` separados por `,`, ou vazio | texto |
-| `c1..c5` (décimo, opcional) | força, sabedoria, inteligência, sorte, agilidade | cinco inteiros separados por `,` |
-| `i1..i4` (undécimo, opcional) | dano, dano percentual, cura (efeito 178), invocação | quatro inteiros separados por `,` |
+| `monster`, `grade` | monster and grade (must exist in `monstros.txt`) | integers |
+| `level`, `life`, `AP`, `MP`, `initiative` | sheet | integers |
+| `r1..r7` | seven resistances, separated by `,` | integers |
+| `spells` | `spell@level` separated by `,`, or empty | text |
+| `c1..c5` (tenth, optional) | strength, wisdom, intelligence, luck, agility | five integers separated by `,` |
+| `i1..i4` (eleventh, optional) | damage, percentage damage, healing (effect 178), summoning | four integers separated by `,` |
 
-**`monstros-recompensas.txt`** (opcional) — `Table::with_rewards` (`monsters.rs:288`). Cinco campos: `monster`,
-`grade`, `xp`, `kamas-min`, `kamas-max` (o máximo não pode ser menor que o mínimo). Linha de grau sem ficha é pulada.
+**`monstros-recompensas.txt`** (optional) — `Table::with_rewards` (`monsters.rs:288`). Five fields: `monster`,
+`grade`, `xp`, `kamas-min`, `kamas-max` (the maximum cannot be less than the minimum). A grade line without a sheet is skipped.
 
-**`drops.txt`** (opcional) — `Table::with_drops` (`monsters.rs:318`). Seis campos: `monster`, `item` (modelo),
-`action` (`-1` sempre; `-2` uma vez por luta; as outras pedem ofício ou condição que o servidor ainda não lê),
-`condition` (não é lido), `ceil` (prospecção mínima) e `chances` (cinco percentuais, um por grau de 1 a 5, separados
-por `,`). O leitor guarda a chance em milésimos de percentual (doc de `DropRule`, `monsters.rs:90`).
+**`drops.txt`** (optional) — `Table::with_drops` (`monsters.rs:318`). Six fields: `monster`, `item` (model),
+`action` (`-1` always; `-2` once per fight; the others ask for a profession or condition that the server does not yet read),
+`condition` (not read), `ceil` (minimum prospecting) and `chances` (five percentages, one per grade from 1 to 5, separated
+by `,`). The reader keeps the chance in thousandths of a percent (doc of `DropRule`, `monsters.rs:90`).
 
-**`experiencia.txt`** — `Levels::load` (`crates/game-server/src/experience.rs:19`), lido de `--monsters`
-(`crates/server/src/main.rs:114`). Obrigatório quando a pasta é dada: sem o arquivo, a leitura recusa
-(`experience.rs:23` a `:24`). Uma linha `level:xp`, níveis em ordem a partir de 1, experiência que não cai
-(`experience.rs:28`). É a tabela de personagem, não a de ofício.
+**`experiencia.txt`** — `Levels::load` (`crates/game-server/src/experience.rs:19`), read from `--monsters`
+(`crates/server/src/main.rs:114`). Mandatory when the folder is given: without the file, the reading refuses
+(`experience.rs:23` to `:24`). One line `level:xp`, levels in order from 1, experience that does not fall
+(`experience.rs:28`). It is the character table, not the profession one.
 
-**`itens.txt`** — `ItemTable::parse` (`crates/game-server/src/items.rs:31`), carregado por `ItemTable::load`
-(`items.rs:65`), via `--items`. Obrigatório quando dado. Sete campos: `model`, `type`, `level`, `weight`, `price`,
-`positions` (posições de equipamento separadas por `,`; vazio quando não é equipamento) e `effects` (texto do efeito
-base, sem tradução). Não há nome: o nome vem do pacote de idioma do cliente.
+**`itens.txt`** — `ItemTable::parse` (`crates/game-server/src/items.rs:31`), loaded by `ItemTable::load`
+(`items.rs:65`), via `--items`. Mandatory when data is given. Seven fields: `model`, `type`, `level`, `weight`, `price`,
+`positions` (equipment positions separated by `,`; empty when it is not equipment) and `effects` (text of the base effect,
+untranslated). There is no name: the name comes from the client's language pack.
 
-**`lojas.txt`** — `Shops::parse` (`crates/game-server/src/shops.rs:16`), via `--shops`. Uma linha por NPC que vende:
-`npc:item,item,...`. O preço vem de `itens.txt`. NPC sem linha não vende nada (`shops.rs:3` a `:4`).
+**`lojas.txt`** — `Shops::parse` (`crates/game-server/src/shops.rs:16`), via `--shops`. One line per NPC that sells:
+`npc:item,item,...`. The price comes from `itens.txt`. An NPC without a line sells nothing (`shops.rs:3` to `:4`).
 
-**`npcs.txt`** — `Npcs::parse` (`crates/game-server/src/npcs.rs:24`), via `--npcs`. Doze campos:
-`map`, `cell`, `direction` (0 a 7), `model`, `figure`, `size`, `sex`, `color1..3` (hexadecimal), `accessories`
-(hexadecimal separado por `,`, ou vazio) e `extraClip`. O NPC vira um ator de id negativo, na ordem do arquivo
-(`npcs.rs:6` a `:7`).
+**`npcs.txt`** — `Npcs::parse` (`crates/game-server/src/npcs.rs:24`), via `--npcs`. Twelve fields:
+`map`, `cell`, `direction` (0 to 7), `model`, `figure`, `size`, `sex`, `color1..3` (hexadecimal), `accessories`
+(hexadecimal separated by `,`, or empty) and `extraClip`. The NPC becomes an actor with a negative id, in the file's order
+(`npcs.rs:6` to `:7`).
 
-**`dialogos`** — `Dialogs::parse` (`crates/game-server/src/dialogs.rs:42`), via `--dialogs`. Só ids; os textos estão no
-pacote de idioma. Três tipos de linha, com `#` para comentário:
-- `N<modelo>:<pergunta>`: primeira pergunta do modelo de NPC;
-- `Q<pergunta>:<parâmetros>:<respostas>[:<ifFalse>:<condição>]`: parâmetros separados por `,` (podem ficar vazios), respostas separadas por `;`. `ifFalse` e `condição` vêm juntos (spec 41 §4h); a condição é a da spec 48 §3 e pode ter `:`;
-- `R<resposta>:<ação>`: `P<pergunta>` mostra outra pergunta, `F` fecha, `X` é ação complexa ainda não feita (fecha também).
+**`dialogos`** — `Dialogs::parse` (`crates/game-server/src/dialogs.rs:42`), via `--dialogs`. Only ids; the texts are in the
+language pack. Three kinds of line, with `#` for comment:
+- `N<modelo>:<pergunta>`: first question of the NPC model;
+- `Q<pergunta>:<parâmetros>:<respostas>[:<ifFalse>:<condição>]`: parameters separated by `,` (they may stay empty), answers separated by `;`. `ifFalse` and `condição` come together (spec 41 §4h); the condition is that of spec 48 §3 and may have `:`;
+- `R<resposta>:<ação>`: `P<pergunta>` shows another question, `F` closes, `X` is a complex action not yet done (also closes).
 
-**`mapas/<id>_<data>.txt`** (pacote de mapas, `--pack DIR`) — `Resources::map` (`crates/retro-game/src/resources.rs:148`),
-o nome é lido em `maps::parse_name` (`crates/game-server/src/maps.rs:177`) e o texto em `PlainMap::read`
-(`crates/retro-data/src/destination.rs:125`). Linhas `campo = valor` para `id`, `width`, `height`, mais
-`backgroundNum`, `ambianceId`, `musicId`, `bOutdoor` e `capabilities`, e uma linha `mapData = ` com dez símbolos por
-célula (`read_cells`, `crates/retro-data/src/map.rs:284`). Quem escreve é o conversor do repositório
-(`crates/converter`), a partir dos arquivos do cliente do usuário, não o gerador externo.
+**`mapas/<id>_<data>.txt`** (map pack, `--pack DIR`) — `Resources::map` (`crates/retro-game/src/resources.rs:148`),
+the name is read in `maps::parse_name` (`crates/game-server/src/maps.rs:177`) and the text in `PlainMap::read`
+(`crates/retro-data/src/destination.rs:125`). Lines `campo = valor` for `id`, `width`, `height`, plus
+`backgroundNum`, `ambianceId`, `musicId`, `bOutdoor` and `capabilities`, and a line `mapData = ` with ten symbols per
+cell (`read_cells`, `crates/retro-data/src/map.rs:284`). The writer is the repository's converter
+(`crates/converter`), from the user's client files, not the external generator.
 
-**Chaves dos mapas** — `parse_keys` (`maps.rs:185`), via `--map-keys`. Uma linha `map:chave`.
+**Map keys** — `parse_keys` (`maps.rs:185`), via `--map-keys`. One line `map:chave`.
 
-**Saídas entre mapas** — `parse_exits` (`maps.rs:208`), via `--exits`. Uma linha `map:célula>map:célula [lado]`, com
-lado `top`, `bottom`, `left` ou `right`. Uma célula não pode ter duas saídas. Não há gerador para este arquivo; a origem
-dele é pendência (§5).
+**Exits between maps** — `parse_exits` (`maps.rs:208`), via `--exits`. One line `map:célula>map:célula [lado]`, with
+side `top`, `bottom`, `left` or `right`. A cell cannot have two exits. There is no generator for this file; its origin
+is a pending item (§5).
 
-**Início** — `parse_start` (`maps.rs:245`), via `--start MAP:CELL`. Não é arquivo.
+**Start** — `parse_start` (`maps.rs:245`), via `--start MAP:CELL`. It is not a file.
 
-### 1.2 Estado gravado pelo servidor (não é dado do jogo)
+### 1.2 State written by the server (not game data)
 
-Estes dados não vêm do gerador. Desde 27/11 o estado dos jogadores (contas, personagens, ofícios, bolsas, banco de kamas
-e de itens, zaaps conhecidos) vive no banco embutido do `--store` (redb, spec 49), e o servidor não o lê nem o grava como
-texto. Os textos abaixo só entram pelo `server --import-text DIR`, uma vez (spec 49, §7); não há mais gravação neles.
+These data do not come from the generator. Since 27/11 the players' state (accounts, characters, professions, bags, bank of kamas
+and items, known zaaps) lives in the embedded database of `--store` (redb, spec 49), and the server neither reads it nor writes it
+as text. The texts below only enter through `server --import-text DIR`, once (spec 49, §7); there is no more writing to them.
 
-**Contas** (`accounts.txt`) — `Accounts::parse` (`crates/login-server/src/config.rs`). `conta:senha:apelido`. No banco:
-tabela `account`.
+**Accounts** (`accounts.txt`) — `Accounts::parse` (`crates/login-server/src/config.rs`). `conta:senha:apelido`. In the database:
+table `account`.
 
-**Personagens** (`characters.txt`) — `Characters::parse` (`crates/game-server/src/characters.rs`). Oito, dez ou treze campos:
-`conta:nome:classe:sexo:nível:cor1:cor2:cor3`, e opcionalmente `:mapa:célula` e `:xp:kamas:vida`. No banco: tabelas
-`character` e `jobs`.
+**Characters** (`characters.txt`) — `Characters::parse` (`crates/game-server/src/characters.rs`). Eight, ten or thirteen fields:
+`conta:nome:classe:sexo:nível:cor1:cor2:cor3`, and optionally `:mapa:célula` and `:xp:kamas:vida`. In the database: tables
+`character` and `jobs`.
 
-**Inventário e banco** (`inventarios.txt` e `banco.txt`, opcionais) — `Inventories::parse_text` e `BankKamas::parse_text`
-(`crates/game-server/src/inventories.rs` e `bank.rs`). Seis campos por objeto: `dono`, `id do objeto`, `modelo`, `quantidade`,
-`posição` (vazio para nenhuma) e `efeitos`; o dono `@<conta>` é o banco da conta. No banco: tabelas `item` e `bank`.
+**Inventory and bank** (`inventarios.txt` and `banco.txt`, optional) — `Inventories::parse_text` and `BankKamas::parse_text`
+(`crates/game-server/src/inventories.rs` and `bank.rs`). Six fields per object: `dono`, `id do objeto`, `modelo`, `quantidade`,
+`posição` (empty for none) and `efeitos`; the owner `@<conta>` is the account's bank. In the database: tables `item` and `bank`.
 
-### 1.3 Campos que o leitor tem e o gerador ainda não preenche
+### 1.3 Fields the reader has and the generator does not yet fill
 
-| Campo ou tabela | Onde está no leitor | Situação | Origem |
+| Field or table | Where it is in the reader | Status | Origin |
 |---|---|---|---|
-| `terceiro` do efeito (sete campos em `feiticos.txt`) | `parse_effects`, `spells.rs:494` a `:530` | O leitor aceita a forma de sete campos; o gerador não escreve o valor, então `terceiro` vale 0. | Spec 42, R8-N1, pendência 1 |
-| Dado do efeito 108 (cura) em `feiticos.txt` | `Dice::parse`, `spells.rs:86`; `middle_jet` em `fight/ai.rs` | Sem o dado, a influência da cura cai para o cálculo atual (`min` e `max`). A troca depende do dado. | Spec 42 §5; spec 44, item 4 do jet da cura |
-| Nono campo `ia` em `monstros.txt` | `monsters.rs:193` a `:200` | O leitor aceita. A spec 44 registra que a tabela trazia oito campos e pede que o gerador exporte a IA. Não confirmado se já exporta. | Spec 44, seção de caminho |
-| Tabela de perícias de coleta (id, ofício, objeto ou gráfico, nível mínimo, item, XP, reaparecimento mínimo e máximo) | nenhum leitor; `jobs.rs:1` a `:4` diz que o dado gerado não traz | Falta. | Spec 45, §4, item 1 |
-| Ferramenta por ofício | nenhum leitor | Falta. | Spec 45, §4, item 2 |
-| Tempos de animação por gráfico (`in_use`, `readying`) | nenhum leitor | Falta. | Spec 45, §4, item 3 |
-| XP da tabela de ofício | nenhum; `experiencia.txt` é a de personagem | Falta. | Spec 45, §4, item 4 |
-| `groups`, `minSize`, `fixedSize`, `maxSize` em `grupos-mapas.txt` | `monsters.rs:193` | Chegam como `-1` quando não há o dado. | Cabeçalho de `monsters.rs:4` a `:10` |
-| Campos `c1..c5` e `i1..i4` em `monstros-fichas.txt` | `monsters.rs:357` | Opcionais. Não confirmado se o gerador os escreve. | Leitor |
+| `terceiro` of the effect (seven fields in `feiticos.txt`) | `parse_effects`, `spells.rs:494` to `:530` | The reader accepts the seven-field form; the generator does not write the value, so `terceiro` is 0. | Spec 42, R8-N1, pending item 1 |
+| Dice of effect 108 (healing) in `feiticos.txt` | `Dice::parse`, `spells.rs:86`; `middle_jet` in `fight/ai.rs` | Without the dice, the influence of healing falls back to the current calculation (`min` and `max`). The change depends on the dice. | Spec 42 §5; spec 44, item 4 of the healing jet |
+| Ninth field `ia` in `monstros.txt` | `monsters.rs:193` to `:200` | The reader accepts it. Spec 44 records that the table carried eight fields and asks that the generator export the AI. Not confirmed whether it already exports it. | Spec 44, path section |
+| Gathering skill table (id, profession, object or graphic, minimum level, item, XP, minimum and maximum respawn) | no reader; `jobs.rs:1` to `:4` says the generated data does not carry it | Missing. | Spec 45, §4, item 1 |
+| Tool per profession | no reader | Missing. | Spec 45, §4, item 2 |
+| Animation times per graphic (`in_use`, `readying`) | no reader | Missing. | Spec 45, §4, item 3 |
+| XP of the profession table | none; `experiencia.txt` is the character one | Missing. | Spec 45, §4, item 4 |
+| `groups`, `minSize`, `fixedSize`, `maxSize` in `grupos-mapas.txt` | `monsters.rs:193` | They arrive as `-1` when there is no data. | Header of `monsters.rs:4` to `:10` |
+| Fields `c1..c5` and `i1..i4` in `monstros-fichas.txt` | `monsters.rs:357` | Optional. Not confirmed whether the generator writes them. | Reader |
 
-### 1.4 Observações da leitura
+### 1.4 Notes from the reading
 
-- O cabeçalho de `shops.rs:2` diz `npc model:item model,item model`, com espaços, mas o leitor usa `npc:item,item`
-  (`shops.rs:19` a `:24`). Vale a forma do leitor; o cabeçalho deve ser corrigido.
-- O cabeçalho de `monsters.rs:4` e o de `npcs.rs:3` dizem que `-1` é "nenhuma" cor, mas a leitura de cor usa
-  `Color::from_hex` (`monsters.rs:219`). Não confirmado se `-1` passa. Conferir antes do validador.
-- O cabeçalho de `spells.rs:4` diz que `feiticos.txt` é de "25/11" e aceita os seis campos do efeito. Isso confirma a forma
-  que o gerador escreve hoje.
+- The header of `shops.rs:2` says `npc model:item model,item model`, with spaces, but the reader uses `npc:item,item`
+  (`shops.rs:19` to `:24`). The reader's form applies; the header should be corrected.
+- The headers of `monsters.rs:4` and of `npcs.rs:3` say that `-1` is "no" color, but the color reading uses
+  `Color::from_hex` (`monsters.rs:219`). Not confirmed whether `-1` passes. Check before the validator.
+- The header of `spells.rs:4` says that `feiticos.txt` is from "25/11" and accepts the six effect fields. This confirms the form
+  that the generator writes today.
 
-## 2. Proposta de formato
+## 2. Format proposal
 
-### 2.1 Princípios
+### 2.1 Principles
 
-1. O formato do laboratório é o texto que os leitores já aceitam. Nenhuma linha válida hoje muda de sentido.
-2. Campo opcional ausente recebe o mesmo valor que o leitor usa hoje (§2.4).
-3. Os dados ficam numa pasta fora do repositório. O repositório guarda o formato (este texto), o validador e a
-   amostra sintética (§3). Nenhum arquivo de dado entra no git.
-4. O importador é o único produtor dos arquivos. O gerador externo sai de uso quando o importador cobrir as mesmas tabelas.
+1. The laboratory format is the text that the readers already accept. No line valid today changes meaning.
+2. An absent optional field receives the same value the reader uses today (§2.4).
+3. The data stays in a folder outside the repository. The repository keeps the format (this text), the validator and the
+   synthetic sample (§3). No data file enters git.
+4. The importer is the only producer of the files. The external generator goes out of use when the importer covers the same tables.
 
-### 2.2 Versão
+### 2.2 Version
 
-Um arquivo `formato.txt` na raiz da pasta de dados, com a linha `formato:1`. Nenhum leitor abre esse arquivo, então
-ele não afeta o servidor de hoje. O validador lê a versão: sem o arquivo, avisa e assume `1`.
+A file `formato.txt` at the root of the data folder, with the line `formato:1`. No reader opens this file, so
+it does not affect today's server. The validator reads the version: without the file, it warns and assumes `1`.
 
-A versão sobe quando uma linha muda de forma de modo incompatível (campo removido, campo obrigatório novo, troca de
-separador). Um campo opcional novo não sobe a versão, porque o leitor antigo ignora o que não conhece, desde que o
-campo novo esteja no fim da linha.
+The version goes up when a line changes shape in an incompatible way (field removed, new required field, change of
+separator). A new optional field does not raise the version, because the old reader ignores what it does not know, provided the
+new field is at the end of the line.
 
-### 2.3 O que muda, por arquivo
+### 2.3 What changes, per file
 
-| Arquivo | Muda? | Detalhe |
+| File | Changes? | Detail |
 |---|---|---|
-| `feiticos.txt`, `feiticos-criticos.txt`, `feiticos-alvos.txt`, `feiticos-tipos.txt`, `feiticos-classe.txt` | Não no formato | O gerador (ou o importador) passa a preencher o terceiro valor e o dado da cura quando existirem (§1.3). |
-| `monstros.txt`, `grupos-mapas.txt`, `monstros-fichas.txt`, `monstros-recompensas.txt`, `drops.txt` | Não no formato | Preencher `ia` (nono campo). `-1` continua sendo "sem dado". |
-| `experiencia.txt`, `itens.txt`, `lojas.txt`, `npcs.txt`, `dialogos` | Não | Só corrigir o cabeçalho de `lojas.txt` (§1.4). |
-| `mapas/<id>_<data>.txt`, `--map-keys`, `--exits` | Não | Mesmo texto. Ver §2.6. |
-| `formato.txt` | Novo | Linha `formato:1`. |
-| `coleta-pericias.txt` | Novo, proposto | Oito campos: `skill:job:object:min_level:item:xp:respawn_min:respawn_max`. Só proposta; a spec 45 decide o conteúdo. |
-| `experiencia-oficios.txt` | Novo, proposto | Mesma forma de `experiencia.txt` (`level:xp`), lida pelo mesmo `Levels::parse` (`experience.rs:28`). |
+| `feiticos.txt`, `feiticos-criticos.txt`, `feiticos-alvos.txt`, `feiticos-tipos.txt`, `feiticos-classe.txt` | Not in the format | The generator (or the importer) starts to fill the third value and the healing dice when they exist (§1.3). |
+| `monstros.txt`, `grupos-mapas.txt`, `monstros-fichas.txt`, `monstros-recompensas.txt`, `drops.txt` | Not in the format | Fill `ia` (ninth field). `-1` still means "no data". |
+| `experiencia.txt`, `itens.txt`, `lojas.txt`, `npcs.txt`, `dialogos` | No | Only correct the header of `lojas.txt` (§1.4). |
+| `mapas/<id>_<data>.txt`, `--map-keys`, `--exits` | No | Same text. See §2.6. |
+| `formato.txt` | New | Line `formato:1`. |
+| `coleta-pericias.txt` | New, proposed | Eight fields: `skill:job:object:min_level:item:xp:respawn_min:respawn_max`. Proposal only; spec 45 decides the content. |
+| `experiencia-oficios.txt` | New, proposed | Same form as `experiencia.txt` (`level:xp`), read by the same `Levels::parse` (`experience.rs:28`). |
 
-Nada mais muda. A ferramenta de ofício e os tempos de animação ficam de fora até a spec 45 fechar a forma deles.
+Nothing else changes. The profession tool and the animation times stay out until spec 45 closes their form.
 
-### 2.4 Valor de campo opcional ausente
+### 2.4 Value of an absent optional field
 
-| Campo | Ausente | Efeito | Leitor |
+| Field | Absent | Effect | Reader |
 |---|---|---|---|
-| `ia` de `monstros.txt` | `0` | Não portada; usa o comportamento atual. | `monsters.rs:77` |
-| `monstros-recompensas.txt` (linha) | Recompensa zero | Sem XP nem kamas. | `monsters.rs:81` a `:86` |
-| `drops.txt` (linha) | Lista vazia | Sem drop. | `monsters.rs:119` |
-| Campos `c1..c5` e `i1..i4` | `None` | Usa as características e números padrão. | `monsters.rs:115` a `:117` |
-| `feiticos-criticos.txt` (linha) | Valores padrão do resultado | Sem crítico nem falha especiais. | `spells.rs:131` a `:135` |
-| `feiticos-alvos.txt` (linha) | Área e alvos vazios; flags falsas; contagens zero (os padrões de `feiticos.txt`) | Comportamento padrão do feitiço. | `spells.rs:266` a `:282` |
-| `feiticos-tipos.txt` (linha) | Sem tipo | Feitiço sem tipo. | `spells.rs:191` |
-| Dado do efeito (`0d0+0` ou ausente) | Sem dado | `effect.dice` é `None`. | `Dice::is_none`, `spells.rs:93` |
-| `terceiro` do efeito | `0` | Igual ao leitor atual. | Spec 42, R8-N1 |
-| Classe sem linha em `feiticos-classe.txt` | Lista vazia | Sem feitiços iniciais. | `spells.rs:465` |
-| `lojas.txt` (NPC sem linha) | Nada à venda | | `shops.rs:3` a `:4` |
-| `grupos-mapas.txt` (`-1`) | Sem dado | Um grupo só, como hoje. | `monsters.rs:8` a `:10` |
-| `experiencia.txt` ausente com pasta dada | Erro | O leitor recusa (`experience.rs:23`). Não há valor padrão. | |
-| Arquivo opcional ausente | Não é erro | O leitor usa o valor vazio da tabela. | `spells.rs:478` a `:486` |
+| `ia` of `monstros.txt` | `0` | Not ported; uses the current behavior. | `monsters.rs:77` |
+| `monstros-recompensas.txt` (line) | Zero reward | No XP nor kamas. | `monsters.rs:81` to `:86` |
+| `drops.txt` (line) | Empty list | No drop. | `monsters.rs:119` |
+| Fields `c1..c5` and `i1..i4` | `None` | Uses the default characteristics and numbers. | `monsters.rs:115` to `:117` |
+| `feiticos-criticos.txt` (line) | Default result values | No special critical nor failure. | `spells.rs:131` to `:135` |
+| `feiticos-alvos.txt` (line) | Area and targets empty; flags false; counts zero (the defaults of `feiticos.txt`) | Default spell behavior. | `spells.rs:266` to `:282` |
+| `feiticos-tipos.txt` (line) | No type | Spell with no type. | `spells.rs:191` |
+| Effect dice (`0d0+0` or absent) | No dice | `effect.dice` is `None`. | `Dice::is_none`, `spells.rs:93` |
+| `terceiro` of the effect | `0` | Same as the current reader. | Spec 42, R8-N1 |
+| Class without a line in `feiticos-classe.txt` | Empty list | No starting spells. | `spells.rs:465` |
+| `lojas.txt` (NPC without a line) | Nothing for sale | | `shops.rs:3` to `:4` |
+| `grupos-mapas.txt` (`-1`) | No data | One group only, as today. | `monsters.rs:8` to `:10` |
+| `experiencia.txt` absent with folder given | Error | The reader refuses (`experience.rs:23`). There is no default value. | |
+| Optional file absent | Not an error | The reader uses the table's empty value. | `spells.rs:478` to `:486` |
 
-### 2.5 Erros do validador
+### 2.5 Validator errors
 
-Cada erro sai numa linha no formato `arquivo:linha:campo: mensagem`, por exemplo
-`monstros.txt:12:level: não é número`. Para erros entre arquivos (um `monster,grade` de `grupos-mapas.txt` sem ficha),
-a linha é a do arquivo que referencia, e o campo é o da referência.
+Each error comes out on one line in the format `arquivo:linha:campo: mensagem`, for example
+`monstros.txt:12:level: não é número`. For errors between files (a `monster,grade` of `grupos-mapas.txt` without a sheet),
+the line is that of the file that references it, and the field is that of the reference.
 
-- Todos os erros são listados, não só o primeiro. Os leitores continuam recusando na primeira falha com o número da linha.
-- Código de saída `0` sem erro e `1` com erro. Ausência de arquivo obrigatório é erro; ausência de opcional é aviso.
-- Aviso e erro saem no mesmo formato; o aviso começa com `aviso:` antes da mensagem.
-- Nomes de campo são os da tabela de §1.1, para que o erro aponte o mesmo campo que a documentação.
+- All errors are listed, not only the first. The readers keep refusing at the first failure with the line number.
+- Exit code `0` with no error and `1` with an error. Absence of a mandatory file is an error; absence of an optional one is a warning.
+- Warning and error come out in the same format; the warning starts with `aviso:` before the message.
+- Field names are those of the table in §1.1, so that the error points to the same field as the documentation.
 
-Verificações entre arquivos: cada `monster,grade` de `grupos-mapas.txt` tem ficha e linha em `monstros.txt`; cada
-ficha tem linha em `monstros.txt`; cada nível de `feiticos-criticos.txt`, `feiticos-alvos.txt` e `feiticos-tipos.txt`
-existe em `feiticos.txt`; cada feitiço de `feiticos-classe.txt` existe; cada item citado por `drops.txt` ou
-`lojas.txt` existe em `itens.txt`, quando esse arquivo está na pasta (senão, aviso); cada mapa de `--map-keys`,
-`--exits` e `--start` existe no pacote.
+Checks between files: each `monster,grade` of `grupos-mapas.txt` has a sheet and a line in `monstros.txt`; each
+sheet has a line in `monstros.txt`; each level of `feiticos-criticos.txt`, `feiticos-alvos.txt` and `feiticos-tipos.txt`
+exists in `feiticos.txt`; each spell of `feiticos-classe.txt` exists; each item cited by `drops.txt` or
+`lojas.txt` exists in `itens.txt`, when that file is in the folder (otherwise, a warning); each map of `--map-keys`,
+`--exits` and `--start` exists in the pack.
 
-### 2.6 Mapas
+### 2.6 Maps
 
-O pacote `mapas/<id>_<data>.txt` não muda. O validador confere: `id` bate com o nome do arquivo; `mapData` tem dez
-símbolos por célula, todos do alfabeto de `map.rs`; e o número de células é o produto de `width` por `height`
-(regra a confirmar, §5). O conversor do repositório continua sendo a forma de gerar o pacote. O importador deve
-reaproveitá-lo ou dizer por que não.
+The pack `mapas/<id>_<data>.txt` does not change. The validator checks: `id` matches the file name; `mapData` has ten
+symbols per cell, all from the alphabet of `map.rs`; and the number of cells is the product of `width` by `height`
+(rule to confirm, §5). The repository's converter remains the way to generate the pack. The importer should
+reuse it or say why not.
 
-## 3. Amostra sintética para testes
+## 3. Synthetic sample for tests
 
-Todos os números e nomes são inventados. A amostra não copia nenhum dado do jogo e não serve de referência para
-valores reais. Ela tem: um mapa, dois monstros, três feitiços e uma perícia de coleta. Os ids usam faixas longe das
-reais. Ela fica numa pasta de teste no repositório, com `formato.txt`.
+All numbers and names are invented. The sample copies no game data and is not a reference for
+real values. It has: one map, two monsters, three spells and one gathering skill. The ids use ranges far from the
+real ones. It stays in a test folder in the repository, with `formato.txt`.
 
-- **Mapa** `900001`, data `0101000000`, 2 por 2 células: quatro células de dez símbolos, geradas pelo teste.
-- **Monstros** `9001` (oito campos, sem IA) e `9002` (nove campos, IA `1`), ambos no grau 1.
-- **Feitiços** `9101` (dano neutro, nível 1), `9102` (cura, nível 1, dado `1d3+0`) e `9103` (sem efeito, nível 1).
-- **Perícia de coleta** `9201` (ofício `7`, objeto `9301`, nível mínimo 1, item `9401`, XP 10, reaparecimento de 30 a 60).
+- **Map** `900001`, date `0101000000`, 2 by 2 cells: four cells of ten symbols, generated by the test.
+- **Monsters** `9001` (eight fields, no AI) and `9002` (nine fields, AI `1`), both at grade 1.
+- **Spells** `9101` (neutral damage, level 1), `9102` (healing, level 1, dice `1d3+0`) and `9103` (no effect, level 1).
+- **Gathering skill** `9201` (profession `7`, object `9301`, minimum level 1, item `9401`, XP 10, respawn from 30 to 60).
 
-Conteúdo dos arquivos (cada linha segue o formato de §1):
+Content of the files (each line follows the format of §1):
 
 ```
 # formato.txt
@@ -338,720 +338,720 @@ formato:1
 9201:7:9301:1:9401:10:30:60
 ```
 
-Notas sobre a amostra:
-- Os feitiços do exemplo usam o efeito 100 (dano neutro) e o 108 (cura), que são os números que o servidor já reconhece.
-  O efeito 108 traz dado `1d3+0` para testar o campo de dado.
-- A linha `drops.txt` cita o item `20001`, que não existe na amostra. O validador deve dar aviso, não erro, quando
-  `itens.txt` não está na pasta.
-- A perícia cita o item `9401` e o objeto `9301`, que também não estão na amostra. O mesmo aviso vale.
-- A amostra não tem `itens.txt`, `lojas.txt`, `npcs.txt`, `dialogos` nem o pacote de mapa. Esses ficam para a volta 2,
-  se precisarem de teste próprio.
+Notes on the sample:
+- The sample spells use effect 100 (neutral damage) and 108 (healing), which are the numbers the server already recognizes.
+  Effect 108 carries dice `1d3+0` to test the dice field.
+- The `drops.txt` line cites item `20001`, which does not exist in the sample. The validator must give a warning, not an error, when
+  `itens.txt` is not in the folder.
+- The skill cites item `9401` and object `9301`, which also are not in the sample. The same warning applies.
+- The sample has no `itens.txt`, `lojas.txt`, `npcs.txt`, `dialogos` nor map pack. These are left for round 2,
+  if they need their own test.
 
-## 4. Ordem de trabalho
+## 4. Work order
 
-Cada item é uma volta própria, com teste, commit e gates. Nenhum dado do usuário entra no repositório em nenhuma volta.
+Each item is its own round, with test, commit and gates. No user data enters the repository in any round.
 
-1. **Validador.** Ferramenta de linha de comando que lê uma pasta de dados e segue §2.2 a §2.6. Usa as mesmas regras
-   de campo dos leitores (sem copiar regras em dois lugares: a volta decide se extrai os campos ou chama os leitores).
-   Testes com a amostra de §3 (deve passar) e com linhas erradas, uma por regra (cada uma deve sair com
+1. **Validator.** Command-line tool that reads a data folder and follows §2.2 to §2.6. It uses the same field rules as the
+   readers (without copying the rules in two places: the round decides whether it extracts the fields or calls the readers).
+   Tests with the sample of §3 (must pass) and with wrong lines, one per rule (each one must come out as
    `arquivo:linha:campo`).
-2. **Fixtures sintéticas.** Criar a pasta de §3 no repositório, com os mesmos bytes, e fazer os leitores atuais
-   carregarem a amostra nos testes do servidor. O validador roda sobre a mesma pasta nos testes.
-3. **Importador.** Ferramenta em Rust que recebe, por argumento, a pasta dos dados do usuário (fora do repositório, nunca
-   versionada), lê os arquivos de origem e escreve o formato de §2. Ao fim, roda o validador sobre a saída e recusa
-   escrever se houver erro. Cobre primeiro as tabelas de §1.1 que o gerador já cobre e, depois, as de §1.3.
+2. **Synthetic fixtures.** Create the folder of §3 in the repository, with the same bytes, and make the current readers
+   load the sample in the server's tests. The validator runs over the same folder in the tests.
+3. **Importer.** Tool in Rust that receives, as an argument, the folder of the user's data (outside the repository, never versioned), reads the
+   source files and writes the format of §2. At the end, it runs the validator over the output and refuses to
+   write if there is an error. It covers first the tables of §1.1 that the generator already covers and, then, those of §1.3.
 
-Ordem entre 2 e 3: a amostra vem antes do importador, porque o importador é testado contra ela.
+Order between 2 and 3: the sample comes before the importer, because the importer is tested against it.
 
-## 5. Pendências
+## 5. Pending items
 
-- **P1.** Confirmar com a saída real do gerador quais campos de §1.3 ele já escreve (`ia`, dado da cura, terceiro valor, `c1..c5`, `i1..i4`).
-- **P2.** Decidir o significado de `-1` para cor em `monstros.txt` e `npcs.txt`. O leitor de cor não aceita `-1` (§1.4).
-- **P3.** Corrigir o cabeçalho de `lojas.txt` (`shops.rs:2`).
-- **P4.** A spec 45 fecha o conteúdo de `coleta-pericias.txt`, a ferramenta por ofício, os tempos de animação e a tabela de XP de ofício (§2.3).
-- **P5.** A perícia `161` aparece duas vezes no mineiro (spec 45, §6). A tabela gerada tem que dizer qual vale.
-- **P6.** A origem do arquivo de saídas (`--exits`) não tem gerador. Definir quem o escreve.
-- **P7.** Confirmar que o número de células de `mapData` é `width` vezes `height` antes de a regra entrar no validador (§2.6).
-- **P8.** Decidir se o importador reaproveita o conversor do repositório para o pacote de mapas, ou se o substitui.
-- **P9.** O validador repete ou chama as regras dos leitores (§4, item 1). Decidir na volta 1.
+- **P1.** Confirm with the real output of the generator which fields of §1.3 it already writes (`ia`, healing dice, third value, `c1..c5`, `i1..i4`).
+- **P2.** Decide the meaning of `-1` for color in `monstros.txt` and `npcs.txt`. The color reader does not accept `-1` (§1.4).
+- **P3.** Correct the header of `lojas.txt` (`shops.rs:2`).
+- **P4.** Spec 45 closes the content of `coleta-pericias.txt`, the profession tool, the animation times and the profession XP table (§2.3).
+- **P5.** The skill `161` appears twice in the miner (spec 45, §6). The generated table has to say which one counts.
+- **P6.** The origin of the exits file (`--exits`) has no generator. Define who writes it.
+- **P7.** Confirm that the number of cells of `mapData` is `width` times `height` before the rule enters the validator (§2.6).
+- **P8.** Decide whether the importer reuses the repository's converter for the map pack, or replaces it.
+- **P9.** The validator repeats or calls the readers' rules (§4, item 1). Decide in round 1.
 
-## 6. Importador
+## 6. Importer
 
-Esta seção descreve a ferramenta `retro-importer` (crate `crates/importer`). Ela lê um dump SQL do MySQL que o próprio
-usuário possui e escreve as tabelas de §1 e §2. O repositório não guarda dado do jogo: os testes usam SQL sintético
-escrito à mão, e a leitura real só roda com a variável `DOFUS_RETRO_SERVER_DATA_DUMP`, que aponta para uma pasta de
-saída fora do repositório.
+This section describes the tool `retro-importer` (crate `crates/importer`). It reads a MySQL SQL dump that the
+user owns and writes the tables of §1 and §2. The repository keeps no game data: the tests use synthetic SQL
+written by hand, and the real reading only runs with the variable `DOFUS_RETRO_SERVER_DATA_DUMP`, which points to an
+output folder outside the repository.
 
-O texto é o contrato. Cada volta de código segue a ordem de §6.8 e só entra no código depois de descrita aqui.
+The text is the contract. Each code round follows the order of §6.8 and only enters the code after being described here.
 
-### 6.1 Entrada
+### 6.1 Input
 
-- `--dump ARQUIVO`, repetível. Os arquivos são aplicados na ordem dada. O primeiro é a carga inicial; os seguintes
-  são scripts de atualização (INSERT, UPDATE, DROP TABLE, CREATE TABLE). Tabelas que o importador não lê são puladas.
-- `--out PASTA`. A pasta é criada se faltar. Os arquivos de saída têm o nome e o formato de §1 e §2.
-- `--only LISTA`, separada por vírgula. Escolhe as tabelas a escrever (`spells`, `monsters`, `experience`). Sem a
-  opção, escreve todas as que já estiverem prontas.
+- `--dump ARQUIVO`, repeatable. The files are applied in the order given. The first is the initial load; the following
+  are update scripts (INSERT, UPDATE, DROP TABLE, CREATE TABLE). Tables that the importer does not read are skipped.
+- `--out PASTA`. The folder is created if missing. The output files have the name and the format of §1 and §2.
+- `--only LISTA`, separated by commas. Chooses the tables to write (`spells`, `monsters`, `experience`). Without the
+  option, writes all those that are already ready.
 
-### 6.2 Leitor SQL (volta 1)
+### 6.2 SQL reader (round 1)
 
-O leitor é genérico: não conhece as tabelas do jogo. Ele lê em fluxo, um byte de cada vez a partir de um `BufRead`,
-e processa uma instrução de cada vez. A memória cresce só com a maior instrução, nunca com o arquivo inteiro.
+The reader is generic: it does not know the game's tables. It reads as a stream, one byte at a time from a `BufRead`,
+and processes one statement at a time. Memory grows only with the largest statement, never with the whole file.
 
-Léxico:
-- espaços em branco são ignorados;
-- comentário de linha começa com `--` ou `#` e vai até o fim da linha;
-- comentário de bloco `/* ... */` é ignorado, inclusive o `/*! ... */`;
-- identificador entre crases (`` `nome` ``) e palavra solta (`INSERT`, `NULL`) são tokens de palavra;
-- cadeia entre aspas simples: `''` dentro dela vale uma aspa; a barra invertida escapa `'`, `"`, `\`, e os
-  caracteres `n`, `r`, `t`, `0`, `Z` valem o controle correspondente (`\n`, `\r`, `\t`, byte 0, `\x1a`); qualquer
-  outro caractere depois da barra vale ele mesmo;
-- número: inteiro com sinal opcional, ou real com ponto e expoente. `NULL` é um valor próprio.
+Lexicon:
+- whitespace is ignored;
+- a line comment starts with `--` or `#` and goes to the end of the line;
+- a block comment `/* ... */` is ignored, including `/*! ... */`;
+- an identifier between backticks (`` `nome` ``) and a bare word (`INSERT`, `NULL`) are word tokens;
+- a single-quoted string: `''` inside it is one quote; the backslash escapes `'`, `"`, `\`, and the
+  characters `n`, `r`, `t`, `0`, `Z` are worth the corresponding control (`\n`, `\r`, `\t`, byte 0, `\x1a`); any
+  other character after the backslash is worth itself;
+- number: integer with optional sign, or real with point and exponent. `NULL` is a value of its own.
 
-Instruções tratadas:
-- `INSERT [INTO] tabela [(colunas)] VALUES (…), (…), …;` acrescenta uma linha por tupla. Sem lista de colunas, a
-  ordem vem da definição da tabela.
-- `UPDATE tabela SET coluna = valor, … WHERE coluna = valor [AND coluna = valor …];` altera as linhas que casam o
-  filtro. O filtro aceita só igualdades ligadas por `AND`, com parênteses opcionais. Outra forma é erro.
-- `DROP TABLE tabela;` e `CREATE TABLE tabela (…);` esvaziam a tabela. O `CREATE` também guarda a ordem das colunas:
-  cada item do corpo que começa por crase e não é `PRIMARY`, `UNIQUE`, `KEY`, `INDEX` ou `CONSTRAINT` é uma coluna.
-- Qualquer outra instrução é pulada até o ponto e vírgula que estiver fora de cadeia.
+Statements handled:
+- `INSERT [INTO] tabela [(colunas)] VALUES (…), (…), …;` adds one line per tuple. Without a column list, the
+  order comes from the table definition.
+- `UPDATE tabela SET coluna = valor, … WHERE coluna = valor [AND coluna = valor …];` changes the rows that match the
+  filter. The filter accepts only equalities joined by `AND`, with optional parentheses. Any other form is an error.
+- `DROP TABLE tabela;` and `CREATE TABLE tabela (…);` empty the table. The `CREATE` also keeps the order of the columns:
+  each item of the body that starts with a backtick and is not `PRIMARY`, `UNIQUE`, `KEY`, `INDEX` or `CONSTRAINT` is a column.
+- Any other statement is skipped up to the semicolon that is outside a string.
 
-Erros: o leitor para no primeiro erro e diz o arquivo e a linha (contada no arquivo, a partir de 1). Um `UPDATE` ou
-`INSERT` de tabela que o importador lê, com coluna desconhecida ou número de valores diferente, é erro. Tabela não
-lida pelo importador não gera erro: a instrução é pulada sem ser interpretada além do necessário.
+Errors: the reader stops at the first error and states the file and the line (counted in the file, from 1). An `UPDATE` or
+`INSERT` of a table that the importer reads, with an unknown column or a different number of values, is an error. A table
+not read by the importer does not generate an error: the statement is skipped without being interpreted beyond what is necessary.
 
-### 6.3 Feitiços (volta 2)
+### 6.3 Spells (round 2)
 
-Fonte: a tabela de feitiços do dump. Cada linha traz o id, o sprite, o texto do sprite, o alvo (a parte normal e a
-crítica separadas por `:`), o tipo, os dois textos de estado (lançador precisa ter / não pode ter) e seis textos de
-nível. Um nível `-1` nos níveis 5 e 6 quer dizer que o nível não existe; nos níveis 1 a 4 é erro.
+Source: the spell table of the dump. Each line carries the id, the sprite, the sprite text, the target (the normal and the
+critical part separated by `:`), the type, the two state texts (caster must have / must not have) and six level texts.
+A level `-1` in levels 5 and 6 means that the level does not exist; in levels 1 to 4 it is an error.
 
-Texto de nível: 20 campos no mínimo, separados por `,`. Os campos 0 a 15 são lidos pela posição, e o 19 é a flag de fim de turno, também pela
-posição (a referência lê assim, qualquer que seja o tamanho do texto). O penúltimo campo é o nível de personagem exigido (escrito em
-`feiticos-nivel.txt`, P-S1, T302). Os campos 11 e 16 e o que fica entre o 16 e o fim não são lidos (T303: o campo 16 não precisa mais ser `-1`; um
-texto com vírgula dentro dos efeitos é lido deslocado, exatamente como a referência o lê). PA que não é número vale 6, como na referência. Texto
-que a própria referência não consegue ler (menos de 20 campos, ou um número de alcance, taxa, limite, recarga ou nível que não é número) deixa o nível
-vazio lá também: não é erro, o nível é deixado de fora e contado como salto esperado (P-S6).
+Level text: at least 20 fields, separated by `,`. Fields 0 to 15 are read by position, and 19 is the end-of-turn flag, also by
+position (the reference reads it this way, whatever the size of the text). The next-to-last field is the required character level (written in
+`feiticos-nivel.txt`, P-S1, T302). Fields 11 and 16 and what lies between 16 and the end are not read (T303: field 16 no longer needs to be `-1`; a
+text with a comma inside the effects is read shifted, exactly as the reference reads it). AP that is not a number is worth 6, as in the reference. Text
+that the reference itself cannot read (fewer than 20 fields, or a range, rate, limit, cooldown or level that is not a number) leaves the level
+empty there too: it is not an error; the level is left out and counted as an expected skip (P-S6).
 
-| Índice | Conteúdo | Vai para |
+| Index | Content | Goes to |
 |---|---|---|
-| 0 | efeitos normais | `feiticos.txt`, `effects` |
-| 1 | efeitos críticos | `feiticos-criticos.txt`, `critical effects` |
-| 2 | custo em PA; vazio vale 6 (regra da referência) | `feiticos.txt`, `AP` |
-| 3 | alcance mínimo | `min range` |
-| 4 | alcance máximo | `max range` |
-| 5 | taxa de crítico | `critical rate` |
-| 6 | taxa de falha | `failure rate` |
-| 7 | só em linha | `feiticos-alvos.txt`, `line only` |
-| 8 | precisa de linha de visão | `LOS` |
-| 9 | exige célula vazia | `needs empty` |
-| 10 | altera o alcance máximo pelo efeito 117 | `modifiable range` |
-| 12 | limite por turno | `per turn` |
-| 13 | limite por alvo | `per target` |
-| 14 | recarga em turnos | `cooldown` |
-| 15 | área, dois caracteres por efeito (críticos incluídos); vazio vira `-` | `area` |
-| último | a falha encerra o turno | `failure ends turn` |
+| 0 | normal effects | `feiticos.txt`, `effects` |
+| 1 | critical effects | `feiticos-criticos.txt`, `critical effects` |
+| 2 | AP cost; empty is worth 6 (reference rule) | `feiticos.txt`, `AP` |
+| 3 | minimum range | `min range` |
+| 4 | maximum range | `max range` |
+| 5 | critical rate | `critical rate` |
+| 6 | failure rate | `failure rate` |
+| 7 | line only | `feiticos-alvos.txt`, `line only` |
+| 8 | needs line of sight | `LOS` |
+| 9 | requires an empty cell | `needs empty` |
+| 10 | changes the maximum range by effect 117 | `modifiable range` |
+| 12 | limit per turn | `per turn` |
+| 13 | limit per target | `per target` |
+| 14 | cooldown in turns | `cooldown` |
+| 15 | area, two characters per effect (criticals included); empty becomes `-` | `area` |
+| last | the failure ends the turn | `failure ends turn` |
 
-Flags: só o texto `true` (sem diferenciar maiúsculas) é verdadeiro; qualquer outro texto é falso, como na referência.
+Flags: only the text `true` (case-insensitive) is true; any other text is false, as in the reference.
 
-Efeitos: cada efeito é `id;min;max;terceiro;turnos;chance;dado` e os efeitos são separados por `|`. O importador troca
-`;` por `,`, mantém `|`, e aplica estas regras, todas da referência:
-- efeito com cinco valores depois do id (sem campo de dado) recebe o dado `0d0+0`;
-- dado escrito como `0` também é `0d0+0`;
-- chance que não é número vira `0` (o caso de um dado escrito no lugar da chance);
-- item vazio entre `|` é descartado; lista vazia é `-`; `-1` como lista inteira é `-`.
+Effects: each effect is `id;min;max;terceiro;turnos;chance;dado` and the effects are separated by `|`. The importer swaps
+`;` for `,`, keeps `|`, and applies these rules, all from the reference:
+- an effect with five values after the id (no dice field) receives the dice `0d0+0`;
+- dice written as `0` is also `0d0+0`;
+- a chance that is not a number becomes `0` (the case of a dice written in the place of the chance);
+- an empty item between `|` is discarded; an empty list is `-`; `-1` as the whole list is `-`.
 
-Alvos: `targets` é a parte normal, um número por efeito separado por `,`; a parte depois de `:` é `critical targets`.
-Um número que não é número vira `0`, e uma lista vazia também é `0` (referência). Os dois textos de estado do feitiço
-vão para os dois últimos campos de `feiticos-alvos.txt` em todos os níveis dele: vazio vira `-`, senão números separados
-por `,`.
+Targets: `targets` is the normal part, one number per effect separated by `,`; the part after `:` is `critical targets`.
+A number that is not a number becomes `0`, and an empty list is also `0` (reference). The two state texts of the spell
+go to the last two fields of `feiticos-alvos.txt` in all its levels: empty becomes `-`, otherwise numbers separated
+by `,`.
 
-Escrita, uma linha por nível de cada feitiço:
+Writing, one line per level of each spell:
 - `feiticos.txt`: `spell:level:AP:min:max:LOS:effects`;
-- `feiticos-criticos.txt`: nove campos; o texto do sprite vem da coluna de sprite do feitiço, e `-` quando vazio;
-- `feiticos-alvos.txt`: doze campos: `spell:level:area:targets:line:empty:perTurn:perTarget:cooldown:modifiable:needed:forbidden`;
-- `feiticos-tipos.txt`: `spell:type`, uma linha por feitiço. Tipo negativo é "sem tipo" e não tem linha (P-S7).
-- `feiticos-classe.txt`: escrito vazio, porque o servidor lê o arquivo e o dump não traz a tabela de classe (P-S2).
+- `feiticos-criticos.txt`: nine fields; the sprite text comes from the spell's sprite column, and `-` when empty;
+- `feiticos-alvos.txt`: twelve fields: `spell:level:area:targets:line:empty:perTurn:perTarget:cooldown:modifiable:needed:forbidden`;
+- `feiticos-tipos.txt`: `spell:type`, one line per spell. A negative type is "no type" and has no line (P-S7).
+- `feiticos-classe.txt`: written empty, because the server reads the file and the dump does not carry the class table (P-S2).
 
-Um tipo acima de 255 é erro, e o feitiço repetido é erro. Qualquer erro impede a escrita de todos os arquivos de feitiço.
+A type above 255 is an error, and a repeated spell is an error. Any error prevents the writing of all the spell files.
 
-### 6.4 Monstros e graus (volta 3)
+### 6.4 Monsters and grades (round 3)
 
-Fonte: a tabela de monstros do dump. Cada linha traz o id, o nome, o número do sprite, o alinhamento, e listas por grau
-separadas por `|` (nível e resistências; atributos; feitiços; vida; PA e PM; iniciativa; experiência). Traz também
-campos do monstro inteiro: cores, o texto de dano e invocação, a IA, o dinheiro mínimo e máximo, e as marcas de captura,
-de chefe e de arquimonstro.
+Source: the monster table of the dump. Each line carries the id, the name, the sprite number, the alignment, and lists per grade
+separated by `|` (level and resistances; attributes; spells; life; AP and MP; initiative; experience). It also carries
+whole-monster fields: colors, the damage and summoning text, the AI, the minimum and maximum money, and the marks for capture,
+boss and archmonster.
 
-Cada grau é um item da lista de graus, no formato `nível@r1;r2;…;r7`. O grau `n` (de 1 a 12, a partir de 1) pega o
-item `n` de cada lista separada por `|`. Se faltar item em alguma lista para um grau, o grau é pulado e aparece no
-relatório como erro.
+Each grade is an item of the grade list, in the format `nível@r1;r2;…;r7`. Grade `n` (from 1 to 12, starting at 1) takes the
+item `n` of each list separated by `|`. If an item is missing in some list for a grade, the grade is skipped and appears in the
+report as an error.
 
-- `monstros.txt`: `monstro:grau:sprite:tamanho:cor1:cor2:cor3:nível:ia`. O tamanho é `90 + 5 × grau`, regra de
-  tamanho de grau que o código de referência do laboratório aplica. A cor `-1` quer dizer sem cor e passa como está
-  (o leitor de cor aceita `-1`; ver P2 abaixo). A IA é a do monstro, entre 0 e 255.
-- `monstros-fichas.txt`: `monstro:grau:nível:vida:PA:PM:iniciativa:r1..r7:spells:c1..c5:i1..i4`, separado por `:`;
-  dentro de cada campo, `,` separa os valores. Resistências: o item `r1;…;r7` vira `r1,…,r7`. Feitiços: `spell@level;…`
-  vira `spell@level,…`; `-1` vira vazio. `c1..c5` vêm da lista de atributos do grau (cinco valores). `i1..i4` vêm do
-  texto de dano e invocação do monstro (quatro valores separados por `;`, trocados por `,`).
-- `monstros-recompensas.txt`: `monstro:grau:xp:kamas-min:kamas-max`. O `xp` vem da lista de experiência do grau; kamas
-  vêm do monstro. Mínimo maior que máximo é erro.
+- `monstros.txt`: `monstro:grau:sprite:tamanho:cor1:cor2:cor3:nível:ia`. The size is `90 + 5 × grau`, a grade size rule that the
+  laboratory's reference code applies. The color `-1` means no color and passes as it is
+  (the color reader accepts `-1`; see P2 below). The AI is the monster's, between 0 and 255.
+- `monstros-fichas.txt`: `monstro:grau:nível:vida:PA:PM:iniciativa:r1..r7:spells:c1..c5:i1..i4`, separated by `:`;
+  within each field, `,` separates the values. Resistances: the item `r1;…;r7` becomes `r1,…,r7`. Spells: `spell@level;…`
+  becomes `spell@level,…`; `-1` becomes empty. `c1..c5` come from the grade's attribute list (five values). `i1..i4` come from the
+  monster's damage and summoning text (four values separated by `;`, swapped for `,`).
+- `monstros-recompensas.txt`: `monstro:grau:xp:kamas-min:kamas-max`. The `xp` comes from the grade's experience list; kamas
+  come from the monster. A minimum greater than the maximum is an error.
 
-### 6.5 Experiência (volta 4)
+### 6.5 Experience (round 4)
 
-A tabela de experiência do personagem não está no dump: o script de atualização que a removia (`DROP TABLE`) a
-substituiu por uma tabela nos dados de script. A volta 4 a lê dali (§6.11, que fecha P-S3). A experiência de ofício
-já sai pela mesma leitura, em `experiencia-oficios.txt` (§8).
+The character's experience table is not in the dump: the update script that removed it (`DROP TABLE`) replaced it
+with a table in the script data. Round 4 reads it from there (§6.11, which closes P-S3). The profession experience
+already comes out through the same reading, in `experiencia-oficios.txt` (§8).
 
-### 6.6 Aplicação das atualizações
+### 6.6 Applying the updates
 
-O dump de raiz é a versão posterior à maioria das atualizações; os scripts de atualização aplicam mudanças pontuais.
-Os testes de §6.8 comparam a saída com o dump sozinho e com o dump mais os scripts. Se as duas saídas forem iguais
-para as tabelas lidas, a ordem fica registrada aqui; se não forem, a ordem de `--dump` decide e o relatório lista o
-que mudou.
+The root dump is the version later than most of the updates; the update scripts apply point changes.
+The tests of §6.8 compare the output with the dump alone and with the dump plus the scripts. If the two outputs are equal
+for the tables read, the order is recorded here; if they are not, the order of `--dump` decides and the report lists
+what changed.
 
-### 6.7 Relatório e recusa
+### 6.7 Report and refusal
 
-O importador imprime um resumo por tabela (linhas lidas, linhas escritas, grau ou feitiço pulado com motivo) e sai com
-código `1` quando há erro. Com erro, não grava o arquivo afetado. Uma verificação final, quando a volta 2 entrar, chama
-os leitores do servidor sobre a saída e recusa se algum falhar.
+The importer prints a summary per table (rows read, rows written, grade or spell skipped with reason) and exits with
+code `1` when there is an error. With an error, it does not write the affected file. A final check, when round 2 enters,
+calls the server's readers over the output and refuses if any of them fails.
 
-### 6.8 Ordem de trabalho e status
+### 6.8 Work order and status
 
-| Volta | Escopo | Status |
+| Round | Scope | Status |
 |---|---|---|
-| 1 | Leitor SQL genérico com testes sintéticos (§6.2) | feita |
-| 2 | Feitiços: `feiticos*.txt` com `feiticos-classe.txt` vazio (§6.3) | feita; o servidor carrega a saída real |
-| 3 | Monstros e graus, com recompensas (§6.4 e §6.10) | feita no imp3; o servidor carrega a saída real, menos o grupo de mapas (P-S4) |
-| 4 | Experiência do personagem (§6.5 e §6.11) | feita no imp3; fecha P-S3 |
-| 5 | Linha de comando com tabelas de script (§6.12) | feita no imp3 |
+| 1 | Generic SQL reader with synthetic tests (§6.2) | done |
+| 2 | Spells: `feiticos*.txt` with `feiticos-classe.txt` empty (§6.3) | done; the server loads the real output |
+| 3 | Monsters and grades, with rewards (§6.4 and §6.10) | done in imp3; the server loads the real output, except the map group (P-S4) |
+| 4 | Character experience (§6.5 and §6.11) | done in imp3; closes P-S3 |
+| 5 | Command line with script tables (§6.12) | done in imp3 |
 
-### 6.9 Pendências
+### 6.9 Pending items
 
-- **P-S1 (resolvida, T302).** O nível exigido do personagem (penúltimo campo do texto de nível) sai em `feiticos-nivel.txt`, uma linha
-  `feitiço:grau:nível` por nível escrito (a tabela que o servidor já lia; `SB` recusa o grau que o personagem ainda não alcança).
-- **P-S2.** Achar a tabela que liga classe a feitiço, para escrever `feiticos-classe.txt`.
-- **P-S3 (resolvida).** Experiência: a curva do personagem é lida da tabela literal dos dados de script, sem fórmula (§6.11).
-- **P-S4 (resolvida, T302).** Grupos de mapa e perícias de coleta saíram nas voltas próprias; os drops saem agora em `drops.txt` (§34).
-- **P-S6 (resolvida, T303).** Os 57 níveis do dump, em que os efeitos têm vírgula entre grupos, passam a ser lidos pela posição, como a
-  referência os lê. Só fica de fora o nível que a própria referência não lê (menos de 20 campos, ou número que não lê), contado como
-  salto esperado; no dump real não há nenhum.
-- **P-S7.** Tipo negativo do feitiço (há `-1` e `-2` no dump) é tratado como "sem tipo". O código de referência guarda o
-  tipo mas nenhuma regra desta tabela o lê. Confirmar.
-- **P-S8 (resolvida).** O formato aceita sprite negativo (`-1` = lançamento sem animação) e efeito de id negativo (um
-  efeito que o jogo não aplica: o servidor o lê como id 0 e ele guarda a posição, porque zona e alvo de cada efeito
-  são contados pela posição). Alvos além do último efeito são ignorados; uma zona curta deixa os últimos efeitos sem
-  zona, e o jogo os pula; um tipo de feitiço sem níveis é guardado e nunca consultado. Com isso, o servidor carrega a
-  saída real do importador.
-- **P-S5.** A pasta de checagem local (fora do repositório) recebe a saída do dump real. O teste de carga do servidor
-  roda só com a variável `DOFUS_RETRO_SERVER_DATA_DUMP` definida e nunca entra no conjunto padrão de testes.
+- **P-S1 (resolved, T302).** The character's required level (next-to-last field of the level text) goes to `feiticos-nivel.txt`, one line
+  `feitiço:grau:nível` per level written (the table the server already read; `SB` refuses the grade the character does not yet reach).
+- **P-S2.** Find the table that links class to spell, to write `feiticos-classe.txt`.
+- **P-S3 (resolved).** Experience: the character's curve is read from the literal table of the script data, without a formula (§6.11).
+- **P-S4 (resolved, T302).** Map groups and gathering skills came out in their own rounds; the drops now come out in `drops.txt` (§34).
+- **P-S6 (resolved, T303).** The 57 levels of the dump, in which the effects have commas between groups, are now read by position, as the
+  reference reads them. Only the level that the reference itself does not read (fewer than 20 fields, or a number that does not read) stays out, counted as an
+  expected skip; in the real dump there is none.
+- **P-S7.** Negative spell type (there are `-1` and `-2` in the dump) is treated as "no type". The reference code keeps the
+  type but no rule of this table reads it. Confirm.
+- **P-S8 (resolved).** The format accepts a negative sprite (`-1` = cast without animation) and an effect with a negative id (an
+  effect that the game does not apply: the server reads it as id 0 and keeps the position, because the zone and target of each effect
+  are counted by position). Targets beyond the last effect are ignored; a short zone leaves the last effects without
+  zone, and the game skips them; a spell type without levels is kept and never consulted. With this, the server loads the
+  real output of the importer.
+- **P-S5.** The local check folder (outside the repository) receives the output of the real dump. The server's load test
+  runs only with the variable `DOFUS_RETRO_SERVER_DATA_DUMP` defined and never enters the default test set.
 
-## 7. Leitor das tabelas de dados de script (volta 1 do imp2)
+## 7. Reader of the game script data tables (round 1 of imp2)
 
-Os scripts de dados do jogo (os que definem perícias, objetos, animações e a tabela de XP) são texto em uma linguagem de
-script. O importador (§4, item 3) precisa ler deles só os valores, sem rodar o código. Esta seção fixa o que o leitor lê,
-o que pula e o que devolve. O leitor fica num módulo próprio do importador (`scripts.rs`) e não depende de biblioteca em C.
+The game's data scripts (those that define professions, objects, animations and the XP table) are text in a
+script language. The importer (§4, item 3) needs to read only the values from them, without running the code. This section fixes what the reader reads,
+what it skips and what it returns. The reader sits in a module of its own in the importer (`scripts.rs`) and does not depend on a C library.
 
-**O que lê** (só literais e nomes):
-- tabelas `{...}` com campo por nome (`id=6`), campo por chave (`[ESTADO.PRONTO] = ...`) e posicional (`{6000, 10000}`);
-- textos entre aspas simples ou duplas, com as barras de escape comuns (`\n`, `\t`, `\\`, `\"`, `\'`);
-- números inteiros e decimais, com sinal de menos, e `true`, `false`, `nil`;
-- comentários `-- ...` e `--[[ ... ]]`, inclusive os `---@` de anotação;
-- atribuições `local nome = valor` (valem para o arquivo onde estão) e `nome = valor` (globais, valem para os arquivos
-  lidos depois na mesma ordem);
-- alvos com ponto ou colchete (`Objeto.Nome = ...`, `TABELA[1] = 0`);
-- nomes já definidos (`TABELA_XP`, `ESTADO.PRONTO`), que valem o valor guardado. Nome não definido vale `desconhecido`,
-  sem erro: quem usa o valor é que decide se isso basta.
+**What it reads** (only literals and names):
+- tables `{...}` with a field by name (`id=6`), a field by key (`[ESTADO.PRONTO] = ...`) and positional (`{6000, 10000}`);
+- texts between single or double quotes, with the usual escape backslashes (`\n`, `\t`, `\\`, `\"`, `\'`);
+- integer and decimal numbers, with a minus sign, and `true`, `false`, `nil`;
+- comments `-- ...` and `--[[ ... ]]`, including the `---@` annotations;
+- assignments `local nome = valor` (valid for the file where they are) and `nome = valor` (globals, valid for the files
+  read later in the same order);
+- targets with a dot or bracket (`Objeto.Nome = ...`, `TABELA[1] = 0`);
+- names already defined (`TABELA_XP`, `ESTADO.PRONTO`), which are worth the stored value. An undefined name is worth `desconhecido`,
+  without an error: whoever uses the value decides whether that is enough.
 
-**O que não executa**: chamadas de função (de registro de objeto, de animação, de perícia) ficam registradas como dado,
-com o nome e os argumentos já avaliados, na ordem em que aparecem. O importador interpreta essas chamadas; o leitor não
-faz nada com elas.
+**What it does not execute**: function calls (of object registration, of animation, of profession) are recorded as data,
+with the name and the arguments already evaluated, in the order they appear. The importer interprets these calls; the reader
+does nothing with them.
 
-**O que pula**: definições de função (`function ... end`, `local function`), blocos `for`, `while`, `if` e `do` (até o
-`end` correspondente), e qualquer expressão fora da lista acima (operadores como `+`, `..`, `and`). Um comando que não
-se lê vira um aviso com a linha; o leitor segue no próximo comando que começa numa linha nova, no mesmo nível. Erro de
-texto (aspas sem fechar) recusa o arquivo inteiro.
+**What it skips**: function definitions (`function ... end`, `local function`), `for`, `while`, `if` and `do` blocks (up to the
+matching `end`), and any expression outside the list above (operators such as `+`, `..`, `and`). A command that cannot be read
+becomes a warning with the line; the reader goes on to the next command that starts on a new line, at the same level. A text
+error (unclosed quotes) refuses the whole file.
 
-**Limite conhecido**: o leitor não executa funções, então um valor que só existe depois de uma chamada de função não é
-lido: vale `desconhecido`.
+**Known limit**: the reader does not run functions, so a value that exists only after a function call is not
+read: it is worth `desconhecido`.
 
-**Pendências desta volta**
-- Os arquivos de dado vêm de uma cópia do jogo fora do repositório: o importador decide quais arquivos carregar e em
-  que ordem. A ordem vai ser confirmada no script de inicialização do próprio jogo.
-- O valor `-1` como cor (P2) não é tratado aqui; o leitor só lê o número.
+**Pending items of this round**
+- The data files come from a copy of the game outside the repository: the importer decides which files to load and in
+  what order. The order will be confirmed in the game's own startup script.
+- The value `-1` as color (P2) is not handled here; the reader only reads the number.
 
-## 8. Arquivos de coleta gerados pelo importador (volta 2 do imp2)
+## 8. Gathering files generated by the importer (round 2 of imp2)
 
-O importador lê as tabelas de ofício do jogo com o leitor da §7 e escreve quatro arquivos de texto. Os nomes e a
-forma são propostos aqui; a spec 45 fecha o conteúdo. Nenhum deles tem comentário: uma linha por registro, campos
-separados por `:`, sem espaço.
+The importer reads the game's profession tables with the reader of §7 and writes four text files. The names and the
+form are proposed here; spec 45 closes the content. None of them has comments: one line per record, fields
+separated by `:`, no spaces.
 
 **`coleta-pericias.txt`**: `skill:job:object:min_level:item:xp:respawn_min:respawn_max`
-- `skill`: número da perícia de coleta (o que o cliente manda em `GA500`).
-- `job`: número do ofício (lenhador 2, mineiro 24, alquimista 26, fazendeiro 28).
-- `object`: número do objeto interativo que traz a perícia na própria lista de perícias (o objeto da célula é quem
-  decide se a perícia vale, não a tabela do ofício).
-- `min_level`, `item`, `xp`, `respawn_min`, `respawn_max`: os campos da lista do ofício.
-- Uma linha por par (perícia, objeto). Uma perícia que aparece duas vezes no mesmo ofício fica só com a última
-  registrada, como o jogo faz (§5, P5). Uma perícia sem objeto no jogo não gera linha; o importador avisa.
-- Ordenado por perícia e depois por objeto.
+- `skill`: number of the gathering skill (what the client sends in `GA500`).
+- `job`: number of the profession (woodcutter 2, miner 24, alchemist 26, farmer 28).
+- `object`: number of the interactive object that carries the skill in its own skill list (the object on the cell is what
+  decides whether the skill counts, not the profession table).
+- `min_level`, `item`, `xp`, `respawn_min`, `respawn_max`: the fields of the profession's list.
+- One line per pair (skill, object). A skill that appears twice in the same profession keeps only the last
+  one registered, as the game does (§5, P5). A skill without an object in the game does not generate a line; the importer warns.
+- Sorted by skill and then by object.
 
-**`ferramentas-oficios.txt`**: `job:type:N` ou `job:none`
-- `type:N` é o tipo de arma que o ofício exige (lenhador 19, mineiro 21, fazendeiro 22).
-- `none` quer dizer que a coleta não confere ferramenta. É o caso do alquimista: a lista de ids dele entra no craft, mas
-  na coleta o jogo só copia o tipo e um campo de id único, que a lista não preenche (spec 45, §9, pendência 3).
+**`ferramentas-oficios.txt`**: `job:type:N` or `job:none`
+- `type:N` is the type of weapon that the profession requires (woodcutter 19, miner 21, farmer 22).
+- `none` means that the gathering does not check a tool. This is the case of the alchemist: his list of ids goes into the craft, but
+  in gathering the game only copies the type and a unique id field, which the list does not fill (spec 45, §9, pending item 3).
 
 **`animacoes-coleta.txt`**: `graphic:object:in_use_ms:readying_ms`
-- `graphic`: o gráfico do objeto no mapa (o número que o mapa traz na camada de objetos).
-- `object`: o objeto interativo que o gráfico representa (tabela de gráficos do jogo).
-- `in_use_ms`: duração da troca para `inuse`; `readying_ms`: duração da troca para `readying`.
-- Só entram gráficos de objetos que têm linha em `coleta-pericias.txt`. Se o gráfico tem duas animações, vale a última.
-- Quando a animação não tem duração num dos dois quadros, a linha não é escrita e o importador avisa.
+- `graphic`: the graphic of the object on the map (the number the map carries in the object layer).
+- `object`: the interactive object that the graphic represents (the game's graphics table).
+- `in_use_ms`: duration of the transition to `inuse`; `readying_ms`: duration of the transition to `readying`.
+- Only graphics of objects that have a line in `coleta-pericias.txt` enter. If the graphic has two animations, the last one counts.
+- When the animation has no duration in one of the two frames, the line is not written and the importer warns.
 
 **`experiencia-oficios.txt`**: `level:xp`
-- A mesma forma de `experiencia.txt` (§1.1), lida pelo mesmo leitor. Níveis de 1 a 100, `xp` é a experiência total
-  que o nível exige (a mesma convenção da tabela de personagem).
+- The same form as `experiencia.txt` (§1.1), read by the same reader. Levels from 1 to 100, `xp` is the total experience
+  that the level requires (the same convention as the character table).
 
-**Pendências desta volta**
-- **P10.** O alquimista não tem conferência de ferramenta na coleta (spec 45, §9, pendência 3).
-- **P11.** As listas de reaparecimento e de recompensa do lenhador têm um comentário de "corrigir" no próprio dado; a
-  tabela sai como está, e a conferência no jogo fica para depois.
-- **P12.** O pescador fica fora de `coleta-pericias.txt`: as perícias dele têm outra regra (chance de sucesso e tempo
-  pela metade no acerto) que ainda não foi portada.
-- **P13.** Os itens e objetos que a tabela cita não são conferidos contra `itens.txt` nesta volta (a validação entre arquivos é da §2.5).
-- **P14.** Nomes de objeto que não batem com a lista de perícias (spec 45, §9, pendência 6). O gerador segue a lista do
-  objeto e avisa cada caso; a tabela só deve ser usada depois da conferência no jogo.
-- **P15.** Objeto sem tempo de animação (spec 45, §9, pendência 7): o gerador avisa.
+**Pending items of this round**
+- **P10.** The alchemist has no tool check in gathering (spec 45, §9, pending item 3).
+- **P11.** The respawn and reward lists of the woodcutter carry a "fix" comment in the data itself; the
+  table comes out as it is, and the check in the game is left for later.
+- **P12.** The fisherman stays out of `coleta-pericias.txt`: his skills have another rule (success chance and time
+  halved on a hit) that has not yet been ported.
+- **P13.** The items and objects that the table cites are not checked against `itens.txt` in this round (the cross-file validation is in §2.5).
+- **P14.** Object names that do not match the skill list (spec 45, §9, pending item 6). The generator follows the object's list
+  and warns in each case; the table should only be used after the check in the game.
+- **P15.** Object without animation time (spec 45, §9, pending item 7): the generator warns.
 
-## 9. Pesca no formato de coleta (volta 1 do pescador)
+## 9. Fishing in the gathering format (round 1 of the fisherman)
 
-**P12 (§8) fechada no formato.** O pescador entra em `coleta-pericias.txt`, na mesma tabela da coleta, com um tipo de
-regra próprio. Assim a pesca não fica num arquivo à parte.
+**P12 (§8) closed in the format.** The fisherman enters `coleta-pericias.txt`, in the same table as gathering, with a rule
+type of its own. This way fishing does not stay in a separate file.
 
-**Campos a mais, opcionais, em `coleta-pericias.txt`.** A pesca tem regras que a linha de 8 campos não guarda (lista de
-itens, lista de varas e o tipo de regra). Em vez de um arquivo novo, a linha ganha três campos no fim. As linhas
-antigas, com 8 campos, continuam valendo: o leitor aceita de 8 a 11 campos.
+**Extra, optional fields in `coleta-pericias.txt`.** Fishing has rules that the 8-field line does not keep (list of
+items, list of rods and the rule type). Instead of a new file, the line gains three fields at the end. The old lines,
+with 8 fields, remain valid: the reader accepts from 8 to 11 fields.
 
 `skill:job:object:min_level:item:xp:respawn_min:respawn_max[:kind[:items[:rods]]]`
-- `kind`: `fish` (pesca comum: chance de acerto, tempo pela metade no acerto) ou `fish-sure` (pesca que sempre acerta,
-  o peixe certo). Sem o campo, a linha é de coleta (regra da spec 45 §2 a §3).
-- `items`: lista de ids de item separada por vírgula, sem espaço; é a lista que o jogo sorteia. Sem o campo, ou com o
-  campo vazio, vale o `item` da linha. Na linha de pesca, o campo `item` traz o primeiro da lista.
-- `rods`: lista de ids de vara separada por vírgula. Uma linha de pesca precisa dela. Nas linhas de coleta, sem o campo,
-  a ferramenta vem do ofício (`ferramentas-oficios.txt`).
-- O leitor recusa uma linha `fish` ou `fish-sure` sem `rods`, e um `kind` que não seja um dos três.
+- `kind`: `fish` (common fishing: chance of success, time halved on a hit) or `fish-sure` (fishing that always succeeds,
+  the right fish). Without the field, the line is gathering (rule of spec 45 §2 to §3).
+- `items`: list of item ids separated by commas, without spaces; it is the list the game draws from. Without the field, or with the
+  field empty, the `item` of the line applies. On the fishing line, the `item` field carries the first of the list.
+- `rods`: list of rod ids separated by commas. A fishing line needs it. On gathering lines, without the field,
+  the tool comes from the profession (`ferramentas-oficios.txt`).
+- The reader refuses a `fish` or `fish-sure` line without `rods`, and a `kind` that is not one of the three.
 
-**Escrita pelo importador.** O importador escreve os campos novos só nas linhas de pesca. As linhas de coleta saem com
-8 campos, como antes, e os testes da §8 seguem valendo.
+**Writing by the importer.** The importer writes the new fields only on the fishing lines. The gathering lines come out with
+8 fields, as before, and the tests of §8 remain valid.
 
-**Pendências desta volta**
-- **P16.** Ordem de leitura do dado. Os arquivos de pesca e de coleta usam nomes locais iguais (a lista de perícias e a
-  de varas). A leitura guarda só o último valor de cada nome, então o arquivo da pesca tem que ser o último entre os
-  que definem esses nomes. O importador confere pelo campo do dado e avisa se a pesca não aparecer. Ajustar quando a
-  leitura tiver escopo por arquivo.
-- **P17.** A linha de pesca usa a hora do relógio do servidor (spec 45 §11, pendência 1). Fuso fica para o relógio do jogo.
-- **P18.** A constante de peixe raro do dado não é usada. Não portada (spec 45 §11, pendência 3).
-- **P19.** Distância da vara (spec 45 §11, pendência 4). A linha não traz distância; fica para depois.
-- **P20.** Tabela de peixes por nível: o dado traz a lista de itens, sem nível do peixe. Segue o dado.
-- **P21.** A regra de acerto certo do peixe certo (perícia 136) está no corpo de uma função de chance, que o leitor da §7 não
-  lê. O importador marca `fish-sure` por esse número, à mão. Se a regra mudar no dado, a marca tem que mudar junto.
-- **P22.** Dois objetos de pesca não têm animação no dado: o objeto 100 (peixe certo, gráfico 7544) e o objeto 99 (sombra
-  estranha, gráfico 7543). Não há animação registrada para esses gráficos; o importador avisa (como P15). Sem o tempo,
-  a troca não volta sozinha: pendente o que o jogo faz.
+**Pending items of this round**
+- **P16.** Reading order of the data. The fishing and gathering files use the same local names (the skill list and the
+  rod list). The reading keeps only the last value of each name, so the fishing file has to be the last among those that
+  define these names. The importer checks by the data field and warns if the fishing does not appear. Adjust when the
+  reading has scope per file.
+- **P17.** The fishing line uses the server's clock time (spec 45 §11, pending item 1). Time zone is left for the game clock.
+- **P18.** The rare-fish constant of the data is not used. Not ported (spec 45 §11, pending item 3).
+- **P19.** Rod distance (spec 45 §11, pending item 4). The line does not carry a distance; left for later.
+- **P20.** Fish table by level: the data carries the item list, without the fish's level. It follows the data.
+- **P21.** The rule for the sure hit of the right fish (skill 136) is in the body of a chance function, which the reader of §7 does not
+  read. The importer marks `fish-sure` by that number, by hand. If the rule changes in the data, the mark has to change with it.
+- **P22.** Two fishing objects have no animation in the data: object 100 (right fish, graphic 7544) and object 99 (strange
+  shadow, graphic 7543). No animation is recorded for these graphics; the importer warns (as P15). Without the time,
+  the transition does not return by itself: what the game does is pending.
 
-**Leitura real (conferida em 27/11).** O importador leu o dado de scripts do jogo, com os arquivos de animação, de
-ofícios e de objetos, e a pesca por último. Saíram 10 linhas de pesca (nove `fish`, uma `fish-sure`), cada uma com a
-lista de itens e de varas do dado; o leitor de coleta do servidor abriu os quatro arquivos sem erro. Os avisos de
-pesca são só os de P22; o objeto 39 segue com o aviso de P15.
+**Real reading (checked on 27/11).** The importer read the game's script data, with the animation, profession
+and object files, and the fishing last. It produced 10 fishing lines (nine `fish`, one `fish-sure`), each one with the
+list of items and rods from the data; the server's gathering reader opened the four files without error. The fishing warnings
+are only those of P22; object 39 keeps the warning of P15.
 
-## 6.10 Monstros, graus, fichas e recompensas (volta 3 do imp3)
+## 6.10 Monsters, grades, sheets and rewards (round 3 of imp3)
 
-Fonte: a tabela de monstros, lida do dump e das atualizações na ordem de `--dump` (§6.6). Lê estas colunas: `id`,
+Source: the monster table, read from the dump and the updates in the order of `--dump` (§6.6). It reads these columns: `id`,
 `gfxID`, `grades`, `colors`, `stats`, `statsInfos`, `spells`, `pdvs`, `points`, `inits`, `minKamas`, `maxKamas`,
-`exps` e `AI_Type`. Não são lidas `name`, `align`, `capturable`, `type`, `aggroDistance`, `isBoss` e `isArchmonster`
-(P-M2). A distância de agressão (`aggroDistance`) não é lida pelo importador; o conversor da sala suja a grava em
-`monstros-agressao.txt` (`monstro:distancia`, só maiores que zero), lida pelo servidor de jogo (spec 41 §27).
+`exps` and `AI_Type`. Not read are `name`, `align`, `capturable`, `type`, `aggroDistance`, `isBoss` and `isArchmonster`
+(P-M2). The aggro distance (`aggroDistance`) is not read by the importer; the converter of the dirty room writes it to
+`monstros-agressao.txt` (`monstro:distancia`, only greater than zero), read by the game server (spec 41 §27).
 
-**Itens e graus.** Cada lista por grau tem um item por grau, separados por `|`. O item `n` (de 1 a 12) de `grades`
-é `nível@r1;…;r7`; o item `n` de `stats`, `spells`, `pdvs`, `points`, `inits` e `exps` é o resto do grau `n`. Itens
-além do 12º são ignorados.
+**Items and grades.** Each list per grade has one item per grade, separated by `|`. Item `n` (from 1 to 12) of `grades`
+is `nível@r1;…;r7`; item `n` of `stats`, `spells`, `pdvs`, `points`, `inits` and `exps` is the rest of grade `n`. Items
+beyond the 12th are ignored.
 
-As regras abaixo são as da referência (leitura por item, com os mesmos valores de reserva), porque o dump real tem
-graus mal formados e o servidor de referência os lê assim:
-- **Grau deixado de fora** (aviso no relatório, sem erro): o item de `grades` tem `@` e está errado, ou não tem `@`
-  e não é vazio (por exemplo `-1`, que é só a marca de grau inexistente e sai sem aviso); o nível não é
-  número inteiro não negativo; há menos de sete resistências (quatro a seis também são deixadas de fora, porque a
-  referência falha nelas); `stats` do item não tem cinco números (o que vem depois do quinto é ignorado); a lista
-  `spells` não tem o item (exceto quando a coluna é vazia, `-1` ou `||||`, caso em que o grau não tem feitiço).
-- **Feitiço fora da tabela de feitiços**: o par `spell@nível` só fica se a tabela de feitiços (§6.3) tem esse feitiço
-  nesse nível. O par que não existe sai do grau com aviso, e os outros ficam. A referência também os deixa de fora, sem
-  aviso, porque o feitiço ou o nível não existe para ela. Par que não lê como dois números sai também, com aviso.
-  Vazio ou `-1` é sem feitiço. Como a tabela de feitiços deixa de fora os níveis de P-S6, um par desses sai aqui
-  também (P-M6).
-- **Valor de reserva** (aviso no relatório): `pdvs` não lê, então vida e iniciativa valem `1`; a iniciativa só é
-  lida quando a vida é lida. `points` não lê, então PA e PM valem `3` e a experiência vale `10`; a experiência só é
-  lida quando PA e PM são lidos, e ela vale `10` quando não lê.
-- **Erro** (impede a escrita dos três arquivos de monstro, §6.7): `id` ou `gfxID` que não é número; `id` repetido;
-  `AI_Type` fora de 0 a 255; cor que não é hexadecimal nem `-1`; mínimo de kamas maior que o máximo; `statsInfos` com
-  menos de quatro números (quatro valores são lidos, o que vier depois é ignorado).
+The rules below are those of the reference (reading per item, with the same fallback values), because the real dump has
+malformed grades and the reference server reads them this way:
+- **Grade left out** (warning in the report, no error): the `grades` item has `@` and is wrong, or has no `@`
+  and is not empty (for example `-1`, which is only the mark of a nonexistent grade and comes out without a warning); the level is not a
+  non-negative integer; there are fewer than seven resistances (four to six are also left out, because the reference fails on them);
+  the item's `stats` does not have five numbers (what comes after the fifth is ignored); the
+  `spells` list does not have the item (except when the column is empty, `-1` or `||||`, in which case the grade has no spell).
+- **Spell outside the spell table**: the pair `spell@nível` stays only if the spell table (§6.3) has that spell
+  at that level. A pair that does not exist leaves the grade with a warning, and the others stay. The reference also leaves them out, without
+  a warning, because the spell or the level does not exist for it. A pair that does not read as two numbers also leaves, with a warning.
+  Empty or `-1` means no spell. As the spell table leaves out the levels of P-S6, such a pair leaves here
+  too (P-M6).
+- **Fallback value** (warning in the report): `pdvs` does not read, so life and initiative are worth `1`; the initiative is only
+  read when the life is read. `points` does not read, so AP and MP are worth `3` and the experience is worth `10`; the experience is only
+  read when AP and MP are read, and it is worth `10` when it does not read.
+- **Error** (prevents the writing of the three monster files, §6.7): `id` or `gfxID` that is not a number; repeated `id`;
+  `AI_Type` outside 0 to 255; color that is neither hexadecimal nor `-1`; minimum kamas greater than the maximum; `statsInfos` with
+  fewer than four numbers (four values are read, whatever comes after is ignored).
 
-**Numeração.** O grau que sai no arquivo é contado a partir de 1 entre os graus escritos, sem buraco: um grau deixado
-de fora não ocupa número, e o seguinte pega o número dele. Isso é a regra da referência. Assim o grau de saída não é
-necessariamente o item de origem.
+**Numbering.** The grade that comes out in the file is counted from 1 among the grades written, without a gap: a grade left out
+does not take a number, and the next one takes its number. This is the reference's rule. So the output grade is not
+necessarily the source item.
 
-**Saídas** (uma linha por grau escrito):
-- `monstros.txt`: `monstro:grau:gfxID:tamanho:cor1:cor2:cor3:nível:ia`. Tamanho é `90 + 5 × grau`, com o grau de
-  saída. `ia` é `AI_Type` do monstro.
-- `monstros-fichas.txt`: `monstro:grau:nível:vida:PA:PM:iniciativa:r1,…,r7:spells:c1,…,c5:i1,…,i4`. `spells` sai
-  como `spell@nível,…`. Os números `i1..i4` vêm de `statsInfos`: dano, dano percentual, cura, invocação.
-- `monstros-recompensas.txt`: `monstro:grau:xp:kamas-min:kamas-max`. Kamas vêm do monstro.
+**Outputs** (one line per grade written):
+- `monstros.txt`: `monstro:grau:gfxID:tamanho:cor1:cor2:cor3:nível:ia`.
+  Size is `90 + 5 × grau`, with the output grade. `ia` is the monster's `AI_Type`.
+- `monstros-fichas.txt`: `monstro:grau:nível:vida:PA:PM:iniciativa:r1,…,r7:spells:c1,…,c5:i1,…,i4`. `spells` comes out
+  as `spell@nível,…`. The numbers `i1..i4` come from `statsInfos`: damage, percentage damage, healing, summoning.
+- `monstros-recompensas.txt`: `monstro:grau:xp:kamas-min:kamas-max`. Kamas come from the monster.
 
-Os três arquivos saem juntos ou não saem. Um monstro sem grau escrito não entra em nenhum deles.
+The three files come out together or not at all. A monster with no grade written does not enter any of them.
 
-**Pendências desta volta**
-- **P-M1.** O servidor ainda exige `grupos-mapas.txt` ao carregar `monstros.txt`. Ele não é escrito nesta rodada (P-S4).
-  O teste de carga lê os três arquivos de monstro com os leitores de partes, sem esse arquivo, e diz isso.
-- **P-M2.** Campos de captura, de chefe, de arquimonstro e o tipo do monstro (`type`) não são escritos.
-- **P-M6.** Pares de feitiço de monstro que apontam para níveis de feitiço deixados de fora pela §6.3 (P-S6) também saem
-  por falta de feitiço; quando P-S6 for resolvida, esses pares voltam sem mudança de código.
-- **P-M4.** A referência troca a sabedoria do monstro pelo sexto valor de resistência vezes três, quando há sete
-  resistências. O importador escreve `c1..c5` e `r1..r7` como estão; a regra fica para a volta do servidor que aplica
-  os atributos de monstro.
-- **P-M5.** A referência tem uma forma curta de resistência (uma, duas ou três entradas, com vírgulas e com efeitos
-  próprios). A forma de sete valores da §6.10 não a representa; os graus que a usam são deixados de fora. Confirmar
-  com o dono do dado o que esses graus são.
+**Pending items of this round**
+- **P-M1.** The server still requires `grupos-mapas.txt` when loading `monstros.txt`. It is not written in this round (P-S4).
+  The load test reads the three monster files with the readers of parts, without that file, and says so.
+- **P-M2.** Capture, boss, archmonster fields and the monster type (`type`) are not written.
+- **P-M6.** Monster spell pairs that point to spell levels left out by §6.3 (P-S6) also come out
+  for lack of a spell; when P-S6 is resolved, these pairs come back without a code change.
+- **P-M4.** The reference swaps the monster's wisdom for the sixth resistance value times three, when there are seven
+  resistances. The importer writes `c1..c5` and `r1..r7` as they are; the rule is left for the server round that applies
+  the monster attributes.
+- **P-M5.** The reference has a short form of resistance (one, two or three entries, with commas and with effects
+  of their own). The seven-value form of §6.10 does not represent it; the grades that use it are left out. Confirm
+  with the data's owner what these grades are.
 
-## 6.11 Experiência do personagem (volta 4 do imp3)
+## 6.11 Character experience (round 4 of imp3)
 
-Fonte: a tabela `PlayerLevelExp` dos dados de script, que é uma lista literal de valores. Essa é a origem da curva
-(P-S3, fechada): o importador lê os valores e não calcula fórmula alguma.
+Source: the `PlayerLevelExp` table of the script data, which is a literal list of values. This is the origin of the curve
+(P-S3, closed): the importer reads the values and computes no formula at all.
 
-Regras:
-- o item `n` da lista é a experiência total que o nível `n` exige. O nível 1 vale o primeiro item (zero). A
-  convenção é a mesma de `experiencia.txt` (§1.1);
-- a lista tem de ter o mesmo tamanho que `MaxPlayerLevel` (200 no jogo); qualquer outro tamanho é erro;
-- cada valor é inteiro, sem sinal de menos, e nunca cai em relação ao anterior; a queda é erro;
-- sem a tabela, ou com ela sem ser lista, é erro.
+Rules:
+- item `n` of the list is the total experience that level `n` requires. Level 1 is worth the first item (zero). The
+  convention is the same as `experiencia.txt` (§1.1);
+- the list must have the same size as `MaxPlayerLevel` (200 in the game); any other size is an error;
+- each value is an integer, without a minus sign, and never falls relative to the previous one; a fall is an error;
+- without the table, or with it not being a list, is an error.
 
-Saída: `experiencia.txt`, uma linha `nível:xp` por nível, de 1 até o máximo. Ela é escrita só se todas as regras
-passarem.
+Output: `experiencia.txt`, one line `nível:xp` per level, from 1 up to the maximum. It is written only if all the rules
+pass.
 
-## 6.12 Linha de comando com as tabelas de script (volta 5 do imp3)
+## 6.12 Command line with the script tables (round 5 of imp3)
 
-**Entrada nova: `--scripts ARQUIVO`.** O arquivo é o de inicialização dos scripts de dados do usuário; os caminhos que
-ele carrega são relativos à pasta dele. O importador lê esse arquivo e segue a ordem dele:
-- cada carga de um arquivo (`requireReload`) lê esse arquivo;
-- cada carga de pasta (`loadPack`) lê todos os arquivos de script da pasta, por ordem de nome (P-I1);
-- as chamadas do arquivo de inicialização são dados, não são executadas (§7).
+**New input: `--scripts ARQUIVO`.** The file is the user's data-script startup file; the paths it
+loads are relative to its folder. The importer reads this file and follows its order:
+- each load of a file (`requireReload`) reads that file;
+- each load of a folder (`loadPack`) reads all the script files of the folder, in name order (P-I1);
+- the calls of the startup file are data, they are not executed (§7).
 
-**Tabelas.** `--only` aceita `spells`, `monsters`, `experience` e `gathering`. Sem `--only`, escreve todas as que têm
-entrada: `--dump` dá `spells` e `monsters`; `--scripts` dá `experience` e `gathering`. Pedir uma tabela sem a entrada
-dela é erro de uso.
+**Tables.** `--only` accepts `spells`, `monsters`, `experience` and `gathering`. Without `--only`, it writes all those that have
+an entry: `--dump` gives `spells` and `monsters`; `--scripts` gives `experience` and `gathering`. Asking for a table without its input
+is a usage error.
 
 - `experience`: `experiencia.txt` (§6.11).
-- `gathering`: `coleta-pericias.txt`, `ferramentas-oficios.txt`, `animacoes-coleta.txt` e `experiencia-oficios.txt`
-  (§8). A experiência de ofício é a tabela `JobLevelExp` do mesmo leitor.
+- `gathering`: `coleta-pericias.txt`, `ferramentas-oficios.txt`, `animacoes-coleta.txt` and `experiencia-oficios.txt`
+  (§8). The profession experience is the `JobLevelExp` table of the same reader.
 
-**Erros.** Cada tabela é escrita ou recusada por conta própria. Uma tabela com erro não grava nenhum dos arquivos dela,
-mas as outras continuam. Se alguma tabela teve erro, o comando sai com código `1`.
+**Errors.** Each table is written or refused on its own. A table with an error writes none of its files,
+but the others go on. If any table had an error, the command exits with code `1`.
 
-**Pendências desta volta**
-- **P-I1.** A ordem dos arquivos de uma pasta carregada inteira (`loadPack`) é a de nome. Confirmar com o jogo; a
-  ordem de `requireReload` é a do arquivo de inicialização.
-- **P-I2.** O comando não aceita escolher a origem da experiência: a tabela de script é a única. Se outra origem for
-  preciso, nova volta.
+**Pending items of this round**
+- **P-I1.** The order of the files of a whole loaded folder (`loadPack`) is by name. Confirm with the game; the
+  order of `requireReload` is that of the startup file.
+- **P-I2.** The command does not accept choosing the origin of the experience: the script table is the only one. If another origin
+  is needed, a new round.
 
-## 6.13 Relatório das voltas do imp3
+## 6.13 Report of the imp3 rounds
 
-Feito com o dump real do laboratório (raiz e as atualizações 05 a 09), fora do repositório:
+Done with the laboratory's real dump (root and updates 05 to 09), outside the repository:
 
-- **Monstros (§6.10).** 1349 monstros e 6825 graus escritos. Sem erro. Avisos (129): 89 pares de feitiço que a tabela de
-  feitiços não tem (18 feitiços distintos, quase todos sem o nível pedido); 22 graus sem item de atributos; 11 sem item
-  de feitiços; 4 com iniciativa de reserva (monstros 242 a 245, lista de iniciativa com cinco valores); 3 na forma curta
-  de resistência (P-M5).
-- **Atualizações (§6.6).** A saída do dump sozinho e a do dump mais as atualizações são idênticas nos três arquivos de
-  monstro. As atualizações de monstro do dump real não mudam a saída.
-- **Experiência (§6.11).** 200 níveis, de 0 a 7407232000, sem queda.
-- **Ofícios (§8).** 42 linhas de perícia, 4 ferramentas, 39 animações, 100 níveis de ofício. Avisos do próprio dado:
-  perícias repetidas, objetos sem animação e objetos que a lista nomeia de outro jeito; ficam para a conferência de §8.
-- **Linha de comando (§6.12).** Um comando escreve as cinco tabelas, com saída 0.
-- **Carga no servidor.** O teste de carga (`DOFUS_RETRO_SERVER_DATA_DUMP`) lê feitiços, níveis e monstros com os leitores do
-  servidor. Os monstros são lidos sem `grupos-mapas.txt` (P-M1), por isso a parte de grupos fica de fora do teste.
+- **Monsters (§6.10).** 1349 monsters and 6825 grades written. No error. Warnings (129): 89 spell pairs that the spell
+  table does not have (18 distinct spells, almost all without the level asked for); 22 grades without an attribute item; 11 without a
+  spell item; 4 with a fallback initiative (monsters 242 to 245, initiative list with five values); 3 in the short
+  resistance form (P-M5).
+- **Updates (§6.6).** The output of the dump alone and that of the dump plus the updates are identical in the three
+  monster files. The monster updates of the real dump do not change the output.
+- **Experience (§6.11).** 200 levels, from 0 to 7407232000, without a fall.
+- **Professions (§8).** 42 skill lines, 4 tools, 39 animations, 100 profession levels. Warnings from the data itself:
+  repeated skills, objects without animation and objects that the list names differently; they stay for the check of §8.
+- **Command line (§6.12).** One command writes the five tables, with exit 0.
+- **Server load.** The load test (`DOFUS_RETRO_SERVER_DATA_DUMP`) reads spells, levels and monsters with the server's
+  readers. The monsters are read without `grupos-mapas.txt` (P-M1), so the group part stays out of the test.
 
-## 6.14 Grupos de monstros dos mapas (volta 1 do imp4)
+## 6.14 Monster groups of the maps (round 1 of imp4)
 
-Fonte: a tabela `maps` do dump, lida depois das atualizações (§6.6). Ela dá, por mapa, o número de grupos (`numgroup`),
-o tamanho mínimo (`minSize`), o tamanho fixo (`fixSize`), o tamanho máximo (`maxSize`) e a lista de candidatos
-(`monsters`, pares `monstro,grau` separados por `|`). A numeração dos graus vem de `monstros.txt` (§6.10): o importador
-guarda, para cada grau escrito, o número de saída que ele recebeu.
+Source: the `maps` table of the dump, read after the updates (§6.6). It gives, per map, the number of groups (`numgroup`),
+the minimum size (`minSize`), the fixed size (`fixSize`), the maximum size (`maxSize`) and the candidate list
+(`monsters`, pairs `monstro,grau` separated by `|`). The grade numbering comes from `monstros.txt` (§6.10): the importer
+keeps, for each grade written, the output number it received.
 
-**Formato de saída** (o que o leitor do servidor já espera): uma linha por mapa,
-`mapa:grupos:tamanhoMin:tamanhoFixo:tamanhoMax:monstro,grau|monstro,grau`. Os quatro números saem como estão no dump.
+**Output format** (what the server's reader already expects): one line per map,
+`mapa:grupos:tamanhoMin:tamanhoFixo:tamanhoMax:monstro,grau|monstro,grau`. The four numbers come out as they are in the dump.
 
-Regras:
-- **Candidato.** Cada par de `monsters` vira `monstro,grau` com o número de saída do grau (não o do dump). Vazio e
-  espaços são ignorados. Par que não lê como dois números sai com aviso. Par cujo grau não foi escrito em `monstros.txt`
-  (por erro de grau, ou por ser acima de 12) sai com aviso e os outros ficam. A referência também deixa esse par de
-  fora, sem aviso, porque o monstro ou o grau não existe para ela.
-- **Mapa sem candidato.** Se nenhum par sobra, o mapa sai com aviso e sem linha. A referência também não cria grupo
-  nesse caso.
-- **Erro** (impede a escrita deste arquivo, §6.7): a tabela `maps` ou uma das colunas lidas não existe; `id`,
-  `numgroup`, `minSize`, `fixSize` ou `maxSize` que não é número inteiro; `id` repetido; a tabela de monstros tem erro
-  (sem ela não há numeração dos graus, e o relatório diz isso).
-- **Numeração de mapas.** A ordem das linhas é a do `id`, crescente.
+Rules:
+- **Candidate.** Each pair of `monsters` becomes `monstro,grau` with the grade's output number (not the dump's). Empty and
+  spaces are ignored. A pair that does not read as two numbers comes out with a warning. A pair whose grade was not written in `monstros.txt`
+  (due to a grade error, or for being above 12) comes out with a warning and the others stay. The reference also leaves that pair
+  out, without a warning, because the monster or the grade does not exist for it.
+- **Map without candidate.** If no pair is left, the map comes out with a warning and no line. The reference does not create a group
+  in that case either.
+- **Error** (prevents the writing of this file, §6.7): the `maps` table or one of the columns read does not exist; `id`,
+  `numgroup`, `minSize`, `fixSize` or `maxSize` that is not an integer; repeated `id`; the monster table has an error
+  (without it there is no grade numbering, and the report says so).
+- **Map numbering.** The order of the lines is by `id`, ascending.
 
-**Saída:** `grupos-mapas.txt`, uma linha por mapa com candidato. A tabela entra no `--only` como `groups`; sem `--only`,
-ela é escrita junto com `spells` e `monsters` quando há `--dump`. Ela precisa de `monsters` na mesma execução, para a
-numeração dos graus, mesmo que `monsters` não seja escrita nela.
+**Output:** `grupos-mapas.txt`, one line per map with a candidate. The table enters `--only` as `groups`; without `--only`,
+it is written together with `spells` and `monsters` when there is `--dump`. It needs `monsters` in the same run, for the
+grade numbering, even if `monsters` is not written in it.
 
-**Pendências desta volta**
-- **P-M1 (parte fechada).** O arquivo é escrito e o servidor o lê junto com `monstros.txt`. Ficam de fora os grupos
-  de posição fixa, que a tabela `mobgroups_fix` do dump dá (mapa, célula, composição por monstro,grau e nível, e tempo de
-  reaparecimento). O formato acima não tem campo de célula nem de composição fixa; isso pede uma extensão do formato,
-  com o servidor e com esta seção. Pendente como **P-G1**.
-- **P-G2.** Número de grupos zero ou `-1`. A referência não cria grupo quando o número é zero (e também não quando é
-  menor que um). O servidor, hoje, põe um grupo quando o número é menor que um. O importador escreve o número do dump
-  como está, e a decisão fica com o servidor. Divergência do servidor, para uma volta dele.
-- **P-G3.** Tamanho fixo. A referência sorteia o tamanho dos grupos que surgem nos mapas entre `minSize` e `maxSize`,
-  e não usa `fixSize` nesse sorteio. Além disso, o tamanho do grupo só é tomado como dado quando fica entre 1 e 8; fora
-  disso ela sorteia outro. O servidor usa `fixSize` sempre que ele é pelo menos um, até 12. Divergência do servidor,
-  para uma volta dele.
-- **P-G4.** Origem dos dados. A referência lê o número de grupos, o tamanho e a lista de candidatos dos scripts de
-  dados de mapa, não da tabela `maps` do dump. Este importador usa a tabela do
-  dump, que é o dado que o dono tem. Os dois podem diferir; confirmar com o dono do dado qual vale.
-- **P-G6.** Grau do candidato. No dump real, a segunda parte de cada candidato (`monstro,grau`) é a posição do grau
-  na lista do monstro em 19 560 dos 114 373 pares. Nos outros 94 813 o número não existe como grau: o monstro 287, por
-  exemplo, tem graus 1 a 5 e os candidatos dele são 60, 65, 70, 75 e 80, que são os níveis dos graus. A referência
-  também deixa esses pares de fora (o grau é a posição, a partir de 1), então a saída segue a referência. A
-  consequência é grande: 3 124 mapas ficam sem nenhum candidato e não têm linha, de 9 360 mapas do dump. Confirmar com o
-  dono do dado se a coluna guarda nível para esses monstros; se guardar, a conversão muda, e isso se resolve junto com
+**Pending items of this round**
+- **P-M1 (part closed).** The file is written and the server reads it together with `monstros.txt`. Fixed-position groups stay out,
+  which the `mobgroups_fix` table of the dump gives (map, cell, composition by monster,grade and level, and respawn
+  time). The format above has no cell field nor fixed composition field; that calls for an extension of the format,
+  with the server and with this section. Pending as **P-G1**.
+- **P-G2.** Number of groups zero or `-1`. The reference does not create a group when the number is zero (and not when it is
+  less than one either). The server, today, puts a group when the number is less than one. The importer writes the number from the dump
+  as it is, and the decision stays with the server. Divergence of the server, for a round of its own.
+- **P-G3.** Fixed size. The reference draws the size of the groups that appear on the maps between `minSize` and `maxSize`,
+  and does not use `fixSize` in that draw. Moreover, the group size is only taken as data when it is between 1 and 8; outside
+  that it draws another. The server uses `fixSize` whenever it is at least one, up to 12. Divergence of the server,
+  for a round of its own.
+- **P-G4.** Origin of the data. The reference reads the number of groups, the size and the candidate list from the map
+  data scripts, not from the `maps` table of the dump. This importer uses the table of the
+  dump, which is the data the owner has. The two may differ; confirm with the data's owner which one counts.
+- **P-G6.** Candidate grade. In the real dump, the second part of each candidate (`monstro,grau`) is the grade's position
+  in the monster's list in 19 560 of the 114 373 pairs. In the other 94 813 the number does not exist as a grade: monster 287, for
+  example, has grades 1 to 5 and its candidates are 60, 65, 70, 75 and 80, which are the levels of the grades. The reference
+  also leaves these pairs out (the grade is the position, from 1), so the output follows the reference. The
+  consequence is large: 3 124 maps are left without any candidate and have no line, out of 9 360 maps in the dump. Confirm with the
+  data's owner whether the column stores a level for these monsters; if it does, the conversion changes, and that is resolved together with
   P-G4.
-- **P-G5.** Monstros extras. A referência acrescenta monstros ao grupo por sorteio, com chance por monstro, e esses
-  monstros não estão no dump. Fica de fora.
+- **P-G5.** Extra monsters. The reference adds monsters to the group by draw, with a chance per monster, and these
+  monsters are not in the dump. Left out.
 
-**Resultado com o dump real (laboratório, fora do repositório).** Com o dump e as atualizações 05 a 09: 1594 mapas com
-linha e 19 560 candidatos escritos. Monstros: 1349 monstros e 6825 graus, como em §6.13. Os 114 373 pares do campo
-`monsters` dão 19 560 candidatos escritos e 94 813 deixados de fora (P-G6). A carga completa de monstros do servidor
-(`monstros.txt` com `grupos-mapas.txt`) passa no teste de carga com a saída real.
+**Result with the real dump (laboratory, outside the repository).** With the dump and updates 05 to 09: 1594 maps with
+a line and 19 560 candidates written. Monsters: 1349 monsters and 6825 grades, as in §6.13. The 114 373 pairs of the field
+`monsters` give 19 560 candidates written and 94 813 left out (P-G6). The complete monster load of the server
+(`monstros.txt` with `grupos-mapas.txt`) passes the load test with the real output.
 
-## 6.15 Sabedoria do monstro e formas de resistência (volta 2 do imp4)
+## 6.15 Monster wisdom and resistance forms (round 2 of imp4)
 
-**P-M4 (fechada).** A regra é a da referência: quando o grau tem resistências em forma de sete valores, a sabedoria do
-grau vale o sexto valor de resistência vezes três, e o valor que vinha da lista de características é trocado. O servidor
-já a aplica no cálculo dos atributos do grau (`FightStats::of_monster_grade`, no crate do servidor), vinda da volta de
-fichas de monstro. O importador continua escrevendo `c1..c5` e `r1..r7` como estão. O teste de
-`crates/game-server/src/monsters.rs` (ficha com características e números, e ficha sem os dois campos) confirma o valor:
-com o sexto valor igual a 6, a sabedoria dá 18, com ou sem característica.
+**P-M4 (closed).** The rule is that of the reference: when the grade has resistances in the form of seven values, the grade's
+wisdom is worth the sixth resistance value times three, and the value that came from the characteristic list is swapped. The server
+already applies it in the calculation of the grade's attributes (`FightStats::of_monster_grade`, in the server's crate), coming from the
+monster sheet round. The importer keeps writing `c1..c5` and `r1..r7` as they are. The test of
+`crates/game-server/src/monsters.rs` (sheet with characteristics and numbers, and sheet without the two fields) confirms the value:
+with the sixth value equal to 6, the wisdom gives 18, with or without characteristic.
 
-**P-M2 (fica pendente).** Campos de captura, de chefe, de arquimonstro e o tipo do monstro não entram no formato de
-`monstros.txt` (oito ou nove campos) e o servidor não os lê. Escrevê-los pede primeiro uma extensão do formato, com o
-servidor, e esta seção. Sem uso no servidor, não há o que escrever.
+**P-M2 (stays pending).** Capture, boss, archmonster fields and the monster type do not enter the format of
+`monstros.txt` (eight or nine fields) and the server does not read them. Writing them first calls for an extension of the format, with the
+server, and this section. Without use in the server, there is nothing to write.
 
-**P-M5 (fica pendente).** A forma curta de resistência (uma, duas ou três entradas) não cabe no formato de sete valores
-do servidor, e a referência dá a essas entradas um sentido próprio que o servidor ainda não modela. Os três graus
-do dump que a usam continuam fora, como em §6.10, até o dono do dado confirmar o que eles são.
+**P-M5 (stays pending).** The short resistance form (one, two or three entries) does not fit the server's seven-value
+format, and the reference gives these entries a meaning of their own that the server does not yet model. The three grades
+of the dump that use it stay out, as in §6.10, until the data's owner confirms what they are.
 
-## 6.16 Grupos pelos scripts de mapa (volta 3 do imp4)
+## 6.16 Groups from the map scripts (round 3 of imp4)
 
-Esta seção fecha **P-G4**, **P-G6** e a parte de dados de **P-G1**; §6.14 fica como histórico. **P-G2** e **P-G3** são do
-servidor e estão em `41-servidor-jogo.md`, §14b.
+This section closes **P-G4**, **P-G6** and the data part of **P-G1**; §6.14 stays as history. **P-G2** and **P-G3** belong to the
+server and are in `41-servidor-jogo.md`, §14b.
 
-**Fonte (P-G4).** Os grupos saem dos scripts de mapa carregados pelo arquivo de inicialização (`--scripts`), e não da
-tabela `maps` do dump. Cada mapa é um `MapDef(id, ...)` seguido de atribuições ao mesmo nome local, como
-`map.mobGroupsCount = 3`. O que o script não atribui vale o padrão do jogo para o mapa: **3** grupos, tamanho mínimo
-**1**, tamanho máximo **8**, nenhum candidato e nenhum grupo fixo. A tabela `maps` do dump continua no dump, mas o
-importador não a lê para grupos. Ela ainda é necessária para numerar os graus, pelos monstros (§6.10).
+**Source (P-G4).** The groups come out of the map scripts loaded by the startup file (`--scripts`), and not from the
+`maps` table of the dump. Each map is a `MapDef(id, ...)` followed by assignments to the same local name, such as
+`map.mobGroupsCount = 3`. What the script does not assign is worth the game's default for the map: **3** groups, minimum size
+**1**, maximum size **8**, no candidate and no fixed group. The `maps` table of the dump stays in the dump, but the
+importer does not read it for groups. It is still needed to number the grades, by the monsters (§6.10).
 
-**Regras que o importador segue** (o jogo faz assim):
-- **Número de grupos** (`mobGroupsCount`). Zero ou menos não cria grupo aleatório. O importador escreve o número como
-  está; o servidor decide (§11 de `41-servidor-jogo.md`).
-- **Candidatos** (`allowedMobGrades`, pares `monstro, grau`). O grau é o número que o jogo dá ao grau do monstro, que é a
-  posição do grau na lista do monstro, a partir de 1 (§6.10). Um par cujo grau não foi escrito em `monstros.txt` sai com
-  aviso e os outros ficam. A lista do script vale para todo mapa de script, com os pares repetidos (cada entrada é
-  uma chance do sorteio); um mapa de script sem a lista não tem candidato.
-- **Tamanho** (`mobGroupsMinSize`, `mobGroupsMaxSize`). Vai como está. Os scripts não têm tamanho fixo para grupo
-  aleatório: o campo `tamanhoFixo` sai `-1`.
-- **Grupo fixo** (`staticGroups`). Cada item é uma célula e uma lista de `monstro, {graus}`. Cada monstro entra com um
-  dos graus da sua lista, sorteado com a mesma chance para cada grau. Célula `-1` quer dizer casa livre sorteada
-  na carga. Um monstro sem grau escrito em `monstros.txt` sai com aviso; um grupo sem monstro sai com aviso.
+**Rules the importer follows** (the game does it this way):
+- **Number of groups** (`mobGroupsCount`). Zero or less does not create a random group. The importer writes the number
+  as it is; the server decides (§11 of `41-servidor-jogo.md`).
+- **Candidates** (`allowedMobGrades`, pairs `monstro, grau`). The grade is the number the game gives the monster's grade, which is the
+  grade's position in the monster's list, from 1 (§6.10). A pair whose grade was not written in `monstros.txt` comes out with a
+  warning and the others stay. The script's list applies to every script map, with the pairs repeated (each entry is
+  a chance of the draw); a script map without the list has no candidate.
+- **Size** (`mobGroupsMinSize`, `mobGroupsMaxSize`). It goes as it is. The scripts have no fixed size for a random group:
+  the `tamanhoFixo` field comes out `-1`.
+- **Fixed group** (`staticGroups`). Each item is a cell and a list of `monstro, {graus}`. Each monster enters with one of the
+  grades of its list, drawn with the same chance for each grade. Cell `-1` means a free cell drawn at
+  load. A monster without a grade written in `monstros.txt` comes out with a warning; a group without a monster comes out with a warning.
 
-**Formato de saída.** A linha dos grupos aleatórios continua com seis campos. Foi acrescentado um sétimo campo, opcional,
-para os grupos fixos (quem lê sem ele trata o mapa como antes):
+**Output format.** The line of the random groups keeps six fields. A seventh, optional field was added
+for the fixed groups (whoever reads without it treats the map as before):
 
 `mapa:grupos:tamanhoMin:tamanhoFixo:tamanhoMax:monstro,grau|monstro,grau[:grupos fixos]`
 
-- Grupos fixos: `celula@monstro,grau,grau|monstro,grau;celula@...`. Dentro de um grupo, cada monstro leva a lista de
-  graus (os números de saída); os grupos são separados por `;`, e cada um começa pela célula.
-- Mapa sem candidato e sem grupo fixo: sem linha, com aviso. Mapa com grupo fixo e sem candidato: linha com o sexto
-  campo vazio.
+- Fixed groups: `celula@monstro,grau,grau|monstro,grau;celula@...`. Within a group, each monster carries the list of
+  grades (the output numbers); the groups are separated by `;`, and each one starts with the cell.
+- Map without candidate and without fixed group: no line, with a warning. Map with a fixed group and no candidate: a line with the sixth
+  field empty.
 
-**Erros** (impedem a escrita de `grupos-mapas.txt`): o arquivo de inicialização não se lê; um `MapDef` sem id
-numérico; um id repetido; nenhum `MapDef` nos scripts; `mobGroupsCount`, `mobGroupsMinSize` ou `mobGroupsMaxSize` que
-não é número inteiro; `allowedMobGrades` ou `staticGroups` que não é lista; um item de grupo fixo sem célula ou sem lista
-de monstros; a tabela de monstros tem erro (sem ela não há numeração de graus).
+**Errors** (prevent the writing of `grupos-mapas.txt`): the startup file does not read; a `MapDef` without a numeric id;
+a repeated id; no `MapDef` in the scripts; `mobGroupsCount`, `mobGroupsMinSize` or `mobGroupsMaxSize` that is not an
+integer; `allowedMobGrades` or `staticGroups` that is not a list; a fixed group item without a cell or without a list
+of monsters; the monster table has an error (without it there is no grade numbering).
 
-**Leitura das pastas de scripts.** O carregamento de uma pasta (`loadPack`) passa também pelas subpastas, como o jogo.
-Antes, só os arquivos do topo entravam, e os 9 066 mapas (todos em subpastas) não eram lidos. Experiência e coleta
-saem iguais com a leitura nova (conferido com a saída anterior).
+**Reading the script folders.** The loading of a folder (`loadPack`) now also goes through the subfolders, as the game does.
+Before, only the files at the top entered, and the 9 066 maps (all in subfolders) were not read. Experience and gathering
+come out the same with the new reading (checked against the previous output).
 
-**Grau do candidato (P-G6).** O número que os scripts dão ao grau é a posição do grau na lista do monstro (a partir de
-1), a mesma numeração do jogo (ele lê o grau com `get(grau)` sobre os graus numerados de 1 em diante). Os valores
-de nível do dump (60, 65, 70...) não aparecem nos scripts. Por isso o problema de P-G6 deixa de existir para a saída:
-a conversão feita a partir do dump é substituída pela leitura dos scripts. Resultado com os scripts reais: ver abaixo.
+**Candidate grade (P-G6).** The number the scripts give the grade is the grade's position in the monster's list (from
+1), the same numbering as the game (it reads the grade with `get(grau)` over the grades numbered from 1 upward). The
+level values of the dump (60, 65, 70...) do not appear in the scripts. Therefore the problem of P-G6 ceases to exist for the output:
+the conversion made from the dump is replaced by the reading of the scripts. Result with the real scripts: see below.
 
-**Pendências desta volta**
-- **P-G1 (parte aberta).** O formato lê e escreve o grupo fixo, mas o servidor ainda não o põe no mapa (fica na
-  próxima volta do servidor). Fica de fora o tempo de reaparecimento de grupo fixo, que os scripts não trazem.
-- **P-G5 (fica pendente).** Monstros extras do mapa não estão nos scripts de mapa; continuam fora.
-- **Alinhamento (pendente, nova).** O jogo só sorteia, para grupo aleatório, monstro de alinhamento neutro, e um grupo
-  sem nenhum candidato neutro fica vazio e não aparece. `monstros.txt` não traz o alinhamento; fica pendente até ele
-  entrar no formato, com esta seção.
-- **Grupo fixo no limite de grupos (pendente, nova).** Ao conferir o limite de grupos do mapa, o jogo soma os grupos
-  fixos duas vezes. O servidor não modela isso ainda; fica para a volta de grupo fixo no servidor.
+**Pending items of this round**
+- **P-G1 (open part).** The format reads and writes the fixed group, but the server does not yet place it on the map (it stays for
+  the server's next round). The respawn time of a fixed group stays out, which the scripts do not carry.
+- **P-G5 (stays pending).** Extra monsters of the map are not in the map scripts; they stay out.
+- **Alignment (pending, new).** The game only draws, for a random group, a monster of neutral alignment, and a group
+  with no neutral candidate stays empty and does not appear. `monstros.txt` does not carry the alignment; it stays pending until it
+  enters the format, with this section.
+- **Fixed group at the group limit (pending, new).** When checking the map's group limit, the game adds the fixed
+  groups twice. The server does not model this yet; it stays for the server's fixed-group round.
 
-**Resultado com os scripts reais (laboratório, fora do repositório).** Scripts de mapa de 9 066 arquivos, com o dump
-(e as atualizações 05 a 09) para os monstros: 4 750 linhas, 136 652 candidatos e 40 grupos fixos em 25 linhas (7 campos).
-Ficam de fora 4 316 mapas sem candidato e sem grupo fixo (o script não os define). Entre as linhas: 15 mapas com
-número de grupos zero (o servidor não põe grupo neles, §11 de `41-servidor-jogo.md`); nenhuma com número negativo; todos
-os tamanhos ficam entre 1 e 8, e nenhum mínimo passa do máximo.
+**Result with the real scripts (laboratory, outside the repository).** Map scripts of 9 066 files, with the dump
+(and updates 05 to 09) for the monsters: 4 750 lines, 136 652 candidates and 40 fixed groups in 25 lines (7 fields).
+4 316 maps without candidate and without fixed group stay out (the script does not define them). Among the lines: 15 maps with
+a group number of zero (the server puts no group on them, §11 of `41-servidor-jogo.md`); none with a negative number; all
+sizes stay between 1 and 8, and no minimum passes the maximum.
 
-**Graus dos scripts (P-G6, resposta).** Os graus de `allowedMobGrades` são posições na lista do monstro, de 1 a 5, com 20
-pares de grau 7. Não há nível (60, 65...) nesses pares. Saem 24 candidatos de fora, todos do monstro 2795: o dump dá a ele
-um só grau, e os scripts pedem os graus 2 a 5. O jogo também deixa esses fora, porque a lista de candidatos descarta o
-grau que não existe para o monstro. A saída com o dump antigo (1594 mapas, 19 560 candidatos) saía de outra lista, por
-isso a diferença grande.
+**Grades from the scripts (P-G6, answer).** The grades of `allowedMobGrades` are positions in the monster's list, from 1 to 5, with 20
+pairs of grade 7. There is no level (60, 65...) in these pairs. 24 candidates come out left out, all of monster 2795: the dump gives it
+only one grade, and the scripts ask for grades 2 to 5. The game also leaves these out, because the candidate list discards the
+grade that does not exist for the monster. The output with the old dump (1594 maps, 19 560 candidates) came from another list, which is
+why the difference is large.
 
-## 6.17 Ações das respostas de diálogo (volta 1 do dlg)
+## 6.17 Dialogue response actions (round 1 of dlg)
 
-Estende a linha `R` do arquivo `dialogos` (lista acima, em "dialogos"), sem mudar as linhas que já existem. Continuam válidas `R<resposta>:P<pergunta>`,
-`R<resposta>:F` e `R<resposta>:X`. A linha `R` tem `<resposta>:<ação>`; a ação é uma destas:
+Extends the `R` line of the `dialogos` file (the list above, in "dialogos"), without changing the lines that already exist. `R<resposta>:P<pergunta>`,
+`R<resposta>:F` and `R<resposta>:X` stay valid. The `R` line has `<resposta>:<ação>`; the action is one of these:
 
-| Ação | Formato | Campos opcionais | Efeito |
+| Action | Format | Optional fields | Effect |
 |---|---|---|---|
-| mostrar pergunta | `P<pergunta>` | não | mostra a pergunta |
-| fechar | `F` | não | fecha |
-| ação complexa | `X` | não | fecha (ainda não feita) |
-| aprender ofício | `J<ofício>[,<sucesso>[,<falha>]]` | `sucesso` e `falha` são números de pergunta | §16 de `45-coleta.md` |
-| itens | `G<item>,<quantidade>` | não | dá (acima de zero) ou tira (abaixo de zero) |
-| kamas | `K<quantia>` | não | soma; negativo tira |
-| teleporte | `T<mapa>,<célula>` | não | pendente: fecha como `X` |
-| começar missão | `M<missão>` | não | começa na primeira etapa (`Im054;<missão>`) e fecha (spec 41 §26) |
-| avançar missão | `A<missão>` | não | passa para a etapa seguinte quando os objetivos da atual estão feitos; fecha, sem `Im` (spec 41 §26) |
-| alinhamento | `Y<lado>[,<trocar>]` | `trocar` é `1` para trocar de lado | o personagem neutro entra no lado `1`, `2` ou `3`; com `trocar` `1` também quem já tem lado; manda `ZC` e a ficha; fecha (spec 41 §28) |
+| show question | `P<pergunta>` | no | shows the question |
+| close | `F` | no | closes |
+| complex action | `X` | no | closes (not yet done) |
+| learn profession | `J<ofício>[,<sucesso>[,<falha>]]` | `sucesso` and `falha` are question numbers | §16 of `45-coleta.md` |
+| items | `G<item>,<quantidade>` | no | gives (above zero) or takes (below zero) |
+| kamas | `K<quantia>` | no | adds; negative takes |
+| teleport | `T<mapa>,<célula>` | no | pending: closes as `X` |
+| start mission | `M<missão>` | no | starts at the first step (`Im054;<missão>`) and closes (spec 41 §26) |
+| advance mission | `A<missão>` | no | moves to the next step when the objectives of the current one are done; closes, without `Im` (spec 41 §26) |
+| alignment | `Y<lado>[,<trocar>]` | `trocar` is `1` to switch sides | the neutral character enters side `1`, `2` or `3`; with `trocar` `1` also whoever already has a side; sends `ZC` and the sheet; closes (spec 41 §28) |
 
-Exemplos (números inventados): `R9201:J2` aprende o ofício 2 e fecha; `R9202:J14,9209,9210` aprende o 14 e mostra a
-pergunta 9209, ou mostra 9210 se o nível não basta; `R9203:G9101,3` dá 3 do item 9101; `R9204:G9101,-2` tira 2;
-`R9205:K-50` tira 50 kamas; `R9206:M1` começa a missão 1; `R9207:A1` avança a missão 1 para a etapa seguinte; `R9208:Y1` põe um personagem neutro no lado 1.
+Examples (invented numbers): `R9201:J2` learns profession 2 and closes; `R9202:J14,9209,9210` learns 14 and shows
+question 9209, or shows 9210 if the level is not enough; `R9203:G9101,3` gives 3 of item 9101; `R9204:G9101,-2` takes 2;
+`R9205:K-50` takes 50 kamas; `R9206:M1` starts mission 1; `R9207:A1` advances mission 1 to the next step; `R9208:Y1` puts a neutral character on side 1.
 
-Regras de leitura:
+Reading rules:
 
-- Um número de quantidade, de quantia ou de missão que não lê, ou uma quantidade igual a zero, recusa a linha com o número dela.
-- Uma ação `J`, `G` ou `K` sem campos obrigatórios recusa a linha.
-- Uma linha `R` com ação que não está na tabela acima é recusada com o número, como as outras linhas que não entende.
-- O gerador deve escrever `X` para as respostas que fazem banco, loja ou outra ação não listada.
-- Mapeamento do gerador (da ação de origem da resposta, com o primeiro campo antes de `;`): dar objeto `id,quantidade` vira `G<id>,<quantidade>`; kamas vira `K<quantia>`; aprender ofício vira `J<ofício>`; começar missão vira `M<missão>`; avançar etapa de missão (`missão;etapa`) vira `A<missão>`. Quantidade ou quantia zero, ou que não lê, e qualquer outro tipo (teleporte, masmorra, loja, banco...) ficam `X`. Quando a resposta tem mais de uma ação de origem, o gerador junta as que entende com `+`, na ordem da origem, com a pergunta (`P`) por último. Pacote real: 363 respostas `X` antes, 301 depois.
-- **Várias ações numa resposta.** `R<resposta>:<ação>+<ação>...`: cada parte é uma das ações da tabela e uma parte vazia ou que não lê recusa a linha. O servidor roda `G`, `K`, `J` (sem pergunta de sucesso ou de falha), `M` e `A` na ordem, com os avisos de cada uma indo antes da resposta; a última parte decide como o diálogo segue (`P` mostra a pergunta, as outras fecham como sempre). Exemplo (números inventados): `R9210:M1+P9211` começa a missão 1 e mostra a pergunta 9211. Partes que não são `G`, `K`, `J`, `M` ou `A` fora da última posição são ignoradas. Do que o gerador não entende (teleporte, masmorra...), sai só o que sobra; se nada sobra, vale `X`.
-- **Pergunta alcançada só pelo `ifFalse`.** O gerador segue o `ifFalse` das perguntas com condição e escreve a linha `Q` delas (as de 3653, 3654, 3660 a 3664 e 3707 a 3709 do pacote real faltavam por isso). A linha `Q` leva `:<ifFalse>:<condição>` quando a pergunta tem condição e `ifFalse`. A condição sai já normalizada para a forma que o servidor lê: `=` vira `==`, `!` vira `!=`, `~` vira `==`, `&` vira `&&` e `|` vira `||` (o que já tem dois caracteres fica); `QE!182` sai `QE!=182` e `QEt=745` sai `QEt==745`. O servidor lê `==`, `!=`, `&&` e `||` (e ainda `&`, `|`) e `QEt==<etapa>` vale quando o personagem está nessa etapa de uma missão em andamento (`QEt!=` nunca vale). Tipo de condição que o servidor não conhece (`NPC`, `Ce`) fica como está e a condição não vale. Pacote real: 1 035 linhas `Q`, 885 `R`, 296 `X`; 41 linhas `Q` com condição, 3 delas com tipo desconhecido.
+- A quantity, quantia or mission number that does not read, or a quantity equal to zero, refuses the line with its number.
+- An action `J`, `G` or `K` without the mandatory fields refuses the line.
+- An `R` line with an action that is not in the table above is refused with the number, like the other lines it does not understand.
+- The generator must write `X` for the responses that do a bank, shop or other action not listed.
+- Generator mapping (from the response's source action, with the first field before `;`): giving an object `id,quantidade` becomes `G<id>,<quantidade>`; kamas becomes `K<quantia>`; learning a profession becomes `J<ofício>`; starting a mission becomes `M<missão>`; advancing a mission step (`missão;etapa`) becomes `A<missão>`. A quantity or quantia of zero, or one that does not read, and any other type (teleport, dungeon, shop, bank...) stay `X`. When the response has more than one source action, the generator joins those it understands with `+`, in the source order, with the question (`P`) last. Real package: 363 `X` responses before, 301 after.
+- **Several actions in one response.** `R<resposta>:<ação>+<ação>...`: each part is one of the actions of the table, and an empty part or one that does not read refuses the line. The server runs `G`, `K`, `J` (without success or failure question), `M` and `A` in order, with each one's warnings going before the response; the last part decides how the dialogue goes on (`P` shows the question, the others close as always). Example (invented numbers): `R9210:M1+P9211` starts mission 1 and shows question 9211. Parts that are not `G`, `K`, `J`, `M` or `A` outside the last position are ignored. What the generator does not understand (teleport, dungeon...) leaves only what remains; if nothing remains, `X` applies.
+- **Question reached only by `ifFalse`.** The generator follows the `ifFalse` of the questions with a condition and writes their `Q` line (those of 3653, 3654, 3660 to 3664 and 3707 to 3709 of the real package were missing for that reason). The `Q` line takes `:<ifFalse>:<condição>` when the question has a condition and `ifFalse`. The condition comes out already normalized to the form the server reads: `=` becomes `==`, `!` becomes `!=`, `~` becomes `==`, `&` becomes `&&` and `|` becomes `||` (what already has two characters stays); `QE!182` comes out `QE!=182` and `QEt=745` comes out `QEt==745`. The server reads `==`, `!=`, `&&` and `||` (and still `&`, `|`) and `QEt==<etapa>` holds when the character is on that step of a mission in progress (`QEt!=` never holds). A condition type that the server does not know (`NPC`, `Ce`) stays as it is and the condition does not hold. Real package: 1 035 `Q` lines, 885 `R`, 296 `X`; 41 `Q` lines with a condition, 3 of them with an unknown type.
 
-## 6.18 Alinhamento do monstro (volta 1 do grp2)
+## 6.18 Monster alignment (round 1 of grp2)
 
-Fonte: a coluna `align` da tabela `monsters` do dump, que é do monstro. O importador escreve o mesmo valor em cada um dos
-graus do monstro. Pelo jogo, `-1` é o alinhamento neutro; os outros valores (`1`, `2`, `3`, e o que
-mais o dump trouxer) saem como estão, sem interpretação. Valor que não é número inteiro faz o
-monstro sair com erro, como já acontece com a IA ou com as cores (§6.10).
+Source: the `align` column of the `monsters` table of the dump, which belongs to the monster. The importer writes the same value in each
+of the monster's grades. By the game, `-1` is the neutral alignment; the other values (`1`, `2`, `3`, and whatever
+else the dump brings) come out as they are, without interpretation. A value that is not an integer makes the
+monster come out with an error, as already happens with the AI or with the colors (§6.10).
 
-**Formato de `monstros.txt`.** Entra um décimo campo, opcional, depois da IA:
+**Format of `monstros.txt`.** A tenth, optional field enters, after the AI:
 
 `monstro:grau:figura:tamanho:cor1:cor2:cor3:nível:ia:alinhamento`
 
-- Linha com oito campos (sem IA) ou nove (com IA, sem alinhamento) continua sendo lida. O alinhamento que falta é `-1`
-  (neutro), que é o valor que o jogo usa para os monstros de grupo aleatório.
-- O importador escreve sempre os dez campos.
+- A line with eight fields (no AI) or nine (with AI, without alignment) continues to be read. The missing alignment is `-1`
+  (neutral), which is the value the game uses for the monsters of a random group.
+- The importer always writes all ten fields.
 
-**Regra do jogo para grupo aleatório (o servidor segue).**
-- O sorteio de um grupo aleatório tira só entre os candidatos de alinhamento neutro (`-1`), com a mesma chance para cada
-  um deles.
-- Um mapa sem nenhum candidato neutro não recebe grupo aleatório: o jogo não cria grupo vazio, e o mapa fica como um
-  mapa sem candidato (sem grupo aleatório; os grupos fixos, quando houver, não dependem disso).
-- O alinhamento não muda o tamanho do grupo nem a conta de grupos do mapa. Só filtra quem pode ser sorteado.
+**Game rule for a random group (the server follows it).**
+- The draw of a random group takes only among the candidates of neutral alignment (`-1`), with the same chance for
+  each one of them.
+- A map with no neutral candidate does not receive a random group: the game does not create an empty group, and the map stays as a
+  map without candidate (no random group; the fixed groups, when there are any, do not depend on this).
+- The alignment does not change the size of the group nor the count of groups of the map. It only filters who can be drawn.
 
-**Grupo fixo.** O jogo não filtra os monstros de grupo fixo por alinhamento: cada monstro sai da própria lista de graus.
-O alinhamento vale só para o sorteio aleatório.
+**Fixed group.** The game does not filter the monsters of a fixed group by alignment: each monster comes out of its own list of grades.
+The alignment applies only to the random draw.
 
-**Pendências desta volta**
-- **P-A1 (feito em 18/12).** Depois dos grupos neutros o servidor cria um grupo de guarda bontariano e um brakmariano, dos candidatos de alinhamento 1 e 2 do mapa, cada um só abaixo do limite de grupos (o fixo conta dobrado); ids depois dos fixos (`monsters::guard_alignments`). Como o neutro enche o limite, a guarda só aparece em mapa sem candidato neutro. Texto antigo:  O jogo também cria grupos de guarda bontariano e brakmariano (um grupo de cada, tirado dos
-  candidatos de alinhamento 1 e 2 do mapa), além dos grupos neutros. O servidor ainda não cria esses grupos: o formato
-  não diz quais mapas têm guarda, e a guarda também passa pelo limite de grupos do mapa, que só fica
-  completo com o grupo fixo (§6.19). Fica para depois.
-- **P-A2 (pendente).** O jogo troca o alinhamento do grupo pelo do monstro sorteado (no sorteio aleatório, o neutro
-  sempre é o do grupo, então não há efeito hoje). Sem efeito enquanto só o neutro é sorteado.
-- **P-A3 (pendente).** Valor de alinhamento fora do conjunto que o jogo conhece (por exemplo `0`) não tem regra
-  registrada aqui. Ele é guardado e não sorteia em grupo aleatório, porque só `-1` sorteia.
+**Pending items of this round**
+- **P-A1 (done on 18/12).** After the neutral groups the server creates a Bontarian guard group and a Brakmarian one, from the candidates of alignment 1 and 2 of the map, each one only below the group limit (the fixed one counts double); ids after the fixed ones (`monsters::guard_alignments`). As the neutral fills the limit, the guard only appears on a map with no neutral candidate. Old text:
+  The game also creates Bontarian and Brakmarian guard groups (one group each, drawn from the
+  candidates of alignment 1 and 2 of the map), in addition to the neutral groups. The server does not yet create these groups: the format
+  does not say which maps have a guard, and the guard also passes through the group limit of the map, which is only complete with the fixed group (§6.19). It stays for later.
+- **P-A2 (pending).** The game changes the group's alignment to that of the drawn monster
+  (in the random draw, the neutral one is always the group's, so there is no effect today). No effect while only the neutral is drawn.
+- **P-A3 (pending).** An alignment value outside the set the game knows (for example `0`) has no rule recorded here.
+  It is kept and does not draw in a random group, because only `-1` draws.
 
-## 6.19 Grupos fixos no mapa e tempo de volta (volta 2 do grp2)
+## 6.19 Fixed groups on the map and respawn time (round 2 of grp2)
 
-Esta seção fecha **P-G1** (a parte de dados e a de formato). A colocação no mapa está em `41-servidor-jogo.md` §17.
+This section closes **P-G1** (the data and format part). The placement on the map is in `41-servidor-jogo.md` §17.
 
-**Fonte do tempo.** Um grupo fixo volta depois de vencido, em outra composição, quando passa o seu tempo de reaparecimento.
-O tempo vem da tabela `mobgroups_fix` do dump, coluna `Timer` (em milissegundos), pelo par (mapa, célula). Os scripts de
-mapa não trazem tempo. Quando o dump não tem linha para o par, o importador usa **30 000 ms**, que é o valor padrão da
-coluna `Timer` no esquema do jogo. Essa é a única fonte de tempo padrão que o jogo traz; ver P-G1c.
-- Tabela `mobgroups_fix` ausente no dump: aviso, e todo grupo fixo sai com 30 000 ms.
-- Coluna `mapid`, `cellid` ou `Timer` ausente, valor que não é número inteiro, ou `Timer` negativo: erro, e
-  `grupos-mapas.txt` não é escrito. A chave é (mapa, célula); a tabela tem a chave primária dela, então não há par repetido.
+**Source of the time.** A fixed group returns after being defeated, in another composition, when its respawn time passes.
+The time comes from the `mobgroups_fix` table of the dump, column `Timer` (in milliseconds), by the pair (map, cell). The map scripts
+do not carry time. When the dump has no line for the pair, the importer uses **30 000 ms**, which is the default value of the
+`Timer` column in the game's schema. That is the only default time source that the game carries; see P-G1c.
+- `mobgroups_fix` table absent from the dump: a warning, and every fixed group comes out with 30 000 ms.
+- Column `mapid`, `cellid` or `Timer` absent, a value that is not an integer, or a negative `Timer`: an error, and
+  `grupos-mapas.txt` is not written. The key is (map, cell); the table has its own primary key, so there is no repeated pair.
 
-**Formato.** O sétimo campo de `grupos-mapas.txt` ganha o tempo em cada item, depois da lista de monstros:
+**Format.** The seventh field of `grupos-mapas.txt` gains the time in each item, after the list of monsters:
 
 `mapa:grupos:tamanhoMin:tamanhoFixo:tamanhoMax:monstro,grau|monstro,grau:celula@monstro,grau,grau|monstro,grau!tempo;celula@...`
 
-- `!tempo` é o tempo do grupo em milissegundos, sempre escrito pelo importador.
-- Linha antiga, sem `!tempo`, continua lida: o servidor usa 30 000 ms.
-- Célula `-1` continua querendo dizer casa livre sorteada na colocação. Para ela não há linha em `mobgroups_fix` (o par
-  não existe), então sai com o padrão.
-- As regras de candidato, de grau e de monstro sem grau (§6.16) não mudam.
+- `!tempo` is the group's time in milliseconds, always written by the importer.
+- An old line, without `!tempo`, continues to be read: the server uses 30 000 ms.
+- Cell `-1` still means a free cell drawn at placement. For it there is no line in `mobgroups_fix` (the pair
+  does not exist), so it comes out with the default.
+- The rules of candidate, grade and monster without grade (§6.16) do not change.
 
-**Regras que o servidor segue.**
-- **Limite de grupos.** O jogo soma os grupos fixos duas vezes ao conferir o limite do mapa: uma vez na lista de grupos
-  e outra na lista de grupos fixos. Com `F` grupos fixos colocados e `N` o número de grupos do mapa: se `2F` é pelo menos
-  `N`, o mapa não recebe grupo aleatório; senão, recebe `N` grupos aleatórios (até 50, como antes), sem conferir o limite de
-  novo. O total do mapa é o número de aleatórios mais `F`.
-- **Ordem.** O jogo põe os grupos fixos no carregamento, antes dos aleatórios. O servidor os sorteia primeiro, com as
-  células dadas ou sorteadas, e os aleatórios usam as casas que sobram.
-- **Grau de cada monstro.** Cada monstro sai com um dos graus da sua lista, cada um com a mesma chance.
-- **Orientação.** O grupo fixo recebe orientação ímpar (1, 3, 5 ou 7), sorteada; o mapa 11095 usa 3, como no jogo.
-- **Volta.** Vencido um grupo fixo, ele volta depois do tempo em outra composição (os graus são sorteados de novo), como o
-  jogo faz ao respawnar. Um grupo que não ficou com monstro não é colocado e não conta no limite.
+**Rules the server follows.**
+- **Group limit.** The game adds the fixed groups twice when checking the map's limit: once in the group list
+  and again in the fixed group list. With `F` fixed groups placed and `N` the number of groups of the map: if `2F` is at least
+  `N`, the map does not receive a random group; otherwise, it receives `N` random groups (up to 50, as before), without checking the limit
+  again. The total of the map is the number of random ones plus `F`.
+- **Order.** The game places the fixed groups at loading, before the random ones. The server draws them first, with the
+  cells given or drawn, and the random ones use the cells that remain.
+- **Grade of each monster.** Each monster comes out with one of the grades of its list, each one with the same chance.
+- **Orientation.** The fixed group receives an odd orientation (1, 3, 5 or 7), drawn; map 11095 uses 3, as in the game.
+- **Return.** Once a fixed group is defeated, it returns after the time in another composition (the grades are drawn again), as the
+  game does when respawning. A group that did not keep a monster is not placed and does not count toward the limit.
 
-**Pendências desta volta**
-- **P-G1 (fechada).** Dados (tempo do dump, padrão de 30 000 ms) e formato (`!tempo`) estão aqui; a colocação e o limite
-  estão em `41-servidor-jogo.md` §17.
-- **P-G1b (pendente).** No jogo, o tempo de um grupo fixo de célula sorteada (`-1`) é procurado pela célula sorteada, que
-  não tem linha em `mobgroups_fix`. Pelo que o código do jogo faz, esse grupo não volta nunca. Aqui ele volta com o padrão
-  de 30 000 ms, porque o dono pediu o padrão do jogo quando o dado não traz o tempo. Confirmar com o dono.
-- **P-G1c (pendente).** O mesmo vale para um grupo de célula dada sem linha em `mobgroups_fix` (o caso dos scripts que não
-  têm par no dump): o jogo não acha tempo e não traz o grupo de volta. Aqui ele volta com 30 000 ms. Confirmar com o dono
-  se o padrão vale, ou se o grupo deve ficar vencido.
-- **P-G7 (pendente, do servidor).** A orientação dos grupos aleatórios hoje sorteia de 0 a 7; o jogo dá só ímpar. Os
-  grupos fixos já seguem o jogo; os aleatórios ficam para volta própria, para não mudar a saída de hoje sem teste.
-- **Casas distintas (regra do servidor, §4i).** O servidor não deixa dois grupos na mesma casa. O jogo não confere isso
-  na colocação; fica como regra nossa até o dono decidir.
-- **Alinhamento e guardas (P-A1, §6.18).** Os grupos de guarda bontariano e brakmariano continuam fora.
+**Pending items of this round**
+- **P-G1 (closed).** Data (time from the dump, default of 30 000 ms) and format (`!tempo`) are here; the placement and the limit
+  are in `41-servidor-jogo.md` §17.
+- **P-G1b (pending).** In the game, the time of a fixed group of a drawn cell (`-1`) is looked up by the drawn cell, which
+  has no line in `mobgroups_fix`. By what the game's code does, that group never returns. Here it returns with the default
+  of 30 000 ms, because the owner asked for the game's default when the data does not carry the time. Confirm with the owner.
+- **P-G1c (pending).** The same holds for a group of a given cell without a line in `mobgroups_fix` (the case of the scripts that do not
+  have a pair in the dump): the game finds no time and does not bring the group back. Here it returns with 30 000 ms. Confirm
+  with the owner whether the default applies, or whether the group should stay defeated.
+- **P-G7 (pending, of the server).** The orientation of random groups today draws from 0 to 7; the game gives only odd. The
+  fixed groups already follow the game; the random ones stay for their own round, so as not to change today's output without a test.
+- **Distinct cells (server rule, §4i).** The server does not allow two groups on the same cell. The game does not check this
+  at placement; it stays as our rule until the owner decides.
+- **Alignment and guards (P-A1, §6.18).** The Bontarian and Brakmarian guard groups stay out.
 
-## 6.20 Grupos fixos com casa real (`grupos-fixos.txt`, volta T081)
+## 6.20 Fixed groups with a real cell (`grupos-fixos.txt`, round T081)
 
-A tabela `mobgroups_fix` do dump traz os grupos fixos das salas de masmorra (por exemplo 10360 a 10363, spec 50 §3), com a
-casa, a composição e o tempo de volta; o servidor de referência não lê essa tabela. O que ele põe nos mapas é o
-`staticGroups` dos scripts de mapa e das masmorras (T165): o gerador das tabelas do servidor (`gerar_tabelas_servidor.py`,
-fora do repositório) soma esses grupos aos da tabela, e o do script vale mais que o da tabela na mesma (mapa, casa), com os
-graus escritos no script (o tempo de volta é o da tabela, ou 30000 se a casa não estava nela). O gerador também dá os
-candidatos de `allowedMobGrades` ao mapa que a coluna de monstros do dump deixou sem nenhum (71 mapas). O arquivo é à parte,
-**opcional**: sem ele o servidor se comporta como antes.
+The `mobgroups_fix` table of the dump carries the fixed groups of the dungeon rooms (for example 10360 to 10363, spec 50 §3), with the
+cell, the composition and the return time; the reference server does not read this table. What it places on the maps is the
+`staticGroups` of the map scripts and of the dungeons (T165): the server tables generator (`gerar_tabelas_servidor.py`,
+outside the repository) adds these groups to those of the table, and the script's one is worth more than the table's one on the same (map, cell), with the
+grades written in the script (the return time is that of the table, or 30000 if the cell was not in it). The generator also gives the
+candidates of `allowedMobGrades` to the map that the dump's monster column left with none (71 maps). The file is separate,
+**optional**: without it the server behaves as before.
 
-**Formato.** Uma linha por (mapa, casa), só números: `mapa:casa:monstro,grau,grau|monstro,grau:tempo`.
-- `casa` é a casa real do grupo (nunca `-1`); `tempo` é o tempo de volta em milissegundos (coluna `Timer` do dump).
-- A coluna de composição do dump é `monstro,nivelMin,nivelMax` por monstro. O gerador troca cada monstro pelos graus dele
-  cujo nível (`monstros.txt`) cai na faixa. Monstro sem grau na faixa fica de fora; grupo sem monstro, também.
-- Todo `monstro,grau` precisa ter linha em `monstros.txt` (mesma verificação do §6.19).
-- Resultado com o dump atual: 386 grupos. Salas 10360 a 10363 (a 10364 é o tesouro e não tem grupo):
+**Format.** One line per (map, cell), numbers only: `mapa:casa:monstro,grau,grau|monstro,grau:tempo`.
+- `casa` is the group's real cell (never `-1`); `tempo` is the return time in milliseconds (`Timer` column of the dump).
+- The composition column of the dump is `monstro,nivelMin,nivelMax` per monster. The generator swaps each monster for its grades
+  whose level (`monstros.txt`) falls in the range. A monster with no grade in the range stays out; a group with no monster, too.
+- Every `monstro,grau` must have a line in `monstros.txt` (same check as §6.19).
+- Result with the current dump: 386 groups. Rooms 10360 to 10363 (10364 is the treasure and has no group):
 
 ```
 10360:238:978,1|982,1,2,3|975,1,2|974,1,2,3:30000
@@ -1060,178 +1060,178 @@ candidatos de `allowedMobGrades` ao mapa que a coluna de monstros do dump deixou
 10363:213:971,1,2|996,1|1001,1,2,3,4,5|983,1|978,1|981,1|980,1,2:30000
 ```
 
-**O servidor** (`Table::with_fixed_groups`) lê as linhas depois de `grupos-mapas.txt` e põe cada grupo entre os grupos
-fixos do mapa, na casa dada e com o tempo dado. Mapa sem linha em `grupos-mapas.txt` ganha uma só com os grupos fixos
-(zero grupos aleatórios, sem candidatos). Grupo já existente na mesma casa do mesmo mapa é trocado pelo do arquivo. Linha
-que não lê é recusada com o número dela (`grupos-fixos line N`). A volta segue §6.19 e `41-servidor-jogo.md` §21.
+**The server** (`Table::with_fixed_groups`) reads the lines after `grupos-mapas.txt` and puts each group among the
+fixed groups of the map, on the given cell and with the given time. A map without a line in `grupos-mapas.txt` gets one with only the fixed groups
+(zero random groups, no candidates). An existing group on the same cell of the same map is replaced by the file's. A line
+that does not read is refused with its number (`grupos-fixos line N`). The round follows §6.19 and `41-servidor-jogo.md` §21.
 
-## 6.21 Custos de capital por classe (`custos-capital.txt`, volta T089)
+## 6.21 Capital costs per class (`custos-capital.txt`, round T089)
 
-Cada classe tem, para cada atributo base, faixas do valor base atual do atributo; cada faixa diz quantos pontos de
-capital um gasto custa e quantos pontos de atributo ele dá. O gerador das tabelas do servidor
-(`gerar_custos_capital.py`, fora do repositório) lê a tabela de classes do cliente (campos `b10` a `b15`) e escreve este
-arquivo **opcional**, na pasta das tabelas de monstros (`--monsters`). Sem ele só a vitalidade sobe, como antes.
+Each class has, for each base attribute, bands of the attribute's current base value; each band says how many
+capital points a spend costs and how many attribute points it gives. The server tables generator
+(`gerar_custos_capital.py`, outside the repository) reads the client's class table (fields `b10` to `b15`) and writes this
+**optional** file, in the folder of the monster tables (`--monsters`). Without it only vitality rises, as before.
 
-**Formato.** Uma linha por classe e atributo: `classe:atributo:limiar,custo,ganho;limiar,custo,ganho`.
-- `atributo` é o número do `AB`: 10 força, 11 vitalidade, 12 sabedoria, 13 sorte, 14 agilidade, 15 inteligência.
-- `limiar` é o valor base a partir do qual a faixa vale (a primeira começa em 0, os limiares sobem); `custo` e `ganho`
-  são inteiros maiores que zero. O cliente escreve só `[limiar, custo]` quando o ganho é 1.
-- Linha com outra forma, classe e atributo repetidos ou limiares que não sobem: o arquivo é recusado com o número da linha.
+**Format.** One line per class and attribute: `classe:atributo:limiar,custo,ganho;limiar,custo,ganho`.
+- `atributo` is the number of `AB`: 10 strength, 11 vitality, 12 wisdom, 13 luck, 14 agility, 15 intelligence.
+- `limiar` is the base value from which the band is worth (the first starts at 0, the thresholds rise); `custo` and `ganho`
+  are integers greater than zero. The client writes only `[limiar, custo]` when the gain is 1.
+- A line with another form, a repeated class and attribute, or thresholds that do not rise: the file is refused with the line number.
 
-Exemplo, inteligência da classe 8 (custo 1 até 19 pontos, 2 de 20 a 39, 3 de 40 a 59, 4 de 60 a 79, 5 de 80 em diante):
+Example, intelligence of class 8 (cost 1 up to 19 points, 2 from 20 to 39, 3 from 40 to 59, 4 from 60 to 79, 5 from 80 onward):
 
 ```
 8:15:0,1,1;20,2,1;40,3,1;60,4,1;80,5,1
 ```
 
-A única faixa com ganho maior que 1 é a vitalidade da classe 11 (`11:11:0,1,2`: um ponto de capital dá dois de vitalidade).
+The only band with a gain greater than 1 is the vitality of class 11 (`11:11:0,1,2`: one capital point gives two vitality).
 
-**O servidor** (`BoostCosts`) trata `AB<atributo>` de força, sabedoria, sorte, agilidade e inteligência: acha a faixa do
-valor base atual do atributo (a última com limiar menor ou igual a ele), recusa sem resposta se o capital for menor que o
-custo (ou se a classe e o atributo não tiverem linha, ou em luta), e senão gasta o custo, soma o ganho ao valor base e
-responde a ficha (`As`) com a parte base do atributo. O valor base é guardado no registro do personagem no banco (versão
-6 do registro: seis números na ordem dos grupos da ficha `As`, com a vitalidade comprada na casa 1; um registro antigo carrega com
-zeros); a linha de texto do personagem não o guarda. A vitalidade segue a regra de sempre (um ponto por um, fora a classe 11)
-e não lê o arquivo. Os pontos de característica e de magia **ainda não gastos** são guardados no registro (versão 7: dois números a mais, `capital` e `spell_points`; um registro mais antigo carrega com zeros), de modo que sair do jogo com pontos sobrando não os perde (T229). No começo da luta, o valor base de força, sabedoria, sorte, agilidade e inteligência soma-se ao que os
-objetos vestidos dão (`FightStats` do herói), então a inteligência comprada aumenta o dano de fogo pela fórmula de sempre.
+**The server** (`BoostCosts`) handles `AB<atributo>` of strength, wisdom, luck, agility and intelligence: it finds the band of the
+attribute's current base value (the last one with a threshold less than or equal to it), refuses without response if the capital is less than the
+cost (or if the class and the attribute have no line, or in a fight), and otherwise spends the cost, adds the gain to the base value and
+answers the sheet (`As`) with the base part of the attribute. The base value is kept in the character's record in the bank (version
+6 of the record: six numbers in the order of the groups of the `As` sheet, with the bought vitality in slot 1; an old record loads with
+zeros); the character's text line does not keep it. Vitality follows the usual rule (one point per one, except class 11)
+and does not read the file. The characteristic and spell points **not yet spent** are kept in the record (version 7: two more numbers, `capital` and `spell_points`; an older record loads with zeros), so that leaving the game with points left over does not lose them (T229).
+At the start of the fight, the base value of strength, wisdom, luck, agility and intelligence adds to what the worn objects give (the hero's `FightStats`), so the bought intelligence raises fire damage by the usual formula.
 
-## 10. Receitas de ofício (volta craft)
+## 10. Profession recipes (craft round)
 
-A criação de objetos (spec 45, §18) lê as receitas de um arquivo de texto. O importador o escreve a partir das tabelas
-do jogo; o servidor o lê. Nenhum dado real entra no repositório: a amostra é sintética.
+The creation of objects (spec 45, §18) reads the recipes from a text file. The importer writes it from the game's tables;
+the server reads it. No real data enters the repository: the sample is synthetic.
 
-### 10.1 Arquivo `receitas.txt`
+### 10.1 File `receitas.txt`
 
-- Fica na mesma pasta dos textos de coleta (`--gather`, §8). Sem o arquivo, a oficina não cria nada, e o servidor
-  sobe mesmo assim.
-- Uma linha por (ofício, habilidade, objeto criado):
+- It stays in the same folder as the gathering texts (`--gather`, §8). Without the file, the workshop creates nothing, and the server
+  starts anyway.
+- One line per (profession, skill, created object):
   `ofício:habilidade:objeto:modelo*quantidade;modelo*quantidade`
-- Campos separados por `:`; ingredientes separados por `;`, com `*` entre modelo e quantidade. Sem comentário, sem
-  espaço, sem linha em branco no meio.
-- A ordem das linhas vale: a criação usa a primeira receita da habilidade que bate com os ingredientes (spec 45, §18.2).
-  O importador grava na ordem da lista do ofício e, dentro dela, na ordem da habilidade.
-- Um modelo aparece uma vez por receita. Quantidade 1 ou mais.
-- Erro de forma (campo a menos, número que não é número, quantidade zero, modelo repetido na mesma receita): o servidor
-  recusa o arquivo inteiro e sai com erro, como a coleta.
+- Fields separated by `:`; ingredients separated by `;`, with `*` between model and quantity. No comment, no
+  space, no blank line in the middle.
+- The order of the lines matters: the creation uses the first recipe of the skill that matches the ingredients (spec 45, §18.2).
+  The importer writes in the order of the profession's list and, within it, in the order of the skill.
+- A model appears once per recipe. Quantity 1 or more.
+- Format error (one field fewer, a number that is not a number, zero quantity, model repeated in the same recipe): the server
+  refuses the whole file and exits with an error, as the gathering does.
 
-Amostra (sintética, sem dado real):
+Sample (synthetic, no real data):
 
 ```
 2:101:9001:9101*1;9102*2
 2:101:9003:9101*3
 ```
 
-### 10.2 Entrada do importador
+### 10.2 Importer input
 
-- Comando: `--only recipes` com um `--dump` (sem `--scripts`). A tabela `jobs_data` (colunas `id` e `crafts`) e a
-  tabela `crafts` (colunas `id` e `craft`) precisam estar no dump. Sem alguma das duas: erro, nada é escrito.
-- A coluna `crafts` de `jobs_data` tem os segmentos `habilidade;objeto,objeto,...` separados por `|`. Dá a lista de
-  objetos de cada habilidade, na ordem.
-- A coluna `craft` de `crafts` tem `modelo*quantidade` separados por `;`, por objeto criado.
-- **Bancadas** (`bancadas-oficios.txt`, escrito por `--only gathering` junto com a coleta): uma linha por gráfico de
-  objeto de oficina, `gráfico:objeto:perícia,perícia,...`, lida dos objetos de ferramenta de ofício e da tabela de
-  gráficos. O servidor, havendo o arquivo, só abre a oficina se o gráfico da célula oferece a perícia; sem o arquivo,
-  qualquer célula interativa serve.
+- Command: `--only recipes` with a `--dump` (without `--scripts`). The table `jobs_data` (columns `id` and `crafts`) and the
+  table `crafts` (columns `id` and `craft`) must be in the dump. Without either of them: an error, nothing is written.
+- The `crafts` column of `jobs_data` has the segments `habilidade;objeto,objeto,...` separated by `|`. It gives the list of
+  objects of each skill, in order.
+- The `craft` column of `crafts` has `modelo*quantidade` separated by `;`, per created object.
+- **Workbenches** (`bancadas-oficios.txt`, written by `--only gathering` together with the gathering): one line per graphic of
+  workshop object, `gráfico:objeto:perícia,perícia,...`, read from the profession tool objects and the graphics
+  table. The server, when the file is there, only opens the workshop if the cell's graphic offers the skill; without the file,
+  any interactive cell serves.
 
-### 10.3 Regras de leitura
+### 10.3 Reading rules
 
-- Segmento de habilidade ilegível: aviso, e o segmento é pulado. A mesma regra vale para um número ilegível dentro da
-  lista.
-- Objeto da lista sem receita em `crafts`: aviso, e a linha não é escrita (o jogo também não cria esse objeto).
-- Receita ilegível, com quantidade zero ou com modelo repetido: aviso, e a receita não é escrita. O jogo não cria por
-  ela, porque a conta de ingredientes nunca bate.
-- Saída: `receitas.txt` na pasta de `--out`, com o resumo (número de receitas e de avisos) no relatório.
+- Unreadable skill segment: a warning, and the segment is skipped. The same rule applies to an unreadable number within the
+  list.
+- Object in the list without a recipe in `crafts`: a warning, and the line is not written (the game does not create that object either).
+- Unreadable recipe, with zero quantity or with a repeated model: a warning, and the recipe is not written. The game does not create by
+  it, because the ingredient count never matches.
+- Output: `receitas.txt` in the `--out` folder, with the summary (number of recipes and of warnings) in the report.
 
-### 10.4 Pendências
+### 10.4 Pending items
 
-- **P-R1.** A lista de objetos das oficinas (a parte antes do `;` da coluna `skills` de `jobs_data`) não sai ainda:
-  a ligação entre a célula do mapa e o objeto interativo não está nas tabelas (spec 45, §18.9, P9).
-- **P-R2.** Um objeto que aparece em duas habilidades (ou em dois ofícios) gera uma linha por par, na ordem da lista.
-  A ordem entre elas não foi confirmada no jogo.
-- **P-R3.** Ofícios de magia (forgemagia e afins) têm outro caminho; as linhas deles saem no arquivo, mas o servidor
-  não as usa ainda (spec 45, §18.9, P12).
+- **P-R1.** The list of workshop objects (the part before the `;` of the `skills` column of `jobs_data`) does not come out yet:
+  the link between the map cell and the interactive object is not in the tables (spec 45, §18.9, P9).
+- **P-R2.** An object that appears in two skills (or in two professions) generates one line per pair, in list order.
+  The order between them has not been confirmed in the game.
+- **P-R3.** Magic professions (forgemagia and the like) have another path; their lines come out in the file, but the server
+  does not use them yet (spec 45, §18.9, P12).
 
-## 11. Tabela de zaaps (volta zp)
+## 11. Zaap table (zp round)
 
-A lista de zaaps (spec 41, §24) precisa de um lugar por mapa com zaap: a célula do zaap e as coordenadas e a superárea
-do mapa, para calcular o custo e para filtrar a lista. O importador os tira dos scripts de mapa e das tabelas de
-setor do dump de login; o servidor lê o arquivo. Nenhum dado real entra no repositório: a amostra é sintética.
+The zaap list (spec 41, §24) needs a place per map with a zaap: the zaap cell and the coordinates and the superarea
+of the map, to compute the cost and to filter the list. The importer takes them from the map scripts and from the sector
+tables of the login dump; the server reads the file. No real data enters the repository: the sample is synthetic.
 
-### 11.1 Arquivo `zaaps.txt`
+### 11.1 File `zaaps.txt`
 
-- Fica na pasta de `--out`, como os outros textos. Sem o arquivo, o servidor sobe e nenhum mapa tem zaap.
-- Uma linha por mapa com zaap, em ordem crescente de mapa:
+- It stays in the `--out` folder, like the other texts. Without the file, the server starts and no map has a zaap.
+- One line per map with a zaap, in ascending map order:
   `mapa:célula:x:y:superárea`
-- Campos separados por `:`, todos inteiros, sem espaço e sem linha em branco no meio. `x` e `y` podem ser negativos.
-- Um mapa aparece uma vez. Célula negativa não é zaap: o mapa não entra no arquivo.
-- Erro de forma (campo a menos, número que não é número, mapa repetido): o servidor recusa o arquivo inteiro e sai com
-  erro, como as receitas.
+- Fields separated by `:`, all integers, no space and no blank line in the middle. `x` and `y` may be negative.
+- A map appears once. A negative cell is not a zaap: the map does not enter the file.
+- Format error (one field fewer, a number that is not a number, repeated map): the server refuses the whole file and exits with
+  an error, like the recipes.
 
-Amostra (sintética, sem dado real):
+Sample (synthetic, no real data):
 
 ```
 1001:282:-3:5:2
 1100:330:4:-2:2
 ```
 
-### 11.2 Entrada do importador
+### 11.2 Importer input
 
-- Comando: `--only zaaps` com `--scripts` (a pasta de dados de mapa, com o arquivo de entrada) e `--dump` do login.
-  Sem `--only`, o importador escolhe `zaaps` quando as duas entradas são dadas.
-- Do dump de login vêm as tabelas `world_base_sub_areas` (colunas `id` e `area`) e `world_base_areas` (colunas `id` e
-  `superarea`). Sem alguma delas: erro, nada é escrito.
-- Dos scripts de mapa vêm as chamadas de criação de mapa (`MapDef`): o primeiro argumento é o mapa, o 7º e o 8º são
-  `x` e `y`, o 9º é o setor do mapa. A célula de zaap é o campo `zaapCell` que o script põe no mapa. Um mapa sem esse
-  campo não tem zaap.
-- A superárea do mapa é a do setor: setor → área (`world_base_sub_areas.area`) → superárea (`world_base_areas`).
+- Command: `--only zaaps` with `--scripts` (the map data folder, with the input file) and the login `--dump`.
+  Without `--only`, the importer chooses `zaaps` when both inputs are given.
+- From the login dump come the tables `world_base_sub_areas` (columns `id` and `area`) and `world_base_areas` (columns `id` and
+  `superarea`). Without either: an error, nothing is written.
+- From the map scripts come the map creation calls (`MapDef`): the first argument is the map, the 7th and the 8th are
+  `x` and `y`, the 9th is the map's sector. The zaap cell is the `zaapCell` field that the script puts on the map. A map without that
+  field has no zaap.
+- The map's superarea is that of the sector: sector → area (`world_base_sub_areas.area`) → superarea (`world_base_areas`).
 
-### 11.3 Regras de leitura
+### 11.3 Reading rules
 
-- Mapa sem setor ou com setor sem área no dump: aviso, e o mapa é pulado (o servidor não sabe em que superárea ele
-  está, então não o lista).
-- Célula ou coordenada que não é número inteiro: aviso, e o mapa é pulado.
-- Mapa que aparece em duas chamadas de criação: erro, e nada é escrito para zaaps.
-- Nenhuma chamada de criação de mapa nos scripts: erro, como os grupos. Chamadas sem zaap: arquivo vazio, com o
-  resumo "0 zaaps".
-- Saída: `zaaps.txt` na pasta de `--out`, com o resumo (número de zaaps e de avisos) no relatório.
+- Map with no sector or with a sector without an area in the dump: a warning, and the map is skipped (the server does not know which superarea it is
+  in, so it does not list it).
+- Cell or coordinate that is not an integer: a warning, and the map is skipped.
+- Map that appears in two creation calls: an error, and nothing is written for zaaps.
+- No map creation call in the scripts: an error, as the groups. Calls without a zaap: empty file, with the summary
+  "0 zaaps".
+- Output: `zaaps.txt` in the `--out` folder, with the summary (number of zaaps and of warnings) in the report.
 
-### 11.4 Leitura pelo servidor
+### 11.4 Reading by the server
 
-- O servidor lê `zaaps.txt` da pasta dos textos de coleta (`--gather`, como as receitas). Sem a pasta ou sem o arquivo,
-  a tabela fica vazia. Linha com erro de forma: o servidor sai com erro, como as receitas.
-- Para cada mapa, o servidor guarda a célula, as coordenadas e a superárea. O mapa de destino de uma viagem e o mapa
-  em que o personagem está precisam estar na tabela para a lista e o custo existirem.
+- The server reads `zaaps.txt` from the gathering texts folder (`--gather`, like the recipes). Without the folder or without the file,
+  the table is empty. A line with a format error: the server exits with an error, as the recipes do.
+- For each map, the server keeps the cell, the coordinates and the superarea. The destination map of a trip and the map
+  where the character is must be in the table for the list and the cost to exist.
 
-### 11.5 Pendências
+### 11.5 Pending items
 
-- **P-Z-T1.** A célula da tabela vem do script de mapa (campo `zaapCell`), que é o que o jogo usa para o destino da
-  viagem. O objeto interativo de zaap do mapa não entra na conta; se a célula do objeto e a do script diferirem em
-  algum mapa, a diferença fica para conferir.
-- **P-Z-T2.** Zaapis (objeto pequeno com alinhamento, tabela `zaapi`) não entram em `zaaps.txt`: vão para `zaapi.txt`,
-  `mapa:alinhamento`, gravado pelo mesmo passo `zaaps` do importador (spec 41, §24, "Zaapi").
+- **P-Z-T1.** The table's cell comes from the map script (field `zaapCell`), which is what the game uses for the destination of the
+  trip. The map's interactive zaap object does not enter the count; if the object's cell and the script's differ on
+  some map, the difference is left to check.
+- **P-Z-T2.** Zaapis (small object with alignment, table `zaapi`) do not enter `zaaps.txt`: they go to `zaapi.txt`,
+  `mapa:alinhamento`, written by the same `zaaps` step of the importer (spec 41, §24, "Zaapi").
 
-## 27. Roteiros de NPC (volta T058)
+## 27. NPC scripts (round T058)
 
-Arquivo opcional `roteiros-npc.txt`, lido por `scripts::Scripts::parse` (`crates/game-server/src/scripts.rs`) via `--scripts FILE` (nos binários `game-server` e `server`). Arquivo ausente: sem roteiros. Linha com erro de forma: o servidor sai com erro e o número da linha. Linhas vazias e linhas iniciadas por `#` são ignoradas. Semântica na spec 41 §4h2.
+Optional file `roteiros-npc.txt`, read by `scripts::Scripts::parse` (`crates/game-server/src/scripts.rs`) via `--scripts FILE` (in the binaries `game-server` and `server`). Absent file: no scripts. A line with a format error: the server exits with an error and the line number. Empty lines and lines starting with `#` are ignored. Semantics in spec 41 §4h2.
 
-Uma linha por regra, quatro campos separados por `|`, só números e as palavras abaixo. As regras do mesmo NPC valem na ordem do arquivo.
+One line per rule, four fields separated by `|`, only numbers and the words below. The rules of the same NPC apply in the file's order.
 
 ```
 <npc>|<estado>|<resposta>|<passos>
 ```
 
-| Campo | Valores |
+| Field | Values |
 |---|---|
-| `npc` | modelo do NPC (o nome numérico do NPC, como em `N<modelo>` de `dialogos`) |
-| `estado` | `-` (qualquer), `avail:<missão>`, `open:<missão>`, `done:<missão>`, `todo:<missão>:<objetivo>`, `has:<missão>:<objetivo>`, `step:<missão>:<etapa>`, `breed:<classe>`, `item:<modelo>` (a bolsa tem ao menos um), `friends:<n>` (a conta do personagem tem ao menos `n` amigos, spec 23 §4); várias condições juntas por `+` (todas valem) e `!` na frente de uma nega (`open:181+has:181:1811+!has:181:1812`) |
-| `resposta` | `-` (qualquer), `0` (conversa recém-aberta) ou o número da resposta clicada |
-| `passos` | lista separada por `;` de `ask:<pergunta>[:<resp>,<resp>...]`, `quest:<missão>`, `bring:<missão>`, `end`, `obj:<missão>:<objetivo>`, `take:<modelo>:<quantidade>`, `xp:<pontos>`, `tp:<mapa>:<célula>`, `give:<modelo>:<quantidade>`, `compass:<x>:<y>`, `fight:<monstro>:<grau>[,<monstro>:<grau>...]`, `ask:<pergunta>:<resp>,...:name`, `ask:<pergunta>:<resp>=<modelo>,...:held` (mostra só as respostas cujo modelo de item a bolsa tem, na ordem dada: o quadro de procurados do 606, volta T164), `end`, e no máximo um `else` (só depois de um `bring` ou `take`), cujos passos seguintes rodam se ele falhar |
+| `npc` | NPC model (the NPC's numeric name, as in `N<modelo>` of `dialogos`) |
+| `estado` | `-` (any), `avail:<missão>`, `open:<missão>`, `done:<missão>`, `todo:<missão>:<objetivo>`, `has:<missão>:<objetivo>`, `step:<missão>:<etapa>`, `breed:<classe>`, `item:<modelo>` (the bag has at least one), `friends:<n>` (the character's account has at least `n` friends, spec 23 §4); several conditions together joined by `+` (all hold) and `!` in front of one negates it (`open:181+has:181:1811+!has:181:1812`) |
+| `resposta` | `-` (any), `0` (conversation just opened) or the number of the clicked answer |
+| `passos` | list separated by `;` of `ask:<pergunta>[:<resp>,<resp>...]`, `quest:<missão>`, `bring:<missão>`, `end`, `obj:<missão>:<objetivo>`, `take:<modelo>:<quantidade>`, `xp:<pontos>`, `tp:<mapa>:<célula>`, `give:<modelo>:<quantidade>`, `compass:<x>:<y>`, `fight:<monstro>:<grau>[,<monstro>:<grau>...]`, `ask:<pergunta>:<resp>,...:name`, `ask:<pergunta>:<resp>=<modelo>,...:held` (shows only the answers whose item model the bag has, in the order given: the wanted board of 606, round T164), `end`, and at most one `else` (only after a `bring` or `take`), whose following steps run if it fails |
 
-Os números de objetivo e de etapa são os do catálogo de missões do servidor (`quests::incarnam`), que usa números próprios em vários casos; o gerador traduz os do jogo de referência por uma tabela. Exemplo com os estados e passos novos (volta T061): `848|open:180+todo:180:1803|0|obj:180:1803;ask:3683` completa o objetivo e mostra a fala de agradecimento; `858|open:181+has:181:1811+!has:181:1812|0|take:8528:1;obj:181:1812;ask:3659;else;ask:3659` tira o item, completa e fala, ou só fala se faltar; `868|open:183|3250|xp:5;obj:183:1831;end` dá experiência, completa e encerra; `872|-|3286|tp:10302:296` encerra e leva ao mapa.
+The objective and step numbers are those of the server's mission catalog (`quests::incarnam`), which uses its own numbers in several cases; the generator translates those of the reference game through a table. Example with the new states and steps (round T061): `848|open:180+todo:180:1803|0|obj:180:1803;ask:3683` completes the objective and shows the thank-you line; `858|open:181+has:181:1811+!has:181:1812|0|take:8528:1;obj:181:1812;ask:3659;else;ask:3659` takes the item, completes and speaks, or only speaks if it is missing; `868|open:183|3250|xp:5;obj:183:1831;end` gives experience, completes and ends; `872|-|3286|tp:10302:296` ends and takes to the map.
 
-Primitivas da volta T062: `857|open:181+has:181:1811+!item:8528|0|give:8528:1;compass:1:1;ask:3653` põe o item na bolsa (só quando ela ainda não o tem, pelo estado `!item`), aponta a bússola do cliente para as coordenadas do mundo (`IC<x>|<y>`) e fala; `880|-|3333|fight:1002:2` encerra o diálogo e começa a luta contra um monstro do grau dado (`524|avail:43|1878|quest:43;fight:469:2,469:3,469:4`: uma lista separada por vírgulas põe um inimigo de cada modelo e grau, T151, missão 43 no mapa 7423); `875|-|0|ask:3766:3397,7659:name` mostra a pergunta com o nome do personagem como parâmetro (`DQ3766;<nome>|3397;7659`; `ask:<pergunta>::name` é a forma sem respostas). A bússola leva coordenadas porque o servidor não tem posição de mapa; o gerador as lê do idioma `maps`.
+Primitives of round T062: `857|open:181+has:181:1811+!item:8528|0|give:8528:1;compass:1:1;ask:3653` puts the item in the bag (only when it does not yet have it, by the state `!item`), points the client's compass to the world coordinates (`IC<x>|<y>`) and speaks; `880|-|3333|fight:1002:2` ends the dialogue and starts the fight against a monster of the given grade (`524|avail:43|1878|quest:43;fight:469:2,469:3,469:4`: a list separated by commas puts an enemy of each model and grade, T151, mission 43 on map 7423); `875|-|0|ask:3766:3397,7659:name` shows the question with the character's name as a parameter (`DQ3766;<nome>|3397;7659`; `ask:<pergunta>::name` is the form without answers). The compass takes coordinates because the server has no map position; the generator reads them from the `maps` language.
 
-Exemplo (NPC 870, missão 185):
+Example (NPC 870, mission 185):
 
 ```
 870|avail:185|0|ask:3718:3258,3257
@@ -1242,11 +1242,11 @@ Exemplo (NPC 870, missão 185):
 870|done:185|-|ask:3721
 ```
 
-## 28. Tabela de missões (volta T070)
+## 28. Mission table (round T070)
 
-Arquivo opcional `missoes.txt`, lido por `quests::parse_table` (`crates/game-server/src/quests.rs`) via `--quests FILE` no `game-server`. Arquivo ausente: só o catálogo escrito à mão (`quests::incarnam`). Quando uma missão está nos dois, vale a do catálogo à mão (`QuestTable::merge_missing`). Linha com erro de forma: o servidor sai com erro e o número da linha. Linhas vazias e iniciadas por `#` são ignoradas. Só números e palavras nossas; nenhum texto.
+Optional file `missoes.txt`, read by `quests::parse_table` (`crates/game-server/src/quests.rs`) via `--quests FILE` on `game-server`. Absent file: only the hand-written catalog (`quests::incarnam`). When a mission is in both, the hand-written catalog's one counts (`QuestTable::merge_missing`). A line with a format error: the server exits with an error and the line number. Empty lines and lines starting with `#` are ignored. Only numbers and our own words; no text.
 
-Três tipos de linha, em ordem: uma `Q` abre a missão, cada `S` abaixo dela é uma etapa (na ordem do arquivo, vizinhas entre si) e cada `O` abaixo da `S` é um objetivo dessa etapa.
+Three kinds of line, in order: an `Q` opens the mission, each `S` below it is a step (in file order, adjacent to each other) and each `O` below the `S` is an objective of that step.
 
 ```
 Q<missão>:<npc>:<condição>
@@ -1259,9 +1259,9 @@ O<objetivo>:escort:<x>:<y>
 O<objetivo>:later:<tipo>
 ```
 
-`npc` é o NPC de início (0 = nenhum) e `condição` o texto de condição da tabela de origem, guardado como veio (pode ter `:`, por isso é o último campo). O início pela tabela `missoes-inicio.txt` lê essa condição (secção 28.1); a resposta de diálogo `M` não a lê. `pergunta` é a pergunta de diálogo da ação `1|<pergunta>` da etapa, vazia se não há. `talk` (tipo 1), `bring` (tipo 3) e `defeat` (tipo 6, sozinho) são os tipos que o servidor cumpre. `discover` (tipo 4) não traz número de mapa na tabela, só as coordenadas do mundo quando o objetivo as tem. Com coordenadas, o servidor lê `DiscoverAt { x, y }`: o objetivo se cumpre ao chegar, por troca de mapa, a qualquer mapa nessas coordenadas, e, quando se sabe a superárea dos dois mapas, na mesma superárea do mapa de onde o personagem veio (1,5 existe em Incarnam e em Amakna). As posições dos mapas (x, y, superárea) vêm do idioma `maps` (`maps_pt.json`) via `--map-positions FILE` (`quests::load_positions`); sem o arquivo, nenhum `DiscoverAt` se cumpre. `discover` sem campos continua `later`. `later` guarda o tipo da origem e não é cumprido ainda. O tipo 9 (voltar a falar com um NPC) traz o NPC na mesma coluna do tipo 1 (objetivo 784: NPC 878), então o gerador o escreve como `talk:<npc>` e o servidor o cumpre ao falar com esse NPC, como qualquer `talk` (a missão 190 abre e fecha). Só um tipo 9 sem NPC sairia `later:9`; na tabela atual nenhum. Missão sem etapa conhecida não é escrita.
+`npc` is the starting NPC (0 = none) and `condição` the condition text of the source table, kept as it came (it may have `:`, which is why it is the last field). The start through the table `missoes-inicio.txt` reads this condition (section 28.1); the dialogue answer `M` does not read it. `pergunta` is the dialogue question of the step's action `1|<pergunta>`, empty if there is none. `talk` (type 1), `bring` (type 3) and `defeat` (type 6, alone) are the types the server fulfills. `discover` (type 4) does not carry a map number in the table, only the world coordinates when the objective has them. With coordinates, the server reads `DiscoverAt { x, y }`: the objective is fulfilled on arrival, by a map change, at any map at those coordinates, and, when the superarea of both maps is known, in the same superarea as the map the character came from (1,5 exists in Incarnam and in Amakna). The map positions (x, y, superarea) come from the `maps` language (`maps_pt.json`) via `--map-positions FILE` (`quests::load_positions`); without the file, no `DiscoverAt` is fulfilled. `discover` without fields stays `later`. `later` keeps the source's type and is not yet fulfilled. Type 9 (talking again with an NPC) carries the NPC in the same column as type 1 (objective 784: NPC 878), so the generator writes it as `talk:<npc>` and the server fulfills it by speaking to that NPC, like any `talk` (mission 190 opens and closes). Only a type 9 without an NPC would come out `later:9`; in the current table, none. A mission without a known step is not written.
 
-Exemplo (missão 173):
+Example (mission 173):
 
 ```
 Q173:0:
@@ -1271,175 +1271,175 @@ S346:25:0::
 O750:discover:5:1
 ```
 
-O gerador é `ferramentas/servidor/gerar_missoes.py` (sala suja). Diferenças já vistas contra o catálogo à mão: ele usa o número da missão como número da etapa e números de objetivo próprios, e põe `Discover(10307)` onde o arquivo tem `discover` sem mapa.
+The generator is `ferramentas/servidor/gerar_missoes.py` (dirty room). Differences already seen against the hand-written catalog: it uses the mission number as the step number and its own objective numbers, and puts `Discover(10307)` where the file has `discover` without a map.
 
-### 28.1. Missões sem início (`missoes-inicio.txt`)
+### 28.1. Missions without a start (`missoes-inicio.txt`)
 
-Regra deste porte, decisão do autor em 20/12/2026. Não é regra da referência. O gerador `ferramentas/servidor/gerar_inicio_missoes.py` (sala suja, linhas 1–10 e 23–57) lista as missões que o diálogo (`M`), o roteiro (`quest:`) e os documentos (`missao:`) não começam; o comentário do arquivo diz que o servidor de referência não as inicia. O porte as inicia.
+A rule of this port, a decision of the owner on 20/12/2026. It is not a rule of the reference. The generator `ferramentas/servidor/gerar_inicio_missoes.py` (dirty room, lines 1–10 and 23–57) lists the missions that the dialogue (`M`), the script (`quest:`) and the documents (`missao:`) do not start; the file's comment says that the reference server does not start them. The port starts them.
 
-Arquivo irmão de `missoes.txt`, lido por `QuestOpenings::load`. Ausente: nada começa por esta regra. Linha vazia ou `#` é ignorada. Formato: `<missão>:npc:<modelo>` ou `<missão>:auto`. Missão repetida ou linha que não lê: o servidor recusa o arquivo com o número da linha. A ordem do arquivo é a ordem da escolha.
+Sibling file of `missoes.txt`, read by `QuestOpenings::load`. Absent: nothing starts by this rule. Empty line or `#` is ignored. Format: `<missão>:npc:<modelo>` or `<missão>:auto`. Repeated mission or a line that does not read: the server refuses the file with the line number. The file's order is the order of choice.
 
-- `npc`: abrir o diálogo desse modelo começa no máximo uma missão da tabela, a primeira na ordem do arquivo que ainda não começou, não está feita, e cuja condição da linha `Q` vale. Um modelo que já dá missão pelo diálogo não começa nenhuma desta tabela: resposta alcançável com ação `M<missão>` em `dialogos.txt`, ou passo `quest:` em `roteiros-npc.txt` desse NPC. Esses NPCs ficam exatamente como já estavam. A conversa que começa a missão `npc` não cumpre objetivo nenhum dela; falar de novo, depois, é que cumpre um objetivo de falar com esse NPC.
-- `auto`: a missão começa quando o jogador faz algo que conta para um objetivo da primeira etapa (matar, chegar a um mapa, duelo, resposta), e essa mesma ação conta. Começar não termina a missão na mesma ação, salvo se a etapa tem só esse objetivo. Várias `auto` que a mesma ação cumpre começam todas, na ordem do arquivo. Numa conversa, `npc` e `auto` disputam o mesmo único lugar. Um objetivo genérico que o catálogo cumpre ao abrir qualquer diálogo (missões 6, 63, 78, 222, 401 e 492) não começa a missão: a primeira conversa começaria as seis e a 63 pagaria 3000 de experiência na hora. Chegar a qualquer mapa também não começa a missão.
-- A condição da linha `Q` é lida só neste início. Vazia permite. Um texto que o leitor de condições não lê não permite. A resposta `M` do diálogo não lê essa condição. O nível mínimo da missão também vale.
+- `npc`: opening the dialogue of that model starts at most one mission of the table, the first in file order that has not yet started, is not done, and whose `Q` line condition holds. A model that already gives a mission through the dialogue starts none of this table: a reachable answer with action `M<missão>` in `dialogos.txt`, or a step `quest:` in `roteiros-npc.txt` of that NPC. Those NPCs stay exactly as they were. The conversation that starts the `npc` mission fulfills none of its objectives; speaking again, later, is what fulfills an objective of talking to that NPC.
+- `auto`: the mission starts when the player does something that counts for an objective of the first step (kill, reach a map, duel, answer), and that same action counts. Starting does not end the mission in the same action, unless the step has only that objective. Several `auto` that the same action fulfills all start, in file order. In a conversation, `npc` and `auto` compete for the same single place. A generic objective that the catalog fulfills on opening any dialogue (missions 6, 63, 78, 222, 401 and 492) does not start the mission: the first conversation would start all six and 63 would pay 3000 experience at once. Reaching any map also does not start the mission.
+- The condition of the `Q` line is read only at this start. Empty allows. A text that the condition reader does not read does not allow. The dialogue answer `M` does not read this condition. The mission's minimum level also applies.
 
-## 29. Documentos e placas (volta T171)
+## 29. Documents and plaques (round T171)
 
-`documentos.txt`, na pasta das tabelas do servidor, gerado por `ferramentas/servidor/gerar_tabelas_servidor.py` dos scripts de mapa (`onObjectUseOpenDocument`) e de `Wanted.lua` (`startFromDocHref`). Uma linha por fato, `#` é comentário:
+`documentos.txt`, in the server tables folder, generated by `ferramentas/servidor/gerar_tabelas_servidor.py` from the map scripts (`onObjectUseOpenDocument`) and from `Wanted.lua` (`startFromDocHref`). One line per fact, `#` is a comment:
 
-- `placa:<mapa>:<casa>:<documento>:<data>`: o objeto da casa abre o documento (14 placas: 13 no 7460, 1 no 7411).
-- `missao:<missão>:<documento>`: o link do documento pode começar a missão (11 missões do quadro do 606).
+- `placa:<mapa>:<casa>:<documento>:<data>`: the object of the cell opens the document (14 plaques: 13 on 7460, 1 on 7411).
+- `missao:<missão>:<documento>`: the document's link can start the mission (11 missions of the board of 606).
 
-O servidor lê com `Documents::parse` (`crates/game-server/src/documents.rs`); linha malformada ou casa repetida recusa o arquivo. Sem o arquivo não há placa.
+The server reads with `Documents::parse` (`crates/game-server/src/documents.rs`); a malformed line or a repeated cell refuses the file. Without the file there are no plaques.
 
-## 30. As doze tabelas que faltavam (volta T264)
+## 30. The twelve tables that were missing (round T264)
 
-O importador (`retro-importer --only catalogs`, `crates/importer/src/catalogs.rs`) lê doze tabelas do dump e grava um arquivo por tabela. Uma tabela ausente ou sem a coluna esperada não é gravada; as outras seguem. Uma linha que não lê fica de fora, com aviso. Colunas de nome não são gravadas. O servidor (`catalogs::Catalog::load`, pasta `--gather`) lê cada arquivo: arquivo ausente vale vazio, linha ruim recusa o arquivo. Id repetido recusa o arquivo onde o id é único (desafios, morfos, esquemas, tutorial, anúncios). Nada disto muda a luta, o mapa ou o objeto: os arquivos só ficam carregados.
+The importer (`retro-importer --only catalogs`, `crates/importer/src/catalogs.rs`) reads twelve tables from the dump and writes one file per table. A table that is absent or without the expected column is not written; the others go on. A line that does not read is left out, with a warning. Name columns are not written. The server (`catalogs::Catalog::load`, `--gather` folder) reads each file: an absent file is worth empty, a bad line refuses the file. A repeated id refuses the file where the id is unique (challenges, morphs, schemes, tutorial, announcements). None of this changes the fight, the map or the object: the files only stay loaded.
 
-`mercados.txt` continua o arquivo de seis campos que `Markets` já lia (`mapa:categorias:taxa:nível:anúncios:horas`). O importador grava o mesmo formato e fica com a primeira linha de um mapa. Os anúncios vivos continuam no registro; `anuncios-mercado.txt` é só a semente.
+`mercados.txt` remains the six-field file that `Markets` already read (`mapa:categorias:taxa:nível:anúncios:horas`). The importer writes the same format and keeps the first line of a map. The live announcements remain in the record; `anuncios-mercado.txt` is only the seed.
 
-| Arquivo | Campos |
+| File | Fields |
 |---|---|
-| `bandidos.txt` | mobs:mapas:tempo (listas com vírgula; tempo em milissegundos) |
-| `desafios.txt` | id:xp:drop:por monstro:condições (a luta sorteia desta tabela; o motor não guarda tabela própria) |
-| `acoes-fim-luta.txt` | mapa:tipo:ação:args:cond (args e cond sem `:`; o mesmo mapa pode repetir) |
-| `monstros-extras.txt` | monstro:superáreas:subáreas:chance (área vazia vale; chance `-1` fica) |
-| `morfos.txt` | id:gfx:feitiços:args (`0` não tem lista; senão texto `@` e números; gfx pode ser `-1`) |
-| `grupos-heroicos.txt` | id:mapa:casa:grupo:objetos:estrelas (grupo é `monstro,nível,nível` separado por `;`) |
-| `grupos-heroicos-fixos.txt` | mapa:casa:grupo:objetos (a origem não tem estrelas) |
-| `acoes-objeto.txt` | modelo:tipo:args (várias linhas do mesmo modelo; args pode ter `:`) |
-| `esquemas-luta.txt` | id:casas (times com `|`; cada casa são dois símbolos do caminho) |
+| `bandidos.txt` | mobs:mapas:tempo (lists with comma; time in milliseconds) |
+| `desafios.txt` | id:xp:drop:por monstro:condições (the fight draws from this table; the engine keeps no table of its own) |
+| `acoes-fim-luta.txt` | mapa:tipo:ação:args:cond (args and cond without `:`; the same map may repeat) |
+| `monstros-extras.txt` | monstro:superáreas:subáreas:chance (empty area is worth; chance `-1` stays) |
+| `morfos.txt` | id:gfx:feitiços:args (`0` has no list; otherwise text `@` and numbers; gfx may be `-1`) |
+| `grupos-heroicos.txt` | id:mapa:casa:grupo:objetos:estrelas (group is `monstro,nível,nível` separated by `;`) |
+| `grupos-heroicos-fixos.txt` | mapa:casa:grupo:objetos (the source has no stars) |
+| `acoes-objeto.txt` | modelo:tipo:args (several lines of the same model; args may have `:`) |
+| `esquemas-luta.txt` | id:casas (teams with `|`; each cell is two symbols of the path) |
 | `tutorial.txt` | id:início:prêmio1:prêmio2:prêmio3:prêmio4:fim |
-| `anuncios-mercado.txt` | id:mapa:dono:preço:quantidade:item:data (a data é o último campo e pode ter `:`) |
+| `anuncios-mercado.txt` | id:mapa:dono:preço:quantidade:item:data (the date is the last field and may have `:`) |
 
-Amostra sintética de `monstros-extras.txt`: `253::4,5:-1`.
+Synthetic sample of `monstros-extras.txt`: `253::4,5:-1`.
 
-Como o jogo aplica cada uma está em §32. Ainda de fora: gerador de saídas (P6). A fila `.auction` não é uma destas doze. A checagem de contagem contra o dump saiu na T302 (§34).
+How the game applies each one is in §32. Still out: output generator (P6). The `.auction` queue is not one of these twelve. The count check against the dump left in T302 (§34).
 
-## 31. Posição e subárea dos mapas (volta T283)
+## 31. Map position and subarea (round T283)
 
-`retro-importer --only catalogs` também grava `mapas-posicao.txt`, uma linha `mapa:x:y:subárea` por mapa, lida da coluna `mappos`
-(`x,y,subárea`) da tabela `maps` do dump (a primeira linha de cada mapa vale; posição que não lê fica de fora, com aviso;
-subárea 0 quer dizer sem subárea). O servidor lê o arquivo na pasta `--gather` (`collectors::load_map_positions`): arquivo
-ausente vale vazio, linha ruim recusa o arquivo. Serve ao limite de um coletor por subárea da guilda (spec 53 §6.5), às
-coordenadas dos avisos do coletor e da lista de casas e ao `LISTMAP` (spec 51). Comando para regenerar no pacote:
-`retro-importer --only catalogs --dump 04-game.sql --dump 05-update_game_16.04.23.sql ... --out ~/DofusDados/servidor` (os
-mesmos dumps das outras tabelas do banco, na ordem 04 a 09).
+`retro-importer --only catalogs` also writes `mapas-posicao.txt`, one line `mapa:x:y:subárea` per map, read from the `mappos` column
+(`x,y,subárea`) of the `maps` table of the dump (the first line of each map counts; a position that does not read is left out, with a warning;
+subarea 0 means no subarea). The server reads the file in the `--gather` folder (`collectors::load_map_positions`): an absent file
+is worth empty, a bad line refuses the file. It serves the guild's one-collector-per-subarea limit (spec 53 §6.5), the
+coordinates of the collector's warnings and of the house list and the `LISTMAP` (spec 51). Command to regenerate in the pack:
+`retro-importer --only catalogs --dump 04-game.sql --dump 05-update_game_16.04.23.sql ... --out ~/DofusDados/servidor` (the
+same dumps as the other tables of the database, in order 04 to 09).
 
-## 32. Tabela de subáreas (volta T284)
+## 32. Subarea table (round T284)
 
-`retro-importer --only catalogs` também grava `subareas.txt`, uma linha `subárea:área:conquistável:lado:vizinhas` por subárea
-da tabela `world_base_sub_areas` do dump de login (número, área, e `nearest_sub_areas`, os números das subáreas vizinhas
-separados por vírgula, vazio para nenhuma), juntada com `subarea_data` do dump do jogo (`alignement` é o lado de partida;
-`conquistable` com valor 0 quer dizer conquistável, e vira `1` no arquivo; subárea sem linha lá não é conquistável e não tem
-lado). A primeira linha de uma subárea vale; linha que não lê fica de fora, com aviso. O servidor lê o arquivo na pasta
-`--gather` (`Conquest::load`): arquivo ausente vale vazio (a conquista começa vazia e a área do mapa faz de subárea, como
-antes), linha ruim recusa o arquivo. **Comando para regenerar no pacote** (o dump de login entra além dos do jogo, porque a
-tabela de subáreas e vizinhas mora nele):
+`retro-importer --only catalogs` also writes `subareas.txt`, one line `subárea:área:conquistável:lado:vizinhas` per subarea
+of the table `world_base_sub_areas` of the login dump (number, area, and `nearest_sub_areas`, the numbers of the neighboring subareas
+separated by commas, empty for none), joined with `subarea_data` of the game dump (`alignement` is the starting side;
+`conquistable` with value 0 means conquerable, and becomes `1` in the file; a subarea with no line there is not conquerable and has no
+side). The first line of a subarea counts; a line that does not read is left out, with a warning. The server reads the file in the
+`--gather` folder (`Conquest::load`): an absent file is worth empty (the conquest starts empty and the map's area acts as subarea, as
+before), a bad line refuses the file. **Command to regenerate in the pack** (the login dump goes in besides the game's, because the
+subarea and neighbor table lives in it):
 `retro-importer --only catalogs --dump 02-login.sql --dump 04-game.sql --dump 05-update_game_16.04.23.sql ... --out ~/DofusDados/servidor`
-(ordem 02, 04 a 09, os mesmos dumps das outras tabelas). Regenerar também reescreve `mapas-posicao.txt`, que é a ligação
-do mapa com a subárea.
+(order 02, 04 to 09, the same dumps as the other tables). Regenerating also rewrites `mapas-posicao.txt`, which is the link
+of the map to the subarea.
 
-## 33. Como o jogo aplica as tabelas do §30 (volta T286)
+## 33. How the game applies the tables of §30 (round T286)
 
-As tabelas deixam de só carregar: cada uma muda o jogo. `Catalog` continua guardado em `Presence::catalog`; a pasta `--gather` é lida
-também antes da tabela de monstros (`Table::with_catalog`), porque três tabelas põem monstros nos mapas.
+The tables stop only loading: each one changes the game. `Catalog` stays kept in `Presence::catalog`; the `--gather` folder is read
+also before the monster table (`Table::with_catalog`), because three tables put monsters on the maps.
 
-- **Desafios (`desafios.txt`).** A luta sorteia o desafio da tabela que recebe (`Fight::with_challenge_table`, linhas
-  `(id, xp, drop, por monstro, condições)`); sem tabela não sorteia, e a tabela fixa de 46 linhas saiu do motor (ficou só nos testes).
-  As condições e o bônus por monstro do grupo valem como antes.
-- **Bandidos (`bandidos.txt`, a última linha).** Cada mapa da lista ganha um grupo fixo adormecido com todos os monstros da linha
-  (o último dos fixos, célula sorteada ao acordar; não tira vaga dos grupos aleatórios do mapa). `Presence::arm_bandits` o põe
-  para dormir; `Presence::bandit_pop`, chamada pelo relógio dos grupos (`respawn_groups`), o acorda num mapa da lista quando não há
-  nenhum de pé e passou o tempo da última aparição mais 6 a 18 horas (o mesmo número para a mesma aparição; tempo `0` ou menos
-  aparece logo). Vencido, volta a dormir; só o relógio dos bandidos o acorda (`bandits::Bandits`). O instante da última aparição
-  não é gravado: ao reiniciar vale o `tempo` do arquivo.
-- **Monstros extras (`monstros-extras.txt`).** Para cada linha, um mapa das subáreas dela (com grupos aleatórios e sem grupo fixo) é
-  sorteado pelo número do monstro, e o primeiro grupo aleatório desse mapa leva o monstro em toda geração; chance acima de zero dá o
-  monstro também a cada grupo aleatório dos mapas da subárea, essa porcentagem das vezes. A tabela não tem linha com superárea.
-- **Grupos heroicos e fixos (`grupos-heroicos*.txt`).** Grupo fixo na célula da linha; cada membro toma os graus cujo nível está entre os
-  dois níveis da linha; não volta depois de vencido. Os números de objeto são de um mundo só e não são usados; as estrelas
-  também não.
-- **Esquemas de luta (`esquemas-luta.txt`).** Mapa com monstros e sem casas próprias (`posicoes-luta.txt` manda onde tem linha) toma as
-  casas de um esquema de dois times, escolhido pelo número do mapa, se as casas andam na grade de 479 células
+- **Challenges (`desafios.txt`).** The fight draws the challenge from the table it receives (`Fight::with_challenge_table`, lines
+  `(id, xp, drop, por monstro, condições)`); without a table it draws nothing, and the fixed table of 46 lines left the engine (it stayed only in the tests).
+  The conditions and the per-monster bonus of the group count as before.
+- **Bandits (`bandidos.txt`, the last line).** Each map in the list gets a fixed group asleep with all the monsters of the line
+  (the last of the fixed ones, cell drawn on waking; does not take a place from the map's random groups). `Presence::arm_bandits` puts it
+  to sleep; `Presence::bandit_pop`, called by the groups' clock (`respawn_groups`), wakes it on a map of the list when there is no
+  one standing and the time of the last appearance plus 6 to 18 hours has passed (the same number for the same appearance; time `0` or less
+  appears at once). Once defeated, it goes back to sleep; only the bandits' clock wakes it (`bandits::Bandits`). The instant of the last appearance
+  is not recorded: on restart the file's `tempo` applies.
+- **Extra monsters (`monstros-extras.txt`).** For each line, a map of its subareas (with random groups and without a fixed group) is
+  drawn by the monster's number, and the first random group of that map carries the monster in every generation; a chance above zero gives the
+  monster also to each random group of the subarea's maps, that percentage of the times. The table has no line with superarea.
+- **Heroic and fixed groups (`grupos-heroicos*.txt`).** Fixed group on the line's cell; each member takes the grades whose level is between the
+  two levels of the line; does not return after being defeated. The object numbers are of a single world and are not used; the stars
+  are not either.
+- **Fight schemes (`esquemas-luta.txt`).** A map with monsters and without its own places (`posicoes-luta.txt` decides where there is a line) takes the
+  places of a scheme of two teams, chosen by the map's number, if the places walk on the grid of 479 cells
   (`MapIndex::with_schema_places`).
-- **Ação de fim de luta (`acoes-fim-luta.txt`).** Ao concluir a luta, cada vencedor que ficou até o fim roda as linhas do mapa da luta e
-  do tipo dela (0 duelo, 1 agressão, 4 monstros, 5 coletor) cuja condição vale, na ordem da tabela: 0 e 2 teletransporte, 4 kamas,
-  5 objetos, 7 ponto de salvamento, 24 e 25 morfo e volta, 40 e 42 começa e adianta missão. Número fora dessa lista não faz nada.
-- **Ação de objeto (`acoes-objeto.txt`).** `OU` de um modelo que tem linhas roda os tipos delas (separados por `;`, argumentos por `|`):
-  0 teletransporte, 1 ponto de salvamento, 2 kamas, 26 objetos; gasta um objeto. Desde a T302 também 6 (aprende o feitiço, no grau 6 no
-  mapa 10129 e no 1 nos outros; recusa o feitiço que não existe ou que já se sabe), 9 (esquece um ofício; recusa o que não se sabe, `Im149<ofício>`
-  e `JR<ofício>`), 13 (aprende o emote; recusa o conhecido), 14 (aprende o ofício, com as regras do mestre de ofício, e o 27 pede o objeto 966 na bolsa)
-  e 24 (teletransporta só quem tem lado e só para mapa cuja subárea o lado detém). Recusa não gasta o objeto e para os tipos seguintes. Os tipos 22
-  e 23 (prisma) são atendidos antes da tabela (`prism_place`, `prism_recall`). O 25 (grupo de monstros) não é lido: a referência lê o grupo depois
-  de um `@` que nenhuma das 50 linhas do pacote traz. Os outros tipos não fazem nada ainda; o consumível sem linha segue pelo efeito de vida e energia
-  do próprio objeto.
-- **Morfos (`morfos.txt`).** A ação 24 (`morfo <id>`) é o morfo completo (T301, `catalog_actions::wear_full_morph`): troca a figura do personagem pela do morfo (`Presence::show_morph`, guardada em
-  memória, vale na entrada do mapa e avisa o mapa), guarda no personagem (`Character::full_morph`) a lista de feitiços do morfo (`Morph::spell_list`: o lugar é uma letra do alfabeto de 64, `_` sem lugar, ou número decimal quando tem mais de um caractere ou a letra passa de 30) e, quando a linha tem as doze características (`Morph::imposed_stats`: vida, PA, PM, vitalidade, sabedoria, terra, fogo, água, ar, iniciativa, marca de ficha própria, marca de masmorra), a ficha imposta; manda `SL` e `As` novos. Com a ficha própria os objetos não contam, a vida fica cheia, a iniciativa soma as características e a prospecção é 100. Fantasma recusa com `Im1185`. A 25 e `UNFULLMORPH` devolvem figura, feitiços (a lista da classe nunca foi tocada) e ficha. O morfo fica só na memória (a referência o grava no personagem) e a marca de masmorra não encerra o morfo no fim da luta ainda; ficha com marca 0 não muda a ficha.
+- **End-of-fight action (`acoes-fim-luta.txt`).** On concluding the fight, each winner who stayed to the end runs the lines of the fight's map
+  and of its type (0 duel, 1 aggression, 4 monsters, 5 collector) whose condition holds, in table order: 0 and 2 teleport, 4 kamas,
+  5 objects, 7 save point, 24 and 25 morph and return, 40 and 42 start and advance mission. A number outside this list does nothing.
+- **Object action (`acoes-objeto.txt`).** `OU` of a model that has lines runs their types (separated by `;`, arguments by `|`):
+  0 teleport, 1 save point, 2 kamas, 26 objects; spends an object. Since T302 also 6 (learns the spell, at grade 6 on
+  map 10129 and at 1 on the others; refuses the spell that does not exist or that is already known), 9 (forgets a profession; refuses what is not known, `Im149<ofício>`
+  and `JR<ofício>`), 13 (learns the emote; refuses the known one), 14 (learns the profession, with the rules of the profession master, and 27 asks for object 966 in the bag)
+  and 24 (teleports only whoever has a side and only to a map whose subarea the side holds). A refusal does not spend the object and stops the following types. Types 22
+  and 23 (prism) are served before the table (`prism_place`, `prism_recall`). 25 (monster group) is not read: the reference reads the group after
+  an `@` that none of the package's 50 lines carries. The other types do nothing yet; the consumable without a line goes by the object's own life and energy
+  effect.
+- **Morphs (`morfos.txt`).** Action 24 (`morfo <id>`) is the full morph (T301, `catalog_actions::wear_full_morph`): swaps the character's figure for the morph's (`Presence::show_morph`, kept
+  in memory, valid at the map entry and notifies the map), keeps on the character (`Character::full_morph`) the morph's spell list (`Morph::spell_list`: the place is a letter of the 64-letter alphabet, `_` without a place, or a decimal number when it has more than one character or the letter goes past 30) and, when the line has the twelve characteristics (`Morph::imposed_stats`: life, AP, MP, vitality, wisdom, earth, fire, water, air, initiative, own-sheet mark, dungeon mark), the imposed sheet; sends new `SL` and `As`. With the own sheet the objects do not count, life is full, initiative adds the characteristics and prospecting is 100. A ghost is refused with `Im1185`. 25 and `UNFULLMORPH` return figure, spells (the class list was never touched) and sheet. The morph stays only in memory (the reference keeps it on the character) and the dungeon mark does not yet end the morph at the end of the fight; a sheet with mark 0 does not change the sheet.
 
-Dentro da pasta do pacote falta ainda a semente de anúncios (`anuncios-mercado.txt`, vazia no dump; o campo do objeto aponta para um objeto
-guardado que o laboratório não importa, então não há como pôr a linha no mercado). O pacote `T` ficou como cena de roteiro (§34). As ações `W` (casar) e `D` (divórcio) do sacerdote vêm do gerador de diálogos: o tipo 102 da resposta vira `W` e o 103 vira `D`
-(`acao_resposta` de `gerar_tabelas_servidor.py`); o pacote só as tem depois de gerar `dialogos.txt` de novo.
+Inside the package folder the seed of announcements is still missing (`anuncios-mercado.txt`, empty in the dump; the object's field points to a stored object that the laboratory does not import, so there is no way to put the line on the market).
+The `T` package stayed as a script scene (§34). The `W` (marry) and `D` (divorce) actions of the priest come from the dialogue generator: the answer's type 102 becomes `W` and 103 becomes `D`
+(`acao_resposta` of `gerar_tabelas_servidor.py`); the package only has them after regenerating `dialogos.txt`.
 
-## 34. Drops, nível exigido, checagem de contagem e cena de roteiro (volta T302)
+## 34. Drops, required level, count check and script scene (round T302)
 
-**`feiticos-nivel.txt`.** `retro-importer --only spells` grava `feitiço:grau:nível`, o nível de personagem que o grau pede (o penúltimo campo do
-texto do grau), uma linha para cada grau escrito em `feiticos.txt`. O servidor já a lia (`SpellTable::with_required_levels`).
+**`feiticos-nivel.txt`.** `retro-importer --only spells` writes `feitiço:grau:nível`, the character level that the grade asks for (the next-to-last field of the
+grade's text), one line for each grade written in `feiticos.txt`. The server already read it (`SpellTable::with_required_levels`).
 
-**`drops.txt`.** `retro-importer --only drops` (precisa de `--dump`; lê também a tabela de monstros e a de modelos de item) grava
-`monstro:objeto:ação:condição:teto:chance1,...,chance5`, uma linha por monstro com ficha e por objeto com modelo; as linhas próprias do
-monstro vêm antes das do monstro 0 (valem para todos). Ação `-1` sempre, `-2` uma vez por luta, as outras com a condição depois de `:`. Uma
-linha repetida (mesmo monstro e objeto) vale a última. Quando um arquivo posterior do dump refaz a tabela (`DROP TABLE`), a linha de ação 1 com
-nível 0 (que não é de caçador) volta à ação de antes do refazer, ou vira sorteio comum (`-1`) se for nova. A tabela de antes é guardada pelo
-leitor (`Store::before_drop`). No dump real: 3.987 linhas lidas, 3.950 mantidas (2 sem modelo de item, 35 de monstro sem ficha), 22.822 linhas
-escritas, 3.804 corrigidas pelo refazer. Todas as linhas do arquivo do pacote que a Rust escreve são iguais; o pacote tem 581 linhas a mais, todas
-de monstros sem ficha na Rust (ver abaixo).
+**`drops.txt`.** `retro-importer --only drops` (needs `--dump`; also reads the monster table and the item model table) writes
+`monstro:objeto:ação:condição:teto:chance1,...,chance5`, one line per monster with a sheet and per object with a model; the monster's own lines
+come before those of monster 0 (they are valid for all). Action `-1` always, `-2` once per fight, the others with the condition after `:`. A
+repeated line (same monster and object) counts as the last. When a later file of the dump redoes the table (`DROP TABLE`), the action line 1 with
+level 0 (which is not the hunter's) returns to the action it had before the redo, or becomes a common draw (`-1`) if it is new. The earlier table is kept by the
+reader (`Store::before_drop`). In the real dump: 3,987 lines read, 3,950 kept (2 without an item model, 35 of a monster without a sheet), 22,822 lines
+written, 3,804 corrected by the redo. All the lines of the package file that Rust writes are equal; the package has 581 lines more, all
+of monsters without a sheet in Rust (see below).
 
-**`--check`.** `retro-importer --dump ... [--scripts ...] --check` lê as mesmas tabelas e imprime, para cada tabela do dump com arquivo de uma linha
-por linha, quantas linhas leu, quantas escreveu e se perdeu alguma (`check: <tabela> read N written M ok|DROPS k`), e no fim as que perdem. Não
-conta as regras de item (o arquivo guarda só o item que tem regra), as receitas (duas tabelas juntas) nem as tabelas de script. Desde a T303 a
-linha traz também os **saltos esperados** (`expected skips N (motivo)`): linhas que a própria referência deixa de fora, que não contam como perda.
-No fim da T302 o dump real tinha 10 tabelas com perda; a T303 achou a causa de cada uma (§35). Estado atual: nenhuma tabela perde linhas.
-Comparação com o pacote em §35.
+**`--check`.** `retro-importer --dump ... [--scripts ...] --check` reads the same tables and prints, for each table of the dump with a file of one line
+per line, how many lines it read, how many it wrote and whether it lost any (`check: <tabela> read N written M ok|DROPS k`), and at the end the ones that lose. It
+does not count the item rules (the file keeps only the item that has a rule), the recipes (two tables together) nor the script tables. Since T303 the
+line also carries the **expected skips** (`expected skips N (motivo)`): lines that the reference itself leaves out, which do not count as loss.
+At the end of T302 the real dump had 10 tables with loss; T303 found the cause of each one (§35). Current state: no table loses lines.
+Comparison with the package in §35.
 
-**Cena de roteiro (`TC`, `TV`).** O servidor manda `TC<cena>|<data>`; o cliente toca a cena e responde `TV<0 ou 1>|<casa>|<direção>`; o servidor põe o
-personagem na casa e, se foi até o fim, segue o roteiro. O jogo de referência só inicia cena por roteiro (a chamada do tutorial de começo de jogo
-está comentada): o roteiro dos quatro ferreiros das masmorras (modelos 1278 a 1281). `DC` neles manda a pergunta 7674 com as respostas 7695 e 7696; a
-7695 acaba o diálogo e toca a cena dos dados (94 a 97); dado ganho dá o objeto 11525, `Im0207` e toca a cena do baú (98 a 101); baú ganho leva o
-personagem ao mapa 1113, casa 199. A 7696 leva ao mesmo mapa sem cena. Cena não ganha não leva a lugar nenhum. Código: `session/scenario.rs`.
+**Script scene (`TC`, `TV`).** The server sends `TC<cena>|<data>`; the client plays the scene and answers `TV<0 or 1>|<casa>|<direção>`; the server puts the
+character on the cell and, if it went to the end, follows the script. The reference game starts a scene only by script (the call of the start-of-game tutorial
+is commented out): the script of the four blacksmiths of the dungeons (models 1278 to 1281). `DC` on them sends question 7674 with answers 7695 and 7696; 7695
+ends the dialogue and plays the dice scene (94 to 97); a won die gives object 11525, `Im0207` and plays the chest scene (98 to 101); a won chest takes the
+character to map 1113, cell 199. 7696 takes to the same map without a scene. A scene not won takes nowhere. Code: `session/scenario.rs`.
 
-## 35. Perdas do `--check`: causa de cada tabela (volta T303)
+## 35. `--check` losses: cause of each table (round T303)
 
-No dump real (9 arquivos de `db-init`, em ordem) a T302 mostrava 10 tabelas que perdiam linhas. Cada uma foi lida contra o que a referência faz com a tabela;
-o importador passa a guardar tudo o que a referência guarda, e o que a referência também deixa de fora vira **salto esperado** na saída do `--check`,
-com o motivo. Resultado do `--check` depois da volta: nenhuma tabela perde linhas; três têm saltos esperados.
+In the real dump (9 files of `db-init`, in order) T302 showed 10 tables that lost lines. Each one was read against what the reference does with the table;
+the importer now keeps everything the reference keeps, and what the reference also leaves out becomes an **expected skip** in the `--check` output,
+with the reason. Result of `--check` after the round: no table loses lines; three have expected skips.
 
-| Tabela | Causa | Resultado |
+| Table | Cause | Result |
 |---|---|---|
-| sorts levels (57) | o importador exigia `-1` no campo 16; a referência não lê esse campo e lê o nível pela posição, com a vírgula deslocando os campos (e PA que não lê vale 6) | corrigido: 10.915 de 10.915 |
-| monsters (39) | monstros com a lista de graus vazia: a referência cria um modelo vazio que nenhuma luta usa, e os arquivos escrevem monstros por grau | salto esperado: 39 |
-| monsters grades (130) | 94 itens de grau sem `@` (marcador), 22 sem item de ficha, 11 sem item de feitiço e 3 de forma curta que a referência também não lê (`1@`): a referência deixa o grau de fora | salto esperado: 130 (a forma curta que a referência lê, P-M5, continua pendente e **não** é salto esperado; não há caso no dump) |
-| drops (37) | 2 de objeto sem modelo (a referência também pula) e 35 de monstro sem grau (modelo vazio, ver acima) | salto esperado: 37 |
-| pets (1) | o ganho de um familiar tem um terceiro campo depois de `|` (`d6|368#369|757`); a referência lê só os dois primeiros | corrigido: o terceiro campo sai da linha escrita, porque o leitor do servidor o recusa |
-| world_base_trunks (12) | o importador recusava número menor que 1; a referência aceita qualquer número, e o dump tem os baús de número -1 a -12, sem casa | corrigido: o importador escreve o número como está; o leitor do servidor guarda o número negativo como seu complemento de dois (nunca colide com os que o jogo cria) |
-| extra_monster (1) | lista de subáreas com vírgula no fim (`8,71,`); a referência corta o item vazio do fim | corrigido: o item vazio do fim é descartado em toda lista de números |
-| full_morphs (4) | quebra de linha ou espaço no fim do texto de feitiços (ids 7, 8, 9 e 12) | corrigido: o texto é aparado |
-| objectsactions (23) | 22 linhas de tipo `-1` (efeito vazio da referência) e 1 com quebra de linha nos argumentos | corrigido: o tipo `-1` é aceito (o leitor do servidor também; nenhum passo sai dele, e o objeto continua pelos efeitos próprios) e a quebra de linha do fim é aparada |
-| schemafights (1) | quebra de linha no fim do código de casas (id 34) | corrigido: o texto é aparado |
+| sorts levels (57) | the importer required `-1` in field 16; the reference does not read that field and reads the level by position, with the comma shifting the fields (and AP that does not read is worth 6) | corrected: 10,915 of 10,915 |
+| monsters (39) | monsters with the empty grade list: the reference creates an empty model that no fight uses, and the files write monsters per grade | expected skip: 39 |
+| monsters grades (130) | 94 grade items without `@` (marker), 22 without a sheet item, 11 without a spell item and 3 of short form that the reference also does not read (`1@`): the reference leaves the grade out | expected skip: 130 (the short form that the reference reads, P-M5, stays pending and is **not** an expected skip; there is no case in the dump) |
+| drops (37) | 2 of an object without a model (the reference also skips) and 35 of a monster without a grade (empty model, see above) | expected skip: 37 |
+| pets (1) | the gain of a familiar has a third field after `|` (`d6|368#369|757`); the reference reads only the first two | corrected: the third field comes out of the written line, because the server's reader refuses it |
+| world_base_trunks (12) | the importer refused a number less than 1; the reference accepts any number, and the dump has the chests with numbers -1 to -12, without a cell | corrected: the importer writes the number as it is; the server's reader keeps the negative number as its two's complement (never collides with those the game creates) |
+| extra_monster (1) | list of subareas with a trailing comma (`8,71,`); the reference cuts the empty item at the end | corrected: the empty item at the end is discarded in every list of numbers |
+| full_morphs (4) | line break or space at the end of the spell text (ids 7, 8, 9 and 12) | corrected: the text is trimmed |
+| objectsactions (23) | 22 lines of type `-1` (the reference's empty effect) and 1 with a line break in the arguments | corrected: type `-1` is accepted (the server's reader too; no step comes out of it, and the object keeps going by its own effects) and the line break at the end is trimmed |
+| schemafights (1) | line break at the end of the cell code (id 34) | corrected: the text is trimmed |
 
-**Comparação com o pacote do servidor** (arquivos regenerados em pasta própria, sem a linha de cabeçalho `#` do pacote): só ganham linhas, sem perder nenhuma,
-`acoes-objeto.txt` (1.132 → 1.155), `baus.txt` (331 → 343), `esquemas-luta.txt` (81 → 82), `familiares.txt` (137 → 138), `monstros-extras.txt` (317 → 318) e
-`morfos.txt` (22 → 26). Mudam de forma (a Rust escreve o formato da spec, o pacote o do conversor em Python) `feiticos.txt`, `feiticos-criticos.txt`,
-`feiticos-alvos.txt`, `feiticos-nivel.txt` (10.805 → 10.915), `monstros.txt`, `monstros-fichas.txt` e `monstros-recompensas.txt` (6.825 graus), `drops.txt`
-(23.403 → 22.822) e `grupos-mapas.txt` (4.742 → 5.031). O `feiticos-classe.txt` sai vazio na Rust (P-S2) e o `masmorras.txt` do pacote tem edições
-de voltas seguintes: não se substituem. `mercados.txt`, `experiencia.txt` e `feiticos-tipos.txt` têm os mesmos dados e só perdem o cabeçalho.
+**Comparison with the server package** (files regenerated in a folder of their own, without the `#` header line of the package): they only gain lines, without losing any,
+`acoes-objeto.txt` (1,132 → 1,155), `baus.txt` (331 → 343), `esquemas-luta.txt` (81 → 82), `familiares.txt` (137 → 138), `monstros-extras.txt` (317 → 318) and
+`morfos.txt` (22 → 26). They change shape (Rust writes the spec's format, the package the converter's in Python) `feiticos.txt`, `feiticos-criticos.txt`,
+`feiticos-alvos.txt`, `feiticos-nivel.txt` (10,805 → 10,915), `monstros.txt`, `monstros-fichas.txt` and `monstros-recompensas.txt` (6,825 grades), `drops.txt`
+(23,403 → 22,822) and `grupos-mapas.txt` (4,742 → 5,031). The `feiticos-classe.txt` comes out empty in Rust (P-S2) and the `masmorras.txt` of the package has edits
+from later rounds: they are not replaced. `mercados.txt`, `experiencia.txt` and `feiticos-tipos.txt` have the same data and only lose the header.
 
-## Feitiços regenerados pelo importador em Rust (20/12/2026)
+## Spells regenerated by the importer in Rust (20/12/2026)
 
-As tabelas `feiticos.txt`, `feiticos-criticos.txt`, `feiticos-alvos.txt` e `feiticos-nivel.txt` do pacote vinham do
-gerador antigo em Python, que só guardava duração, chance e dados quando o efeito do dump tinha os sete campos, e nunca
-guardava o terceiro valor. Efeito com seis campos (sem dados) perdia a duração: 1.735 níveis tinham alguma diferença
-real, e os 305 efeitos 950/951 perdiam o número do estado. As quatro tabelas agora saem de
-`retro-importer --only spells --dump 04-game.sql ... --dump 09-...sql --out <pasta à parte>` (efeito
-`id,min,max,terceiro,turnos,chance,dados`); `feiticos-classe.txt` continua vindo do pacote antigo (o importador o grava
-vazio). Prova: os testes de `game-server` e `server` passaram com as tabelas novas antes da troca (2.050, nenhuma falha).
+The tables `feiticos.txt`, `feiticos-criticos.txt`, `feiticos-alvos.txt` and `feiticos-nivel.txt` of the package came from the
+old generator in Python, which only kept duration, chance and dice when the dump's effect had the seven fields, and never
+kept the third value. An effect with six fields (no dice) lost its duration: 1,735 levels had some
+real difference, and the 305 effects 950/951 lost the state number. The four tables now come out of
+`retro-importer --only spells --dump 04-game.sql ... --dump 09-...sql --out <pasta à parte>` (effect
+`id,min,max,terceiro,turnos,chance,dados`); `feiticos-classe.txt` keeps coming from the old package (the importer writes it
+empty). Proof: the tests of `game-server` and `server` passed with the new tables before the swap (2,050, no failure).

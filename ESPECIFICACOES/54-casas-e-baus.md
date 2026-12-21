@@ -1,241 +1,241 @@
-# 54 — Casas e baús
+# 54 — Houses and chests
 
-Escopo: as casas do mundo (porta, mapa de dentro, preço), comprar e vender, o código da porta, entrar e sair, a casa de
-guilda e seus direitos, e os baús que ficam dentro das casas (abrir com código, pôr e tirar itens e kamas). Este arquivo
-cresce por voltas; cada volta tem a sua seção. Regras do jogo; onde algo não está claro, fica fora e entra na lista de
-pendências da seção.
+Scope: the houses in the world (door, inside map, price), buying and selling, the door code, entering and leaving, the guild
+house and its rights, and the chests inside the houses (open with a code, put in and take out items and kamas). This file
+grows by rounds; each round has its own section. Game rules; where something is not clear, it stays out and goes into the list of
+pending items of the section.
 
-**Estado: regras não provadas contra o servidor real rodando.**
+**Status: rules not yet proven against the real server running.**
 
-## 1. Casas: tabela, dono, comprar, vender, código, entrar
+## 1. Houses: table, owner, buy, sell, code, enter
 
-### 1.1 O que a comunidade descreve
+### 1.1 What the community describes
 
-Guias da comunidade dizem que uma casa à venda tem uma placa na porta, que cada conta pode ter uma casa só, que quem
-compra paga o preço da placa ao vendedor, que o dono põe um código de oito dígitos na porta e que quem não sabe o código
-não entra. Dizem também que o dono pode pôr a casa à venda por qualquer preço e tirá-la da venda. Isso bate com o jogo.
-Divergências, que ficam como pendência: a comunidade fala em imposto sobre a venda e em casa que volta à venda quando o
-dono some por muito tempo; o jogo daqui não tem nenhum dos dois.
+Community guides say that a house for sale has a sign on the door, that each account can have only one house, that whoever
+buys pays the sign's price to the seller, that the owner puts an eight-digit code on the door and that whoever does not know the code
+does not enter. They also say that the owner can put the house up for sale at any price and take it off sale. This matches the game.
+Divergences, which stay as pending items: the community speaks of a tax on the sale and of a house that goes back on sale when the
+owner disappears for a long time; the game here has neither of the two.
 
-### 1.2 A tabela das casas
+### 1.2 The house table
 
-Cada casa tem número, mapa e célula da porta (por fora), mapa e célula de dentro, e o preço de partida. O importador
-escreve `casas.txt`, uma linha por casa: `número:mapa da porta:célula da porta:mapa de dentro:célula de dentro:preço`.
-A tabela do despejo tem as colunas `id`, `map_id`, `cell_id`, `mapid`, `caseid` e, quando existe, `saleBase` (o preço); sem
-a coluna o preço é 0 e a casa não está à venda. Linha que não lê fica de fora e é avisada; número repetido: vale o primeiro.
-Sem o arquivo não há casas.
+Each house has a number, a map and cell for the door (outside), a map and cell for the inside, and the starting price. The importer
+writes `casas.txt`, one line per house: `número:mapa da porta:célula da porta:mapa de dentro:célula de dentro:preço`.
+The dump table has the columns `id`, `map_id`, `cell_id`, `mapid`, `caseid` and, when it exists, `saleBase` (the price); without
+the column the price is 0 and the house is not for sale. A line that does not read is left out and reported; a repeated number: the first one counts.
+Without the file there are no houses.
 
-O que muda no jogo é guardado por casa: dono (a conta, ou ninguém), preço de venda (0: não está à venda), código (texto;
-`-` quando não há), guilda (0: nenhuma) e direitos da guilda (um número, ver 1.9). Uma casa que ainda não mudou tem
-ninguém como dono, preço de partida, código `-`, guilda 0 e direitos 0. O estado vai para o armazenamento (formato 10,
-tabela `houses`).
+What changes in the game is stored per house: owner (the account, or nobody), sale price (0: not for sale), code (text;
+`-` when there is none), guild (0: none) and guild rights (a number, see 1.9). A house that has not changed yet has
+nobody as owner, starting price, code `-`, guild 0 and rights 0. The state goes to storage (format 10,
+table `houses`).
 
-### 1.3 Objetos e habilidades
+### 1.3 Objects and skills
 
-A porta de uma casa é um objeto interativo de um dos gráficos de 6700 a 6776 na célula da porta. As habilidades são:
-81 trancar (pôr código), 84 entrar, 97 comprar, 98 e 108 vender (ou mudar o preço). A casa de uma porta é a que tem esse mapa
-e essa célula de porta; sem casa, nada acontece. As mesmas habilidades 81, 97 e 98/108 chegam também de dentro da casa
-pelo painel (`GA507<habilidade>`) e valem para a casa em que o personagem está (ver 1.4).
+The door of a house is an interactive object of one of the graphics from 6700 to 6776 on the door cell. The skills are:
+81 lock (set a code), 84 enter, 97 buy, 98 and 108 sell (or change the price). The house of a door is the one that has that map
+and that door cell; without a house, nothing happens. The same skills 81, 97 and 98/108 also arrive from inside the house
+through the panel (`GA507<habilidade>`) and apply to the house the character is in (see 1.4).
 
-### 1.4 Entrar
+### 1.4 Entering
 
-Habilidade 84. Se o mapa de dentro não existe, ou a célula de dentro não anda, a casa está quebrada e nada acontece (o
-jogo manda um texto; o texto não está claro, ver pendências). Montado: `Im1118` e nada mais. Depois disso o personagem
-passa a "estar na casa" desta porta (o jogo guarda a casa, mesmo quando a entrada não deu certo), e a casa tenta recebê-lo:
+Skill 84. If the inside map does not exist, or the inside cell is not walkable, the house is broken and nothing happens (the
+game sends a text; the text is not clear, see pending items). Built: `Im1118` and nothing else. After that the character
+starts to "be in the house" of this door (the game keeps the house, even when the entry did not work), and the house tries to receive it:
 
-1. Em luta ou ocupado (diálogo, loja, banco, troca, oficina, estábulo, lista de zaaps, janela de código): nada mais.
-2. O dono (mesma conta), ou membro da guilda da casa quando a casa dá o direito "entrar sem código" (ver 1.9): entra sem
-   código.
-3. Casa com dono: o servidor pede o código, `KCK0|8` (o 8 é a quantidade de dígitos).
-4. Casa sem dono: entra sem código.
+1. In a fight or busy (dialogue, shop, bank, exchange, workshop, stable, zaap list, code window): nothing else.
+2. The owner (same account), or a member of the house's guild when the house grants the right "enter without code" (see 1.9): enters without
+   code.
+3. House with an owner: the server asks for the code, `KCK0|8` (the 8 is the number of digits).
+4. House without an owner: enters without code.
 
-Entrar é: o personagem vai para o mapa e a célula de dentro (uma troca de mapa; o cliente pede o conteúdo de novo) e a
-janela de código fecha (`KV`). O personagem deixa de "estar na casa" quando chega ao mapa da porta (por fora).
+Entering means: the character goes to the inside map and cell (a map change; the client asks for the content again) and the
+code window closes (`KV`). The character stops "being in the house" when it reaches the door's map (outside).
 
-`KK0|<código>`: o servidor tenta entrar com o código, para a casa em que o personagem está. Entra quando o código é igual
-ao guardado e a casa não tem o direito "entrada proibida aos de fora da guilda" (ver 1.9; o jogo não olha se quem digita é
-da guilda). Senão responde `KKE` e `KV`. `KV` do cliente fecha a janela.
+`KK0|<código>`: the server tries to enter with the code, for the house the character is in. Enters when the code equals the
+stored one and the house does not have the right "entry forbidden to outsiders of the guild" (see 1.9; the game does not check whether whoever
+types is in the guild). Otherwise it answers `KKE` and `KV`. The client's `KV` closes the window.
 
-### 1.5 Trancar (pôr o código)
+### 1.5 Lock (set the code)
 
-Habilidade 81: o personagem fica "pondo código" e recebe `KCK1|8`. `KK1|<código>` troca o código: só vale se o personagem
-é o dono; o código novo é o texto todo depois do `|` (o jogo não confere tamanho nem conteúdo); em qualquer caso a
-janela fecha (`KV`). Sem estar "pondo código", o `KK1` não faz nada.
+Skill 81: the character becomes "setting a code" and receives `KCK1|8`. `KK1|<código>` changes the code: it only counts if the character
+is the owner; the new code is all the text after the `|` (the game does not check size or content); in any case the
+window closes (`KV`). Without being "setting a code", `KK1` does nothing.
 
-### 1.6 Comprar
+### 1.6 Buy
 
-Habilidade 97 na porta: o personagem passa a estar na casa e recebe `hCK<casa>|<preço>`. O cliente responde `hB`:
+Skill 97 at the door: the character starts to be in the house and receives `hCK<casa>|<preço>`. The client answers `hB`:
 
-- se o personagem (conta) já é dono de alguma casa: `Im132;1` e nada mais;
-- se não tem kamas para o preço: nada acontece (a janela fica aberta);
-- senão: paga o preço; os itens dos baús da casa vão para o banco do dono antigo (quando há), os kamas dos baús (mais o
-  preço) vão para o banco do dono antigo (quando há; sem dono antigo os kamas dos baús somem); os baús voltam a ter zero
-  kamas, código `-` e o comprador como dono; a casa passa a ter o comprador como dono, preço 0, guilda 0, direitos 0 e
-  código `-`. O comprador recebe a ficha (`As`) e `hV`; quem está no mapa da porta recebe de novo os avisos das casas do
-  mapa (1.8). O dono antigo, se estiver no jogo, recebe um aviso: "Uma casa que lhe pertencia foi vendida por N kamas".
+- if the character (account) already owns some house: `Im132;1` and nothing else;
+- if it does not have the kamas for the price: nothing happens (the window stays open);
+- otherwise: pays the price; the items of the house's chests go to the bank of the old owner (when there is one), the kamas of the chests (plus
+  the price) go to the bank of the old owner (when there is one; without an old owner the kamas of the chests vanish); the chests go back to having zero
+  kamas, code `-` and the buyer as owner; the house comes to have the buyer as owner, price 0, guild 0, rights 0 and
+  code `-`. The buyer receives the sheet (`As`) and `hV`; whoever is on the door's map receives again the notices of the houses of the
+  map (1.8). The old owner, if in the game, receives a notice: "A house that belonged to you was sold for N kamas".
 
-O jogo não confere se a casa está à venda (preço 0) antes de vender; aqui a compra de casa com preço 0 é recusada (uma
-casa que não está à venda não pode ser tomada de graça; ver pendências).
+The game does not check whether the house is for sale (price 0) before selling; here buying a house with price 0 is refused (a
+house that is not for sale cannot be taken for free; see pending items).
 
-### 1.7 Vender
+### 1.7 Sell
 
-Habilidade 98 ou 108: se o personagem é o dono, recebe `hCK<casa>|<preço atual>`. O cliente responde `hS<preço>`: só vale
-para o dono; o servidor manda `hV` e `hSK<casa>|<preço>`, guarda o preço e reenvia os avisos das casas do mapa a quem está
-nele. Preço 0 tira a casa da venda. Preço que não lê como número sem sinal não faz nada (o jogo aceitaria preço
-negativo, que também significa "não está à venda"). `hV` do cliente fecha a janela.
+Skill 98 or 108: if the character is the owner, it receives `hCK<casa>|<preço atual>`. The client answers `hS<preço>`: it only counts
+for the owner; the server sends `hV` and `hSK<casa>|<preço>`, stores the price and resends the notices of the map's houses to whoever is
+on it. Price 0 takes the house off sale. A price that does not read as an unsigned number does nothing (the game would accept a
+negative price, which also means "not for sale"). The client's `hV` closes the window.
 
-### 1.8 Avisos das casas de um mapa
+### 1.8 Notices of a map's houses
 
-Quando o personagem entra num mapa (pedido do conteúdo, `GI`), recebe um aviso por casa cuja porta está no mapa:
-`hP<casa>|<dono>;<à venda: 1 ou 0>` e, se a casa tem guilda, `;<nome da guilda>;<brasão>` quando o brasão aparece para ele
-(1.9). O dono mostrado é o nome da conta (ver pendências); sem dono, vazio. Quem é dono da casa recebe ainda
-`hL+|<casa>;0;<à venda>;<preço>` (o `0` é o campo de acesso, que o jogo nunca muda). Uma guilda com menos de 10 membros
-(e número maior que 2) perde a casa nesse momento.
+When the character enters a map (content request, `GI`), it receives one notice per house whose door is on the map:
+`hP<casa>|<dono>;<à venda: 1 ou 0>` and, if the house has a guild, `;<nome da guilda>;<brasão>` when the crest shows to it
+(1.9). The owner shown is the account name (see pending items); without an owner, empty. Whoever owns the house also receives
+`hL+|<casa>;0;<à venda>;<preço>` (the `0` is the access field, which the game never changes). A guild with fewer than 10 members
+(and number greater than 2) loses the house at that moment.
 
-### 1.9 Direitos da casa de guilda
+### 1.9 Guild house rights
 
-Os direitos são bits: 2 mostrar o brasão aos membros da guilda, 4 mostrar o brasão aos outros, 8 membros da guilda entram
-sem código, 16 ninguém entra pelo código (entrada proibida aos de fora), 32 membros da guilda abrem os baús sem código,
-64 baús proibidos aos de fora, 128 membros da guilda se teleportam para a casa, 256 repouso (o jogo não usa este bit em
-nada; pendência). O valor 1 e os bits acima de 256 não são direitos da casa (o jogo cai num erro com eles; aqui são
-descartados). Quem muda esses direitos e como a casa entra e sai da guilda está na seção 3.
+The rights are bits: 2 show the crest to the guild members, 4 show the crest to the others, 8 guild members enter
+without code, 16 nobody enters by the code (entry forbidden to outsiders), 32 guild members open the chests without code,
+64 chests forbidden to outsiders, 128 guild members teleport to the house, 256 rest (the game does not use this bit for
+anything; pending item). The value 1 and the bits above 256 are not house rights (the game falls into an error with them; here they are
+discarded). Who changes these rights and how the house enters and leaves the guild is in section 3.
 
-### 1.10 Expulsar
+### 1.10 Expel
 
-`hQ<id>`: o dono manda para fora um personagem que está no mesmo mapa (dentro da casa), no jogo e fora de luta: ele vai
-para o mapa e a célula da porta, e recebe `Im018;<nome do dono>`. O que não é dono não faz nada.
+`hQ<id>`: the owner sends out a character that is on the same map (inside the house), in the game and out of a fight: it goes
+to the door's map and cell, and receives `Im018;<nome do dono>`. Whoever is not the owner does nothing.
 
-### 1.11 Pendências desta seção
+### 1.11 Pending items of this section
 
-1. O texto que o jogo manda quando a casa está quebrada (mapa de dentro faltando ou célula que não anda) não está claro: nada
-   é mandado.
-2. O nome do dono no aviso é o apelido da conta; o servidor de jogo daqui só conhece o nome da conta e usa esse.
-3. O jogo não confere preço 0 na compra; aqui recusamos (ver 1.6). O autor decide.
-4. Teleportes para a própria casa por item (ações de item "ir para casa") ficam com a volta dos itens.
-5. Divergências da comunidade (1.1): imposto sobre venda e casa abandonada.
+1. The text the game sends when the house is broken (inside map missing or cell that does not walk) is not clear: nothing
+   is sent.
+2. The owner's name in the notice is the account's nickname; the game server here only knows the account name and uses that.
+3. The game does not check a price of 0 on purchase; here we refuse (see 1.6). The author decides.
+4. Teleports to one's own house by item (item actions "go home") stay with the return of the items.
+5. Community divergences (1.1): tax on sale and abandoned house.
 
-## 2. Baús: tabela, abrir, código, itens e kamas
+## 2. Chests: table, open, code, items and kamas
 
-### 2.1 O que a comunidade descreve
+### 2.1 What the community describes
 
-Guias da comunidade dizem que cada casa tem baús, que o baú abre com um código que o dono escolhe, que o dono e os
-membros de guilda autorizados abrem sem código, que o baú guarda itens e kamas sem limite de peso e que dois jogadores
-podem olhar o mesmo baú ao mesmo tempo. Isso bate com o jogo. Divergência, que fica como pendência: a comunidade diz que
-qualquer pessoa que sabe o código abre o baú; no jogo daqui isso só vale para membros da guilda da casa (ver 2.4).
+Community guides say that each house has chests, that the chest opens with a code that the owner chooses, that the owner and the
+authorized guild members open it without code, that the chest keeps items and kamas with no weight limit, and that two players can
+look at the same chest at the same time. This matches the game. Divergence, which stays as a pending item: the community says
+anyone who knows the code opens the chest; in the game here this only applies to members of the house's guild (see 2.4).
 
-### 2.2 A tabela dos baús
+### 2.2 The chest table
 
-Cada baú tem número, casa, mapa e célula. O importador escreve `baus.txt`, uma linha por baú: `número:casa:mapa:célula`,
-a partir da tabela do despejo `world_base_trunks` (colunas `id`, `id_house`, `mapid`, `cellid`); linha que não lê fica de fora
-e é avisada; número repetido: vale o primeiro. O que muda é guardado por baú: casa, mapa e célula (para o baú que o jogo
-cria sozinho, ver 2.3), dono (a conta, ou ninguém), código (`-` quando não há) e kamas. O estado vai para o armazenamento
-(tabela `chests`, formato 10). Os itens do baú são objetos do inventário em nome de `#<número do baú>`, como os do banco
-são em nome de `@<conta>`; os números dos objetos continuam únicos no mundo.
+Each chest has a number, house, map and cell. The importer writes `baus.txt`, one line per chest: `número:casa:mapa:célula`,
+from the dump table `world_base_trunks` (columns `id`, `id_house`, `mapid`, `cellid`); a line that does not read is left out
+and reported; a repeated number: the first one counts. What changes is stored per chest: house, map and cell (for the chest that the game
+creates by itself, see 2.3), owner (the account, or nobody), code (`-` when there is none) and kamas. The state goes to storage
+(table `chests`, format 10). The chest's items are inventory objects under the name `#<número do baú>`, as the bank's
+are under the name `@<conta>`; the object numbers remain unique in the world.
 
-### 2.3 Objetos e habilidades
+### 2.3 Objects and skills
 
-O baú é um objeto interativo de gráfico 7350, 7351 ou 7353 numa célula do mapa de dentro da casa. As habilidades são 104
-abrir e 105 pôr o código. Abrir só vale com o personagem "na casa" (1.4). Quando a célula não tem baú na tabela, o jogo cria
-um: da casa em que o personagem está, nesse mapa e nessa célula, com o dono da casa, código `-` e zero kamas, com o número
-seguinte ao maior. Aqui o baú só é criado quando o mapa é o de dentro da casa (o jogo não confere; ver pendências).
+The chest is an interactive object of graphic 7350, 7351 or 7353 on a cell of the house's inside map. The skills are 104
+open and 105 set the code. Opening only counts with the character "in the house" (1.4). When the cell has no chest in the table, the game
+creates one: from the house the character is in, on that map and that cell, with the house's owner, code `-` and zero kamas, with the number
+after the largest. Here the chest is only created when the map is the house's inside map (the game does not check; see pending items).
 
-### 2.4 Abrir
+### 2.4 Open
 
-Habilidade 104; em luta ou ocupado: nada. Se o dono da casa é o personagem (mesma conta) e o dono do baú é outro, o baú
-passa a ser dele. Depois:
+Skill 104; in a fight or busy: nothing. If the house's owner is the character (same account) and the chest's owner is someone else, the chest
+becomes theirs. Then:
 
-1. O dono do baú, ou membro da guilda da casa quando a casa dá o direito "baús sem código" (1.9): abre sem código.
-2. Membro da guilda da casa sem esse direito: recebe o pedido de código `KCK0|8`, e o `KK0|<código>` seguinte vale para o
-   baú: abre quando o código é igual ao do baú; senão `KKE`, `KV`, e o pedido acaba. Não confere o direito "baús proibidos
-   aos de fora".
-3. Quem não tem guilda e a casa dá o direito "baús proibidos aos de fora": recebe o texto "este baú só abre para
-   membros da guilda" e nada mais.
-4. Baú com dono (de quem não é do caso 1 a 3): recebe o pedido `KCK0|8`, mas o jogo não marca o pedido como de baú, então o
-   `KK0|<código>` seguinte é lido como o código da porta da casa (1.4). Na prática um visitante sem guilda não abre o baú
-   (ver pendências).
-5. Baú sem dono: nada acontece.
+1. The chest's owner, or a member of the house's guild when the house grants the right "chests without code" (1.9): opens without code.
+2. A member of the house's guild without that right: receives the code request `KCK0|8`, and the next `KK0|<código>` counts for the
+   chest: opens when the code equals the chest's; otherwise `KKE`, `KV`, and the request ends. It does not check the right "chests forbidden to
+   outsiders".
+3. Whoever has no guild and the house grants the right "chests forbidden to outsiders": receives the text "this chest only opens for
+   guild members" and nothing else.
+4. Chest with an owner (from someone who is not in cases 1 to 3): receives the request `KCK0|8`, but the game does not mark the request as a chest one, so the
+   next `KK0|<código>` is read as the code of the house's door (1.4). In practice a visitor without a guild does not open the chest
+   (see pending items).
+5. Chest without an owner: nothing happens.
 
-Abrir é: `ECK5`, `EL<conteúdo>` (a lista como a do banco, objetos `O<objeto>;` e `G<kamas>` quando há) e `KV`; o personagem
-fica com o baú aberto. Vários personagens podem ter o mesmo baú aberto. `EV` fecha.
+Opening means: `ECK5`, `EL<conteúdo>` (the list like the bank's, objects `O<objeto>;` and `G<kamas>` when there are any) and `KV`; the character
+keeps the chest open. Several characters can have the same chest open. `EV` closes it.
 
-### 2.5 Código do baú
+### 2.5 Chest code
 
-Habilidade 105 (o dono não é conferido): o personagem recebe `KCK1|8` e fica "pondo o código do baú". `KK1|<código>` troca o
-código só quando o dono do baú é a conta do personagem; a janela fecha (`KV`) em qualquer caso.
+Skill 105 (the owner is not checked): the character receives `KCK1|8` and becomes "setting the chest code". `KK1|<código>` changes the
+code only when the chest's owner is the character's account; the window closes (`KV`) in any case.
 
-### 2.6 Itens e kamas
+### 2.6 Items and kamas
 
-Valem as regras do banco (spec 21 §4) com estas diferenças. `EMO+<objeto>|<quantidade>` põe do saco no baú, `EMO-` tira.
-Quantidade 0 ou negativa não faz nada; mais do que há, leva o que há. Objeto equipado, ou objeto que já tem dono gravado (o
-efeito 987), não entra no baú. O baú não passa de 10000 objetos diferentes; passando, nada entra (o jogo manda um texto que
-não está claro; ver pendências). Um objeto igual ao que já está no baú soma a quantidade nele. Quem move recebe os pacotes
-do saco e os de `EsK` do baú, e os outros que estão com o mesmo baú aberto recebem os de `EsK` (`EsKO+<objeto>|<quantidade>|
-<modelo>|<efeitos>`, `EsKO-<objeto>`, `EsKG<kamas>`). `EMG<kamas>` põe kamas no baú (positivo, cortado ao que o personagem tem)
-ou tira (negativo, cortado ao que o baú tem); quem move recebe a ficha (`As`).
+The bank rules apply (spec 21 §4) with these differences. `EMO+<objeto>|<quantidade>` puts from the bag into the chest, `EMO-` takes out.
+A quantity of 0 or negative does nothing; more than there is, takes what there is. An equipped object, or an object that already has a recorded owner (the
+effect 987), does not enter the chest. The chest does not go past 10000 different objects; going past, nothing enters (the game sends a text that
+is not clear; see pending items). An object equal to one already in the chest adds the quantity to it. Whoever moves receives the packets
+of the bag and those of `EsK` of the chest, and the others who have the same chest open receive those of `EsK` (`EsKO+<objeto>|<quantidade>|
+<modelo>|<efeitos>`, `EsKO-<objeto>`, `EsKG<kamas>`). `EMG<kamas>` puts kamas in the chest (positive, cut to what the character has)
+or takes them out (negative, cut to what the chest has); whoever moves receives the sheet (`As`).
 
-### 2.7 Comprar uma casa e os baús
+### 2.7 Buying a house and the chests
 
-Na compra (1.6): se a casa tinha dono, os itens de cada baú vão para o banco do dono antigo; os kamas de cada baú vão para o
-banco dele junto com o preço; os baús ficam com zero kamas, código `-` e o comprador como dono. Sem dono antigo os itens
-ficam onde estão e os kamas dos baús somem.
+On purchase (1.6): if the house had an owner, the items of each chest go to the bank of the old owner; the kamas of each chest go to
+their bank together with the price; the chests keep zero kamas, code `-` and the buyer as owner. Without an old owner the items
+stay where they are and the chests' kamas vanish.
 
-### 2.9 A lixeira (habilidade 153)
+### 2.9 The trash bin (skill 153)
 
-Uma lixeira (objeto que não é de baú) com a habilidade 153 abre o baú que a tabela guarda na célula dela, sem código e dentro
-ou fora de casa (o jogo abre com a chave `-`). Quem já tem o baú aberto bloqueia: o segundo recebe `Im120`. Célula sem baú
-na tabela: nada. O baú aberto assim usa as mesmas trocas de objetos e kamas (§2.6).
+A trash bin (an object that is not a chest) with skill 153 opens the chest that the table keeps on its cell, without code and inside or
+outside a house (the game opens it with the key `-`). Whoever already has the chest open is blocked: the second receives `Im120`. A cell without a chest
+in the table: nothing. The chest opened this way uses the same object and kamas exchanges (§2.6).
 
-### 2.8 Pendências desta seção
+### 2.8 Pending items of this section
 
-1. Um visitante sem guilda não consegue abrir o baú com o código (o código vai para a porta). O jogo parece não ter
-   querido isso; o autor decide se o código passa a valer para o baú.
-2. O jogo, quando a casa em que o personagem está é a dele e o baú é de outro dono, compara o número do personagem com o da
-   conta; aqui só vale a regra de 2.4 (o dono da casa vira dono do baú ao abri-lo).
-3. Os textos do baú cheio e do baú só para guilda não estão claros; vão como avisos simples.
-4. O baú criado sozinho só em mapa de dentro da casa (2.3) e os itens com dono gravado (2.6) são cuidados daqui, não do jogo.
-5. A habilidade 153 (lixeira) abre um baú: feito em 18/12 (§2.9).
+1. A visitor without a guild cannot open the chest with the code (the code goes to the door). The game seems not to have
+   wanted this; the author decides whether the code starts to apply to the chest.
+2. The game, when the house the character is in is its own and the chest belongs to another owner, compares the character's number with the account's;
+   here only the rule of 2.4 applies (the house's owner becomes the chest's owner when opening it).
+3. The texts of the full chest and of the guild-only chest are not clear; they go as simple notices.
+4. The chest created by itself only on a house's inside map (2.3) and the items with a recorded owner (2.6) are handled here, not by the game.
+5. Skill 153 (trash bin) opens a chest: done on 18/12 (§2.9).
 
-## 3. Casas de guilda: pôr na guilda, direitos, lista e teleporte
+## 3. Guild houses: putting in the guild, rights, list and teleport
 
-### 3.1 O que a comunidade descreve
+### 3.1 What the community describes
 
-Guias da comunidade dizem que o dono de uma casa pode pôr a casa na guilda dele, que a guilda precisa de pelo menos dez
-membros e que o número de casas da guilda cresce com o nível dela (uma a cada dez níveis). Dizem que o dono escolhe o que a
-guilda pode: ver o brasão na porta, entrar sem código, abrir os baús sem código, se teleportar para a casa com a poção de
-guilda. Isso bate com o jogo. Divergência, que fica como pendência: a comunidade fala em limite de uma casa por guilda a
-partir do nível 10 e em direito de repouso; o jogo daqui limita a nível dividido por dez e não usa o direito de repouso.
+Community guides say that the owner of a house can put the house in their guild, that the guild needs at least ten
+members and that the number of the guild's houses grows with its level (one every ten levels). They say the owner chooses what the
+guild can do: see the crest on the door, enter without code, open the chests without code, teleport to the house with the guild potion.
+This matches the game. Divergence, which stays as a pending item: the community speaks of a limit of one house per guild
+from level 10 and of a rest right; the game here limits by level divided by ten and does not use the rest right.
 
-### 3.2 O painel de guilda da casa
+### 3.2 The guild panel of the house
 
-`hG` (sem texto), com o personagem em uma casa (1.4) e numa guilda: o servidor responde `hG<casa>` quando a casa não tem
-guilda, ou `hG<casa>;<nome da guilda>;<brasão>;<direitos>` quando tem. `hG+` põe a casa na guilda do personagem, com direitos 0
-e `hG-` tira a casa da guilda (direitos 0); depois dos dois o servidor manda o painel de novo. `hG<número>` guarda os direitos
-(só os bits de 1.9 ficam). `hG+` é recusado em silêncio quando a guilda tem menos de 10 membros (e número maior que 2) e com
-`Im1151` quando a guilda já tem casas demais: o nível da guilda dividido por dez (e número maior que 2). O jogo não confere
-quem é o personagem; aqui só o dono da casa (mesma conta) faz isso (ver pendências).
+`hG` (no text), with the character in a house (1.4) and in a guild: the server answers `hG<casa>` when the house has no
+guild, or `hG<casa>;<nome da guilda>;<brasão>;<direitos>` when it has one. `hG+` puts the house in the character's guild, with rights 0,
+and `hG-` takes the house out of the guild (rights 0); after both the server sends the panel again. `hG<número>` stores the rights
+(only the bits of 1.9 remain). `hG+` is refused silently when the guild has fewer than 10 members (and number greater than 2) and with
+`Im1151` when the guild already has too many houses: the guild's level divided by ten (and number greater than 2). The game does not check
+who the character is; here only the house's owner (same account) does this (see pending items).
 
-### 3.3 A lista de casas no painel da guilda
+### 3.3 The house list in the guild panel
 
-`gIH` (do painel da guilda): o servidor responde `gIH+` seguido, para cada casa da guilda com direitos maiores que 0, de
-`<casa>;<dono>;<x,y>;0;<direitos>`, separadas por `|`. O dono é o nome da conta e o `x,y` seria a coordenada do mapa de dentro
-da casa; o servidor daqui não tem a coordenada dos mapas e deixa o campo vazio (ver pendências).
+`gIH` (from the guild panel): the server answers `gIH+` followed, for each guild house with rights greater than 0, by
+`<casa>;<dono>;<x,y>;0;<direitos>`, separated by `|`. The owner is the account name and the `x,y` would be the coordinate of the house's inside map;
+the server here does not have the coordinate of the maps and leaves the field empty (see pending items).
 
-### 3.4 Teleporte para a casa da guilda
+### 3.4 Teleport to the guild house
 
-`gh<casa>`: sem guilda, `Im1135`; em luta ou ocupado, nada; casa inexistente, nada; casa de outra guilda, `Im1135`; casa
-sem o direito de teleporte (128), `Im1136`; sem o item de modelo 8883 no saco, `Im1137`. Com tudo isso: gasta um item 8883
-(`Im022;1~8883`) e o personagem vai para o mapa e a célula de dentro da casa.
+`gh<casa>`: no guild, `Im1135`; in a fight or busy, nothing; house nonexistent, nothing; house of another guild, `Im1135`; house
+without the teleport right (128), `Im1136`; without the item of model 8883 in the bag, `Im1137`. With all of that: spends an item 8883
+(`Im022;1~8883`) and the character goes to the house's inside map and cell.
 
-### 3.5 Sair da guilda e fim da guilda
+### 3.5 Leaving the guild and the end of the guild
 
-Quando o dono de uma casa sai da guilda ou é expulso, a casa dele deixa a guilda (guilda 0, direitos 0). Quando a guilda
-acaba (o último membro saiu), todas as casas dela deixam a guilda.
+When the owner of a house leaves the guild or is expelled, their house leaves the guild (guild 0, rights 0). When the guild
+ends (the last member left), all its houses leave the guild.
 
-### 3.6 Pendências desta seção
+### 3.6 Pending items of this section
 
-1. O jogo deixa qualquer membro de guilda numa casa pôr a casa na guilda e mudar os direitos; aqui só o dono. O autor decide.
-2. A lista (3.3) agora traz a coordenada do mapa de dentro da casa quando um zaap a conhece (18/12); sem zaap fica vazia. O apelido do dono é o nome da conta, que é o apelido aqui.
-3. O direito de repouso (256) fica guardado e não faz nada, como no jogo.
-4. Quando a guilda perde membros e fica com menos de 10, a casa só sai dela quando alguém vê o mapa da porta (1.8), como no jogo.
-5. O jogo, ao sair um membro, solta a casa dele se a guilda tem qualquer casa; aqui solta a casa dele quando ela é da guilda.
-6. Quem chega à casa pelo teleporte de guilda não fica "na casa" (1.4), como no jogo; por isso não abre baús até passar pela porta.
+1. The game lets any guild member in a house put the house in the guild and change the rights; here only the owner. The author decides.
+2. The list (3.3) now brings the coordinate of the house's inside map when a zaap knows it (18/12); without a zaap it is empty. The owner's nickname is the account name, which is the nickname here.
+3. The rest right (256) stays stored and does nothing, as in the game.
+4. When the guild loses members and falls below 10, the house only leaves it when someone sees the door's map (1.8), as in the game.
+5. The game, when a member leaves, releases their house if the guild has any house; here it releases their house when it is the guild's.
+6. Whoever reaches the house by the guild teleport does not become "in the house" (1.4), as in the game; so they do not open chests until they pass through the door.

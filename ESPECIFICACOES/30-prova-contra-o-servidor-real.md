@@ -1,57 +1,57 @@
-# 30 — Prova contra o servidor real
+# 30 — Proof against the real server
 
-O cliente sem janela (`headless-client`) faz pela rede o que o jogo faz e diz, passo a passo, o que passou. Contra o
-servidor falso ele roda nos testes; contra o servidor real, só no canteiro local (127.0.0.1), à mão.
+The windowless client (`headless-client`) does over the network what the game does and reports, step by step, what passed. Against the
+fake server it runs in the tests; against the real server, only on the local workbench (127.0.0.1), by hand.
 
-## 1. O que a prova faz
+## 1. What the proof does
 
-1. Login: versão, conta, senha cifrada, fila, lista de servidores, escolha do servidor (tentando de novo enquanto o
-   jogo não se anunciou ao login).
-2. Jogo: entrada com o bilhete, lista de personagens, criação se o nome não existe, escolha, criação do jogo, mapa,
-   conteúdo do mapa e, com a pasta do cliente, decifragem do arquivo do mapa com a chave recebida.
-3. Caminhada (`--walk`): pede o caminho, espera o aviso, avisa o fim da ação (`GKK`) e acompanha a troca de mapa. Um
-   passo cujo destino é a própria célula é pulado: o servidor real derruba a conexão com caminho vazio.
-4. Luta (`--fight`): anda até um grupo de monstros do mapa, ou segue a luta que começou no caminho (uma célula com
-   roteiro, um grupo agressivo); fica pronto (`GR1`) e, em cada turno seu, luta: enquanto tiver PA, lança o primeiro
-   feitiço do personagem que alcança o inimigo vivo mais perto (alcance, linha e visão pelas regras do estado da luta
-   do jogo, com os níveis do idioma do pacote); quando nenhum alcança, anda com os PM para a casa alcançável mais
-   perto dele; quando não há mais o que fazer, passa a vez (`Gt`). Confirma os movimentos e as ações (`GKK`) até o fim
-   (`GE`) ou o tempo máximo (`--fight-time`, padrão 240 s), e diz quantos feitiços lançou, quantas vezes andou, se
-   ganhou (todos os inimigos mortos), quanta vida os inimigos perderam e com quanta ficou.
-5. No fim, as mensagens que o cliente não entendeu: as primeiras letras, quantas vieram e a primeira delas como veio.
+1. Login: version, account, encrypted password, queue, server list, server choice (trying again while the game has not
+   announced itself at login).
+2. Game: entry with the ticket, character list, creation if the name does not exist, choice, game creation, map,
+   map contents and, with the client folder, decryption of the map file with the received key.
+3. Walk (`--walk`): asks for the path, waits for the notice, announces the end of the action (`GKK`) and follows the map change. A step
+   whose destination is the cell itself is skipped: the real server drops the connection with an empty path.
+4. Fight (`--fight`): walks up to a group of monsters on the map, or follows the fight that started on the walk (a cell with
+   a script, an aggressive group); becomes ready (`GR1`) and, on each of its turns, fights: while it has AP, it casts the
+   character's first spell that reaches the nearest living enemy (range, line and sight by the rules of the game's fight
+   state, with the levels from the package language); when none reaches, it walks with the MP to the reachable cell nearest to it;
+   when there is nothing left to do, it passes the turn (`Gt`). It confirms the movements and actions (`GKK`) until the end
+   (`GE`) or the maximum time (`--fight-time`, default 240 s), and reports how many spells it cast, how many times it walked, whether it
+   won (all enemies dead), how much life the enemies lost and how much it was left with.
+5. At the end, the messages the client did not understand: the first letters, how many came, and the first one as it came.
 
-## 2. O que já passou contra o servidor real (23/11/2026)
+## 2. What has already passed against the real server (23/11/2026)
 
-Tudo dos passos 1 a 4, inclusive duas lutas inteiras em Incarnam (mapa 10277): a luta começa ao andar de 324 para 317,
-o personagem de nível 1 passa 18 turnos e perde; o servidor o devolve ao ponto de partida (mapa 10294).
+Everything from steps 1 to 4, including two whole fights in Incarnam (map 10277): the fight starts when walking from 324 to 317,
+the level 1 character spends 18 turns and loses; the server returns it to the starting point (map 10294).
 
-Mensagens que chegaram e o cliente passou a ler: a lista de emotes com a máscara em número com sinal
-(`eL-2147483648|0`), `GDO` vazio (nenhum objeto no chão), aviso do servidor (`cs`, vai ao chat sem as marcas de HTML),
-regeneração de vida (`ILS` intervalo, `ILF` vida recuperada), canais do chat (`cC+`/`cC-`) e o texto de política que o
-servidor manda ao conectar (`<?xml ...`).
+Messages that arrived and that the client now reads: the emote list with the mask as a signed number
+(`eL-2147483648|0`), an empty `GDO` (no object on the ground), server notice (`cs`, goes to the chat without the HTML marks),
+life regeneration (`ILS` interval, `ILF` life recovered), chat channels (`cC+`/`cC-`) and the policy text the server sends on connecting
+(`<?xml ...`).
 
-Depois, as que faltavam (todas conferidas numa luta inteira, sem nenhuma mensagem não entendida):
+Then, the ones that were missing (all checked in a whole fight, with no unread message):
 
-| Mensagem | O que é | Onde fica |
+| Message | What it is | Where it goes |
 |---|---|---|
-| `AR<letras>` | direitos da conta | só lida |
-| `FO+` / `FO-` | se o jogador é avisado quando um amigo conecta | só lida |
-| `Rx<n>` | parte da experiência que vai para a montaria | só lida |
-| `ZS<n>` | lado do alinhamento (0 neutro, 1 e 2 as duas cidades) | só lida |
-| `al|<subárea>;<lado>|…` | o lado que domina cada subárea conquistável | só lida |
-| `am<subárea>|<lado>|<n>` | uma subárea mudou de lado (vem dezenas de vezes) | só lida |
-| `GIE<efeito>;<lutador>;…` | efeito que dura sobre um lutador (valores, texto, turnos restantes, feitiço) | estado da luta |
-| `Gd<desafio>;…` | desafio da luta mostrado | estado da luta |
-| `GdOK<desafio>` / `GdKO<desafio>` | desafio cumprido ou perdido | estado da luta |
-| `Gf<lutador>|<casa>` | aponta a casa de um lutador (alvo de desafio, lutador clicado) | só lida |
+| `AR<letras>` | account rights | only read |
+| `FO+` / `FO-` | whether the player is alerted when a friend connects | only read |
+| `Rx<n>` | part of the experience that goes to the mount | only read |
+| `ZS<n>` | side of the alignment (0 neutral, 1 and 2 the two cities) | only read |
+| `al|<subárea>;<lado>|…` | the side that dominates each conquerable subarea | only read |
+| `am<subárea>|<lado>|<n>` | a subarea changed sides (dozens of them come) | only read |
+| `GIE<efeito>;<lutador>;…` | lasting effect on a fighter (values, text, remaining turns, spell) | fight state |
+| `Gd<desafio>;…` | fight challenge shown | fight state |
+| `GdOK<desafio>` / `GdKO<desafio>` | challenge completed or lost | fight state |
+| `Gf<lutador>|<casa>` | points to a fighter's cell (challenge target, clicked fighter) | only read |
 
-## 3. A conferir e a fazer
+## 3. To check and to do
 
-- Mostrar na tela os efeitos sobre os lutadores e os desafios (hoje só guardados), e usar o lado das subáreas no mapa
-  do mundo.
-- Contra o servidor real (23/11), com `--fight-time 900`: a luta acabou no 6º turno; o personagem de nível 1
-  lançou 5 feitiços, andou 2 vezes e tirou 30 de vida dos inimigos, mas morreu (0 de 48). Os feitiços acertam. Falta
-  um personagem que ganhe (mais nível, ou escolher o alvo mais fraco).
-- Lutar de verdade (lançar feitiço, andar) em vez de só passar a vez.
-- No canteiro: os grupos de monstros não aparecem nos mapas (a criação deles na partida está desligada no servidor),
-  e o login e o jogo escutam em todas as interfaces, não só em 127.0.0.1.
+- Show on screen the effects on the fighters and the challenges (today only stored), and use the side of the subareas on the
+  world map.
+- Against the real server (23/11), with `--fight-time 900`: the fight ended on the 6th turn; the level 1 character
+  cast 5 spells, walked 2 times and took 30 life from the enemies, but died (0 of 48). The spells hit. Missing: a
+  character that wins (higher level, or choosing the weakest target).
+- Actually fighting (casting a spell, walking) instead of only passing the turn.
+- On the workbench: the monster groups do not appear on the maps (their creation in the match is turned off on the server),
+  and the login and the game listen on all interfaces, not only on 127.0.0.1.

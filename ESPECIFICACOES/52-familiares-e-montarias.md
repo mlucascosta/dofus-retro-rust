@@ -1,488 +1,488 @@
-# 52 — Familiares, montarias e cercados
+# 52 — Familiars, mounts and paddocks
 
-Escopo: o familiar (item de tipo 18, usado na posição 8), a montaria (dragoperu, dragopeste, etc., com o certificado como
-item) e o cercado (a propriedade em que as montarias são criadas). Este arquivo cresce por voltas; cada volta tem a sua
-seção. Regras do jogo; onde algo não está claro, fica fora e entra na lista de pendências da seção.
+Scope: the familiar (item of type 18, used in position 8), the mount (dragoperu, dragopeste, etc., with the certificate as
+item) and the paddock (the property where mounts are created). This file grows by rounds; each round has its own
+section. Game rules; where something is not clear, it stays out and goes into the list of pending items of the section.
 
-**Estado: regras não provadas contra o servidor real rodando.** Conferidas na leitura dos dados e do comportamento do
-jogo; ainda não vistas num cliente de Dofus Retro.
+**Status: rules not yet proven against the real server running.** Checked by reading the data and the behavior of the
+game; not yet seen in a Dofus Retro client.
 
-## 1. Familiares
+## 1. Familiars
 
-### 1.1 O que a comunidade descreve
+### 1.1 What the community describes
 
-Descrições de guias da comunidade dizem que o familiar tem um intervalo entre refeições, com um mínimo e um máximo de
-horas; que alimentar antes do mínimo o deixa obeso, e ficar além do máximo o deixa magro; que um familiar mal alimentado
-perde pontos de vida e, a zero, morre; que cada refeição dá uma quantidade fixa de uma característica, até um teto; e que
-o familiar que come almas (os que se alimentam de monstros mortos) não tem intervalo e não morre de fome. Isso bate com
-o que o jogo faz (abaixo). A comunidade não descreve a contagem exata de refeições e de pontos de vida; para isso vale o
-jogo.
+Community guide descriptions say the familiar has an interval between meals, with a minimum and a maximum of
+hours; that feeding it before the minimum makes it obese, and staying beyond the maximum makes it thin; that a badly fed familiar
+loses life points and, at zero, dies; that each meal gives a fixed amount of a characteristic, up to a cap; and
+that the familiar that eats souls (those that feed on dead monsters) has no interval and does not die of hunger. This matches
+what the game does (below). The community does not describe the exact count of meals and life points; for that the
+game applies.
 
-### 1.2 A tabela `familiares.txt`
+### 1.2 The table `familiares.txt`
 
-O importador escreve `familiares.txt` (um registro por linha; linhas vazias e as que começam com `#` são puladas; uma
-linha que não lê recusa o arquivo todo, com o número da linha). Oito campos separados por `:`:
+The importer writes `familiares.txt` (one record per line; empty lines and those beginning with `#` are skipped; a
+line that does not read refuses the whole file, with the line number). Eight fields separated by `:`:
 
 `<modelo>:<tipo>:<min>,<max>:<ganhos>:<teto>:<ganho>:<modelo morto>:<modelo da poção>`
 
-O importador lê a tabela de familiares do dump (colunas `TemplateID`, `Type`, `Gap`, `StatsUp`, `Max`, `Gain`,
-`DeadTemplate`, `Epo`); uma linha cujo tipo ou ganhos não leem fica de fora, com aviso, e um modelo repetido mantém o
-primeiro.
+The importer reads the familiar table from the dump (columns `TemplateID`, `Type`, `Gap`, `StatsUp`, `Max`, `Gain`,
+`DeadTemplate`, `Epo`); a line whose type or gains do not read is left out, with a warning, and a repeated model keeps the
+first one.
 
-- `modelo`: o modelo do item do familiar vivo.
-- `tipo`: 0 não come; 1 come almas de monstros; 2 come itens de modelos dados; 3 come itens de tipos (categorias) dados.
-- `min,max`: horas do intervalo entre refeições (só os tipos 2 e 3 usam). Se não lê, valem 0 e 0.
-- `ganhos`: `<efeito em hexa>|<lista>;<efeito em hexa>|<lista>...`. Tipos 2 e 3: a lista é de números decimais separados
-  por `#` (modelos de item no tipo 2, tipos de item no tipo 3). Tipo 1: a lista é de `<monstro>,<quantidade>` separados
-  por `#` (a quantidade de almas desse monstro que vale um ganho). Tipo 0: vazio.
-- `teto`: o valor máximo **de cada característica** do familiar (e, no total, o peso máximo, ver 1.5).
-- `ganho`: o quanto uma refeição soma à característica.
-- `modelo morto`: o modelo do item em que o familiar vira ao morrer (o fantasma); 0 = o item some.
-- `modelo da poção`: o item de poção que dá ao familiar o aumento de 10 por cento no teto (Eupeoh); 0 = nenhuma.
+- `modelo`: the model of the living familiar's item.
+- `tipo`: 0 does not eat; 1 eats souls of monsters; 2 eats items of given models; 3 eats items of given types (categories).
+- `min,max`: hours of the interval between meals (only types 2 and 3 use it). If it does not read, 0 and 0 apply.
+- `ganhos`: `<efeito em hexa>|<lista>;<efeito em hexa>|<lista>...`. Types 2 and 3: the list is of decimal numbers separated
+  by `#` (item models in type 2, item types in type 3). Type 1: the list is of `<monstro>,<quantidade>` separated
+  by `#` (the number of souls of that monster that is worth one gain). Type 0: empty.
+- `teto`: the maximum value **of each characteristic** of the familiar (and, in total, the maximum weight, see 1.5).
+- `ganho`: how much one meal adds to the characteristic.
+- `modelo morto`: the item model the familiar turns into when it dies (the ghost); 0 = the item disappears.
+- `modelo da poção`: the potion item that gives the familiar the increase of 10 percent on the cap (Eupeoh); 0 = none.
 
-O servidor lê `familiares.txt` da pasta dos textos de coleta (`--gather`). Sem a pasta ou sem o arquivo, não há
-familiares (nada muda).
+The server reads `familiares.txt` from the folder of the gathering texts (`--gather`). Without the folder or without the file, there are no
+familiars (nothing changes).
 
-### 1.3 O estado do familiar
+### 1.3 The familiar's state
 
-Cada item de familiar tem um estado, guardado por número do item: o modelo vivo (para ressuscitar), a hora da última
-refeição, as refeições seguidas pendentes, os pontos de vida (0 a 10; o item novo nasce com 10), a corpulência (um número
-inteiro; começa em 0) e se tem a poção. O estado nasce quando o item de familiar aparece pela primeira vez.
+Each familiar item has a state, kept by item number: the living model (to revive), the time of the last
+meal, the pending consecutive meals, the life points (0 to 10; a new item is born with 10), the corpulence (an
+integer; starts at 0) and whether it has the potion. The state is born when the familiar item first appears.
 
-O texto dos efeitos do item mostra o estado ao cliente: vida (efeito 800, `320` em hexa), corpulência (806, `326`), data da
-última refeição (808, `328`), última comida (807, `327`) e a poção (940, `3ac`). A corpulência mostrada é 7 quando o
-número guardado não é zero e 0 quando é zero. A data é mostrada como ano, mês-dia (mês de 0 a 11) e hora-minuto, em
-hexadecimal.
+The item's effect text shows the state to the client: life (effect 800, `320` in hex), corpulence (806, `326`), date of the
+last meal (808, `328`), last food (807, `327`) and the potion (940, `3ac`). The corpulence shown is 7 when the
+stored number is not zero and 0 when it is zero. The date is shown as year, month-day (month from 0 to 11) and hour-minute,
+in hexadecimal.
 
-### 1.4 Alimentar
+### 1.4 Feeding
 
-O cliente alimenta movendo a comida para a posição do familiar (`OM<comida>|8`) com um familiar vestido. A comida não pode
-ser de tipo 18. Ordem do jogo:
+The client feeds by moving the food to the familiar's position (`OM<comida>|8`) with a familiar worn. The food cannot
+be of type 18. Order of the game:
 
-1. O modelo vivo do familiar vestido não está na tabela: nada acontece.
-2. A comida é o item de poção do familiar (`modelo da poção`): o familiar ganha a poção (1.7); nada é gasto.
-3. A comida não é o item 2239 e o familiar não a come (1.2): `Im153`.
-4. O familiar do tipo 2 ou 3, ou a comida 2239: gasta-se 1 da comida (`OQ` ou `OR`) e depois, se é 2239, o familiar
-   recupera vida (1.6); senão ele come (1.5). Em seguida o cliente recebe o item atualizado (`OCO`), os pods, e a ficha.
-   Familiar de tipo 0 ou 1 com outra comida não chega aqui (já saiu no passo 3).
+1. The living model of the worn familiar is not in the table: nothing happens.
+2. The food is the familiar's potion item (`modelo da poção`): the familiar gets the potion (1.7); nothing is spent.
+3. The food is not item 2239 and the familiar does not eat it (1.2): `Im153`.
+4. The familiar of type 2 or 3, or the food 2239: one of the food is spent (`OQ` or `OR`) and then, if it is 2239, the
+   familiar recovers life (1.6); otherwise it eats (1.5). Then the client receives the updated item (`OCO`), the pods, and the sheet.
+   A type 0 or 1 familiar with other food does not get here (it already left at step 3).
 
-### 1.5 Comer (tipos 2 e 3)
+### 1.5 Eating (types 2 and 3)
 
-Seja `c` a corpulência, `[min,max]` o intervalo em horas, `t` a refeição desta vez, e `r` o ganho necessário: uma
-refeição (o jogo fixa 1).
+Let `c` be the corpulence, `[min,max]` the interval in hours, `t` the meal this time, and `r` the gain needed: one
+meal (the game sets 1).
 
-- **c ≤ 0 (magro ou normal)**: a hora da última refeição vai para agora, `c` sobe 1, as refeições seguidas sobem 1,
-  `Im029`; como bastam 1 refeição, vem o ganho (abaixo) e as refeições seguidas voltam a 0.
-- **c ≥ 1 e a última refeição foi há menos que `min` horas (cedo demais)**: a hora vai para agora, `c` sobe 1; se `c` ficou
-  1, as refeições seguidas sobem 1 e `Im026`; senão (`c` ≥ 2) o familiar perde 1 ponto de vida e `Im027`. Se as refeições
-  seguidas chegaram a 1, vem o ganho e voltam a 0.
-- **c ≥ 1 e a última refeição foi há mais que `min` horas**: a hora vai para agora; as refeições seguidas sobem 1 (o jogo
-  confere que a comida dá uma característica; sempre dá, pois passou do passo 3 de 1.4); vem o ganho e voltam a 0;
+- **c ≤ 0 (thin or normal)**: the time of the last meal goes to now, `c` goes up 1, the consecutive meals go up 1,
+  `Im029`; as 1 meal is enough, the gain comes (below) and the consecutive meals go back to 0.
+- **c ≥ 1 and the last meal was less than `min` hours ago (too early)**: the time goes to now, `c` goes up 1; if `c` became
+  1, the consecutive meals go up 1 and `Im026`; otherwise (`c` ≥ 2) the familiar loses 1 life point and `Im027`. If the consecutive
+  meals reached 1, the gain comes and they go back to 0.
+- **c ≥ 1 and the last meal was more than `min` hours ago**: the time goes to now; the consecutive meals go up 1 (the game
+  checks that the food gives a characteristic; it always does, since it passed step 3 of 1.4); the gain comes and they go back to 0;
   `Im032`.
-- Se a última refeição foi há exatamente `min` horas (em milissegundos) e `c` ≥ 1, nada disso vale e o familiar não
-  come (a comida já foi gasta).
+- If the last meal was exactly `min` hours ago (in milliseconds) and `c` ≥ 1, none of this applies and the familiar does not
+  eat (the food was already spent).
 
-**O ganho**: soma-se à característica da comida `ganho` pontos, mas só se o peso do familiar ainda é menor que o teto (o
-teto, ou 110 por cento dele quando o familiar tem a poção). O peso é a soma dos valores de todas as características do item,
-cada uma vezes um fator: 2 para o efeito 138 (`8a`), 3 para o 124 (`7c`, sabedoria), 4 para os 210 a 214 (`d2` a `d6`), 8
-para o 178 (`b2`) e o 112 (`70`), 1 para as outras; os efeitos de estado do familiar (800, 806, 807, 808, 940 e as almas,
-717) não contam. Se o item já tem a característica, o valor novo é o antigo mais `ganho`, no máximo o `teto`; se não tem,
-a característica nasce com `ganho` (sem o corte do teto).
+**The gain**: the characteristic of the food gets `ganho` points added, but only if the familiar's weight is still less than the cap (the
+cap, or 110 percent of it when the familiar has the potion). The weight is the sum of the values of all the item's characteristics,
+each times a factor: 2 for effect 138 (`8a`), 3 for 124 (`7c`, wisdom), 4 for 210 to 214 (`d2` to `d6`), 8
+for 178 (`b2`) and 112 (`70`), 1 for the others; the familiar's state effects (800, 806, 807, 808, 940 and the souls,
+717) do not count. If the item already has the characteristic, the new value is the old one plus `ganho`, at most the `teto`; if it does not have it,
+the characteristic is born with `ganho` (without the cut of the cap).
 
-Depois de comer: se os pontos de vida chegaram a 0 ou menos, o familiar morre (1.8). O efeito de última comida passa a
-valer o modelo da comida (hexa).
+After eating: if the life points reached 0 or less, the familiar dies (1.8). The last-food effect now holds
+the food's model (hex).
 
-### 1.6 Recuperar vida (a comida 2239)
+### 1.6 Recovering life (food 2239)
 
-Com 10 ou mais pontos de vida: `Im032`, nada muda. Com 1 a 9: sobe 1 e `Im032`. Com 0 ou menos (já morto): nada. A hora
-da última refeição não muda.
+With 10 or more life points: `Im032`, nothing changes. With 1 to 9: goes up 1 and `Im032`. With 0 or less (already dead): nothing. The time
+of the last meal does not change.
 
-### 1.7 A poção (Eupeoh)
+### 1.7 The potion (Eupeoh)
 
-Se o estado do familiar ainda não tem a poção, o jogo põe o efeito 940 (`3ac#1##1`) no item, manda `Im032` e mostra o
-item de novo. A poção não é gasta. O estado do familiar (a marca que o teto de 110 por cento lê, 1.5) não muda: só é
-ligada quando o familiar nasce de um item com o efeito, então dar a poção de novo repete `Im032`. O servidor faz o mesmo.
+If the familiar's state does not yet have the potion, the game puts effect 940 (`3ac#1##1`) on the item, sends `Im032` and shows the
+item again. The potion is not spent. The familiar's state (the mark that the 110 percent cap reads, 1.5) does not change: it is only
+set when the familiar is born from an item with the effect, so giving the potion again repeats `Im032`. The server does the same.
 
-### 1.8 Vida e morte
+### 1.8 Life and death
 
-- **Perder uma luta** (o personagem perde a luta ou a abandona nas lutas em que se perde energia) com familiar vestido: o
-  familiar perde 1 ponto de vida (`Im` não há; só o item muda). Em 0, morre.
-- **Entrar no jogo**: para cada familiar do tipo 2 ou 3 que o personagem leva (vestido ou na bolsa), que não está morto: se
-  a última refeição foi há mais que `max` horas, o familiar perde `floor(tempo / max)` de corpulência (o jogo só mostra o
-  novo número quando `floor` é diferente de 0), perde 1 ponto de vida, e a hora da última refeição vai para agora;
-  se não, e ele tem vida, `Im025`. Familiares dos tipos 0 e 1 não envelhecem.
-- **Morrer**: vida 0; se o `modelo morto` é 0 o item some (`OR`); senão o item passa a ser do modelo morto e, se estava
-  vestido, vai para a bolsa (`OM`). `Im154`. O fantasma não está na tabela, então não come nem sofre nada.
-- **Ressuscitar**: o item volta ao modelo vivo, vida 1, corpulência 0, refeições 0, última refeição agora.
+- **Losing a fight** (the character loses the fight or abandons it in the fights where energy is lost) with a familiar worn: the
+  familiar loses 1 life point (there is no `Im`; only the item changes). At 0, it dies.
+- **Entering the game**: for each familiar of type 2 or 3 that the character carries (worn or in the bag), that is not dead: if
+  the last meal was more than `max` hours ago, the familiar loses `floor(tempo / max)` of corpulence (the game only shows the
+  new number when `floor` is different from 0), loses 1 life point, and the time of the last meal goes to now;
+  otherwise, and if it has life, `Im025`. Familiars of types 0 and 1 do not age.
+- **Dying**: life 0; if the `modelo morto` is 0 the item disappears (`OR`); otherwise the item becomes of the dead model and, if it was
+  worn, goes to the bag (`OM`). `Im154`. The ghost is not in the table, so it does not eat nor suffer anything.
+- **Reviving**: the item goes back to the living model, life 1, corpulence 0, meals 0, last meal now.
 
-### 1.9 Almas (tipo 1)
+### 1.9 Souls (type 1)
 
-Ao vencer uma luta contra monstros, o familiar do tipo 1 vestido come as almas: cada monstro derrotado (de qualquer
-característica da lista) soma 1 ao contador de almas daquele monstro no item (efeito 717, `2cd#<monstro em hexa>#0#<contador
-em hexa>`). Depois, para cada característica `e` da tabela e cada par `(monstro, quantidade)` dela com quantidade ≠ 0, os
-pontos são `soma sobre todas as almas do item de floor(contador / q) * ganho`, onde `q` é a quantidade do par do monstro
-daquela alma na característica `e` (0 vale 1). Os pontos têm o corte do `teto`. Se o item já tem a característica `e` com
-valor maior que os pontos, mantém o valor. A característica passa a valer os pontos.
+On winning a fight against monsters, the type 1 familiar worn eats the souls: each defeated monster (of any
+characteristic of the list) adds 1 to the soul counter of that monster on the item (effect 717, `2cd#<monstro em hexa>#0#<contador
+em hexa>`). Then, for each characteristic `e` of the table and each pair `(monstro, quantidade)` of it with quantity ≠ 0, the
+points are `sum over all the item's souls of floor(counter / q) * ganho`, where `q` is the quantity of the monster's pair
+of that soul in characteristic `e` (0 counts as 1). The points have the cut of the `teto`. If the item already has characteristic `e`
+with a value greater than the points, it keeps the value. The characteristic now is worth the points.
 
-### 1.10 Pendências (volta 1)
+### 1.10 Pending items (round 1)
 
-- P-F1: (resolvida em 27/11) a poção segue o jogo: só o item é marcado, o estado não muda (1.7).
-- P-F2: (resolvida na seção 7.9, T289) a troca com o NPC que ressuscita o familiar.
-- P-F3: o uso do item de poção pelo menu do item (ação de uso) fica pendente; só a alimentação pela posição está feita.
-- P-F4: o jogo percorre as características de um familiar por uma tabela de espalhamento; o servidor as percorre em ordem
-  crescente de número. Só importa quando uma comida aparece em duas características.
-- P-F5: a data da última refeição é mostrada em UTC (o jogo usa o relógio do servidor).
-- P-F7: (parte resolvida na seção 6) um familiar novo nasce sem as características do modelo; a criação perfeita pelo `jet` fica
-  pendente (P-F10).
-- P-F8: a luta perdida: o jogo gasta a vida do familiar em toda luta perdida que não é desafio, e também quando o
-  personagem abandona a luta em que se perde energia; o servidor faz o mesmo nos dois casos (só lutas contra monstros
-  existem hoje).
-- P-F9: o jogo guarda a corpulência como número e a mostra como 7 ou 0; a comunidade fala em obeso e magro. O servidor só
-  tem o que o jogo tem (sinal do número); o cliente decide o desenho.
-- P-F6: o jogo confere, ao morrer na luta, que o modelo morto existe na tabela de itens; o servidor só confere se é 0.
+- P-F1: (resolved on 27/11) the potion follows the game: only the item is marked, the state does not change (1.7).
+- P-F2: (resolved in section 7.9, T289) the exchange with the NPC that revives the familiar.
+- P-F3: using the potion item through the item menu (use action) stays pending; only feeding by position is done.
+- P-F4: the game goes through a familiar's characteristics by a hash table; the server goes through them in ascending
+  number order. It only matters when a food appears in two characteristics.
+- P-F5: the date of the last meal is shown in UTC (the game uses the server's clock).
+- P-F7: (part resolved in section 6) a new familiar is born without the model's characteristics; the perfect creation by `jet` stays
+  pending (P-F10).
+- P-F8: the lost fight: the game spends the familiar's life in every lost fight that is not a challenge, and also when the
+  character abandons the fight in which energy is lost; the server does the same in both cases (only fights against monsters
+  exist today).
+- P-F9: the game keeps the corpulence as a number and shows it as 7 or 0; the community speaks of obese and thin. The server only
+  has what the game has (the number's sign); the client decides the drawing.
+- P-F6: the game checks, on dying in the fight, that the dead model exists in the item table; the server only checks whether it is 0.
 
-## 2. Montarias
+## 2. Mounts
 
-### 2.1 O que a comunidade descreve
+### 2.1 What the community describes
 
-Os guias da comunidade dizem que a montaria (dragoperu, dragopeste, dragotubo, conforme a versão) se monta a partir do
-nível 60, dá bônus de características enquanto o personagem está montado, sobe de nível recebendo uma parte da
-experiência das lutas (o jogador escolhe a porcentagem), gasta energia ao ser montada e cansa; que a cor decide o bônus e
-a geração; e que a cria acontece no cercado (seção 3). O que o jogo faz com cada número é o abaixo.
+Community guides say that the mount (dragoperu, dragopeste, dragotubo, depending on the version) is mounted from
+level 60, gives characteristic bonuses while the character is mounted, goes up in level receiving a part of the
+experience of the fights (the player chooses the percentage), spends energy when mounted and gets tired; that the color decides the bonus and
+the generation; and that breeding happens in the paddock (section 3). What the game does with each number is below.
 
-### 2.2 A montaria
+### 2.2 The mount
 
-Cada montaria tem um número, um dono (o nome do personagem), uma cor, um sexo (0 ou 1, sorteado com a mesma chance ao
-nascer), um nome (`SansNom` ao nascer), nível, experiência, cansaço (0 a 240), energia, maturidade, amor, resistência
-(os dois últimos de 0 a 10000), estado (de -10000 a 10000), reprodução (-1 = castrada), tamanho (100 de adulta, 50 de
-filhote), se é selvagem, os ancestrais (14 campos, `?` quando não há) e as capacidades (lista de números). Uma montaria
-nova começa no nível 1, com 0 de experiência, cansaço, energia, maturidade e estado, tamanho 100 e reprodução 0 (as cores
-75 e 88 nascem com -1: não se reproduzem).
+Each mount has a number, an owner (the character's name), a color, a sex (0 or 1, drawn with the same chance at
+birth), a name (`SansNom` at birth), level, experience, tiredness (0 to 240), energy, maturity, love, resistance
+(the last two from 0 to 10000), state (from -10000 to 10000), reproduction (-1 = neutered), size (100 when adult, 50 as a
+young one), whether it is wild, the ancestors (14 fields, `?` when there are none) and the capabilities (list of numbers). A mount
+new starts at level 1, with 0 experience, tiredness, energy, maturity and state, size 100 and reproduction 0 (the colors
+75 and 88 are born with -1: they do not reproduce).
 
-A **geração** vem da cor (tabela `mount_colors`: 1 a 10; cor desconhecida = 1). Dela vêm:
-- pods máximos: `(100 + 50·g - 1) + (5 + 5·(g/2))·nível` (divisão inteira em `g/2`);
-- energia máxima: `(1000 + 100·g - 1) + (10 + 5·(g/2))`;
-- maturidade máxima: `g · 1000`.
+The **generation** comes from the color (table `mount_colors`: 1 to 10; unknown color = 1). From it come:
+- maximum pods: `(100 + 50·g - 1) + (5 + 5·(g/2))·nível` (integer division in `g/2`);
+- maximum energy: `(1000 + 100·g - 1) + (10 + 5·(g/2))`;
+- maximum maturity: `g · 1000`.
 
-**Montável** (o campo `montável` do pacote): 0 se a maturidade é menor que a máxima, ou o cansaço é 240, ou é selvagem;
-senão 1 (e um filhote de tamanho 50 passa a 100 ao ser consultada). **Fecunda** (campo do pacote): 10 se reprodução ≠ -1,
-amor ≥ 7500, resistência ≥ 7500, maturidade = máxima e (selvagem, ou não selvagem e nível ≥ 5); senão 0.
+**Rideable** (the `montável` field of the package): 0 if the maturity is less than the maximum, or the tiredness is 240, or it is wild;
+otherwise 1 (and a young one of size 50 becomes 100 when it is consulted). **Fertile** (field of the package): 10 if reproduction ≠ -1,
+love ≥ 7500, resistance ≥ 7500, maturity = maximum and (wild, or not wild and level ≥ 5); otherwise 0.
 
-**Características** (bônus de montar): cada cor dá uma lista de efeitos, cada um com uma regra do nível `n` (tabela
-`mount_colors`: produto inteiro `n·k`, divisão inteira `n/k`, ou o produto/divisão por um número com vírgula cortado para
-inteiro). Cor que não está na tabela não dá nada. O pacote só mostra os efeitos com valor maior que zero, em ordem
-crescente do número do efeito, como `<efeito hexa>#<valor hexa>#0#0`.
+**Characteristics** (mounting bonuses): each color gives a list of effects, each one with a rule of the level `n` (table
+`mount_colors`: integer product `n·k`, integer division `n/k`, or the product/division by a number with a comma cut to
+an integer). A color that is not in the table gives nothing. The package only shows the effects with a value greater than zero, in ascending
+order of the effect number, as `<efeito hexa>#<valor hexa>#0#0`.
 
-**Experiência e nível**: a tabela de experiência da montaria tem 100 entradas `T`: `T[0] = 0` e `T[k] = 125·(k+1)·(k+2) + 250`
-para `k` de 1 a 99. O piso do nível `L` é `T[L-1]` e o teto é `T[L]` (o do nível 100 é o próprio `T[99]`). Ao somar
-experiência, enquanto ela for maior ou igual ao teto do nível e o nível for menor que 100, o nível sobe 1.
+**Experience and level**: the mount experience table has 100 entries `T`: `T[0] = 0` and `T[k] = 125·(k+1)·(k+2) + 250`
+for `k` from 1 to 99. The floor of level `L` is `T[L-1]` and the cap is `T[L]` (that of level 100 is `T[99]` itself). When adding
+experience, while it is greater than or equal to the level's cap and the level is less than 100, the level goes up 1.
 
-### 2.3 O pacote da montaria (`Re+`, `Rd`)
+### 2.3 The mount package (`Re+`, `Rd`)
 
 `<número>:<cor>:<ancestrais>:,,<capacidades>:<nome>:<sexo>:<exp>,<piso>,<teto>:<nível>:<montável>:<pods máximos>:<selvagem 0/1>:<resistência>,10000:<maturidade>,<máxima>:<energia>,<máxima>:<estado>,-10000,10000:<amor>,10000:<horas de gestação>:<fecunda>:<características>:<cansaço>,240:<reprodução>,20:`
 
-- as capacidades são os números separados por `,`, ou `0` quando não há;
-- as horas de gestação são -1 sem gestação, ou as horas passadas desde a data mais 1.
+- the capabilities are the numbers separated by `,`, or `0` when there are none;
+- the gestation hours are -1 without gestation, or the hours passed since the date plus 1.
 
-### 2.4 Os pacotes do cliente e do servidor
+### 2.4 The client's and the server's packets
 
-| Cliente | Faz |
+| Client | Does |
 |---|---|
-| `Rr` | monta ou desmonta (2.5) |
-| `Rx<n>` | a porcentagem da experiência que vai para a montaria: `n` fica entre 0 e 90; o servidor responde `Rx<n>` |
-| `Rn<nome>` | renomeia a montaria equipada; responde `Rn<nome>`; sem montaria equipada nada acontece |
-| `Rd<número>` | descreve a montaria `número` (`Rd<pacote>`); número 0 ou desconhecido: nada |
-| `Rf` | solta (mata) a montaria equipada (2.7) |
-| `Rc` | castra a montaria equipada: reprodução -1 e `Re+<pacote>`; sem montaria: `ReEr` |
+| `Rr` | mounts or dismounts (2.5) |
+| `Rx<n>` | the percentage of experience that goes to the mount: `n` stays between 0 and 90; the server answers `Rx<n>` |
+| `Rn<nome>` | renames the equipped mount; answers `Rn<nome>`; without an equipped mount nothing happens |
+| `Rd<número>` | describes mount `número` (`Rd<pacote>`); number 0 or unknown: nothing |
+| `Rf` | releases (kills) the equipped mount (2.7) |
+| `Rc` | neuters the equipped mount: reproduction -1 and `Re+<pacote>`; without a mount: `ReEr` |
 
-Servidor: `Re+<pacote>` (montaria equipada), `Re-` (nenhuma), `ReEr` (erro), `Rr+`/`Rr-` (montado ou a pé).
+Server: `Re+<pacote>` (equipped mount), `Re-` (none), `ReEr` (error), `Rr+`/`Rr-` (mounted or on foot).
 
-### 2.5 Montar e desmontar
+### 2.5 Mounting and dismounting
 
-Na ordem em que o jogo confere (a primeira que falha encerra, sem mais resposta, salvo onde se diz):
-1. sem montaria equipada, ou nível menor que 60, ou o personagem é um fantasma: nada;
-2. montando e a montaria não é montável: `ReEr`;
-3. a energia da montaria é menor que o custo do cansaço atual: `Im1113` (a regra vale também para desmontar);
-4. ao montar, a energia perde o custo;
-5. o estado de montado inverte; se passou a montado e há um familiar vestido, o familiar vai para a bolsa (`OM`);
-6. se a energia ficou em 0 ou menos: energia 0 e `Im1114`, e nada mais é enviado (o estado já inverteu);
-7. senão: `Re+<pacote>`, `Rr+` ou `Rr-`, e a ficha (`As`).
+In the order the game checks (the first one that fails ends it, with no further answer, except where stated):
+1. no equipped mount, or level less than 60, or the character is a ghost: nothing;
+2. mounting and the mount is not rideable: `ReEr`;
+3. the mount's energy is less than the cost of the current tiredness: `Im1113` (the rule also applies to dismounting);
+4. when mounting, the energy loses the cost;
+5. the mounted state inverts; if it became mounted and there is a familiar worn, the familiar goes to the bag (`OM`);
+6. if the energy ended at 0 or less: energy 0 and `Im1114`, and nothing else is sent (the state has already inverted);
+7. otherwise: `Re+<pacote>`, `Rr+` or `Rr-`, and the sheet (`As`).
 
-Custo pelo cansaço `c`: até 170: 4; 171 a 179: 5; 180 a 199: 6; 200 a 209: 7; 210 a 219: 8; 220 a 229: 10; 230 a 240: 12;
-acima de 240: 10.
+Cost by the tiredness `c`: up to 170: 4; 171 to 179: 5; 180 to 199: 6; 200 to 209: 7; 210 to 219: 8; 220 to 229: 10; 230 to 240: 12;
+above 240: 10.
 
-Enquanto montado, as características da montaria somam-se à ficha do personagem. O personagem sempre entra no jogo a pé.
-Perder a condição de montar (morrer, virar fantasma) desmonta. Vestir um familiar montado desmonta.
+While mounted, the mount's characteristics add to the character's sheet. The character always enters the game on foot.
+Losing the condition of mounting (dying, becoming a ghost) dismounts. Wearing a familiar while mounted dismounts.
 
-### 2.6 Experiência da luta
+### 2.6 Fight experience
 
-Se o personagem vence uma luta montado, a montaria recebe experiência. `p = porcentagem/100 + 0.2`; `d = |nível do personagem
-- nível da montaria|`; o coeficiente `k` é 0,1 para `d` de 0 a 9; 0,08 de 10 a 19; 0,06 de 20 a 29; 0,04 de 30 a 39; 0,03 de
-40 a 49; 0,02 de 50 a 59; 0,015 de 60 a 69; 0,01 de 70 em diante. A montaria ganha `round(xp · p · k)`. Se `p > 0.2`, o
-personagem fica com `xp - xp·(p - 0.2)` (truncado); com a porcentagem 0, `p = 0.2` e o personagem fica com toda a experiência.
-Depois da soma o cliente recebe `Re+<pacote>`.
+If the character wins a fight while mounted, the mount receives experience. `p = percentage/100 + 0.2`; `d = |character's level
+- mount's level|`; the coefficient `k` is 0.1 for `d` from 0 to 9; 0.08 from 10 to 19; 0.06 from 20 to 29; 0.04 from 30 to 39; 0.03 from
+40 to 49; 0.02 from 50 to 59; 0.015 from 60 to 69; 0.01 from 70 onward. The mount gains `round(xp · p · k)`. If `p > 0.2`, the
+character keeps `xp - xp·(p - 0.2)` (truncated); with the percentage 0, `p = 0.2` and the character keeps all the experience.
+After the addition the client receives `Re+<pacote>`.
 
-### 2.7 Soltar a montaria
+### 2.7 Releasing the mount
 
-Com objetos na montaria: `Im1106`, nada mais. Senão: se montado, desmonta; `Re-`; a montaria some do mundo.
+With objects on the mount: `Im1106`, nothing else. Otherwise: if mounted, dismounts; `Re-`; the mount disappears from the world.
 
-### 2.8 Guarda
+### 2.8 Storage
 
-O estado de cada montaria vai para o banco (formato 6): número, dono, cor, sexo, nome, nível, experiência, cansaço, energia,
-maturidade, amor, resistência, estado, reprodução, tamanho, selvagem, ancestrais, capacidades, se está equipada e a
-porcentagem da experiência. Estar montado não é guardado.
+The state of each mount goes to the bank (format 6): number, owner, color, sex, name, level, experience, tiredness, energy,
+maturity, love, resistance, state, reproduction, size, wild, ancestors, capabilities, whether it is equipped and the
+percentage of experience. Being mounted is not stored.
 
-### 2.9 Pendências (volta 2)
+### 2.9 Pending items (round 2)
 
-- P-M1: (resolvida na seção 5) o certificado, o estábulo e o equipar existem; a criação (P-C2) segue pendente.
-- P-M2: o descanso do cansaço (o jogo tira 10 de cansaço de toda montaria a cada hora) e o cansaço que sobe no cercado ficam
-  pendentes, com o cercado.
-- P-M3: (a parte do mapa foi resolvida na seção 7.9; a luta segue pendente) a aparência do personagem montado no mapa e na luta (a montaria no desenho) e o aviso aos outros jogadores ficam
-  pendentes: o servidor ainda não reenvia o personagem no mapa.
-- P-M4: a opção de servidor "assinatura" (o jogo recusa montar com `Im1115`) e a casa (`Im1117`) não existem aqui.
-- P-M5: (resolvida na seção 4) a porcentagem fica no personagem.
-- P-M6: a energia só cai (o jogo também a baixa ao entrar na luta com cansaço ≥ 220): esse desgaste fica pendente.
+- P-M1: (resolved in section 5) the certificate, the stable and equipping exist; breeding (P-C2) stays pending.
+- P-M2: the rest of tiredness (the game takes 10 of tiredness from every mount each hour) and the tiredness that rises in the paddock stay
+  pending, together with the paddock.
+- P-M3: (the map part was resolved in section 7.9; the fight stays pending) the appearance of the mounted character on the map and in the fight (the mount in the drawing) and the notice to the other players stay
+  pending: the server does not yet resend the character on the map.
+- P-M4: the server option "subscription" (the game refuses mounting with `Im1115`) and the house (`Im1117`) do not exist here.
+- P-M5: (resolved in section 4) the percentage stays with the character.
+- P-M6: the energy only falls (the game also lowers it when entering the fight with tiredness ≥ 220): this wear stays pending.
 
-## 3. Cercados
+## 3. Paddocks
 
-### 3.1 O que a comunidade descreve
+### 3.1 What the community describes
 
-Os guias dizem que o cercado é um terreno que um guilda compra; que nele as montarias ficam criando; que um objeto de
-criação posto no cercado aumenta o amor, a maturidade ou a resistência da montaria que passa por ele; que duas
-montarias, uma fêmea e um macho, geram um filhote depois de uma gestação; e que o cercado tem um estábulo, onde o
-jogador guarda as montarias que não está criando. O servidor porta, nesta volta, só o terreno e o seu aviso ao cliente.
+The guides say that the paddock is a piece of land that a guild buys; that mounts are bred in it; that a breeding object put in the
+paddock increases the love, the maturity or the resistance of the mount that passes through it; that two
+mounts, a female and a male, produce a young one after a gestation; and that the paddock has a stable, where the
+player keeps the mounts they are not breeding. The server carries, in this round, only the land and its notice to the client.
 
-### 3.2 A tabela `cercados.txt`
+### 3.2 The table `cercados.txt`
 
-O importador escreve `cercados.txt` a partir da tabela de cercados do dump (`world_base_mountparks`: `mapid`, `cellid`,
-`size`, `priceBase`, `cellMount`, `cellporte`, `cellEnclos`, `sizeObj`). Uma linha por cercado; linhas vazias e as que
-começam com `#` são puladas; linha que não lê recusa o arquivo todo, com o número da linha:
+The importer writes `cercados.txt` from the paddock table of the dump (`world_base_mountparks`: `mapid`, `cellid`,
+`size`, `priceBase`, `cellMount`, `cellporte`, `cellEnclos`, `sizeObj`). One line per paddock; empty lines and those
+beginning with `#` are skipped; a line that does not read refuses the whole file, with the line number:
 
 `<mapa>:<célula>:<tamanho>:<preço base>:<célula da montaria>:<porta>:<células dos objetos>:<máximo de objetos>`
 
-- `células dos objetos`: números separados por `;`; os que não são maiores que zero são ignorados;
-- um mapa aparece uma vez só.
+- `células dos objetos`: numbers separated by `;`; those that are not greater than zero are ignored;
+- a map appears only once.
 
-O servidor lê `cercados.txt` da pasta de coleta (`--gather`); sem o arquivo, não há cercados (nada muda).
+The server reads `cercados.txt` from the gathering folder (`--gather`); without the file, there are no paddocks (nothing changes).
 
-### 3.3 O aviso do cercado (`Rp`)
+### 3.3 The paddock notice (`Rp`)
 
-Quando o personagem pede o conteúdo de um mapa que tem cercado, o servidor envia, depois do estado do personagem:
-`Rp<dono>;<preço>;<tamanho>;<máximo de objetos>;;`. Sem dono guardado, o dono é `0` e o preço é o preço base. (O jogo
-acrescenta o nome e o emblema da guilda dona; a guilda não existe aqui, então o campo fica vazio.)
+When the character requests the content of a map that has a paddock, the server sends, after the character's state:
+`Rp<dono>;<preço>;<tamanho>;<máximo de objetos>;;`. With no owner stored, the owner is `0` and the price is the base price. (The game
+adds the name and the emblem of the owning guild; the guild does not exist here, so the field stays empty.)
 
-### 3.4 O que o jogo faz e ainda não está aqui (pendências)
+### 3.4 What the game does and is not yet here (pending items)
 
-- P-C1 (estábulo): o cliente abre o estábulo por uma ação de diálogo, recebe `ECK16|<montarias do estábulo>~<montarias
-  criando>` e mexe nele por `Er<letra><número>`: `C` certificado para estábulo (a montaria do certificado, lida do efeito
-  995, passa a ser do jogador e o certificado some; estábulo cheio: `Im1105`), `c` estábulo para certificado (nasce um
-  item do certificado da cor, com os efeitos 995, 996 e 997 do número, do dono e do nome da montaria), `g` estábulo para
-  equipada (só sem montaria equipada; montaria em gestação recusa; `Im1104` se não está no estábulo; resposta `Re+`, `Ee-`
-  e `Rx`), `p` equipada para estábulo (só se a montaria não leva objetos: `Im1106`; desmonta antes). O estábulo guarda até
-  100 montarias por jogador (cercado sem dono) ou 100 no total (cercado com dono). Ao fechar a troca, os certificados sem
-  montaria que o jogador levar são tirados dele. A tabela de certificados por cor está em `mount_colors`. Sem o estábulo
-  não há como o servidor dar uma montaria equipada a um jogador (só por código).
-- P-C2 (criação): pôr a montaria para criar (`Ep`), tirá-la, os objetos de criação (durabilidade, máximo de objetos, o
-  efeito de cada um sobre amor, maturidade e resistência), o cansaço que sobe com o movimento, o filhote (gestação, o
-  sorteio da cor e das capacidades, os ancestrais) e a mensagem `Ee` do filhote.
-- P-C3 (compra e venda): comprar o cercado (só o líder da guilda, depois de um tempo da guilda, dentro do limite de
-  cercados da guilda, com o preço), vender (preço ou retirar), o dono, a guilda e o aviso `Rp` atualizado a quem está no mapa.
-  Dependem de guildas.
-- P-C4 (montarias no mapa): mostrar as montarias que criam como atores do mapa (`GM`) e os objetos de criação (`GDO`) quando
-  o personagem entra no mapa; o movimento automático das montarias.
-- P-C5: o descanso de 10 de cansaço por hora das montarias (seção 2, P-M2).
+- P-C1 (stable): the client opens the stable by a dialogue action, receives `ECK16|<montarias do estábulo>~<montarias
+  criando>` and works it by `Er<letra><número>`: `C` certificate to stable (the mount of the certificate, read from the effect
+  995, becomes the player's and the certificate disappears; full stable: `Im1105`), `c` stable to certificate (an
+  item of the color's certificate is born, with the effects 995, 996 and 997 of the mount's number, owner and name), `g` stable to
+  equipped (only with no equipped mount; a mount in gestation refuses; `Im1104` if it is not in the stable; answer `Re+`, `Ee-`
+  and `Rx`), `p` equipped to stable (only if the mount does not carry objects: `Im1106`; dismounts first). The stable keeps up to
+  100 mounts per player (paddock without owner) or 100 in total (paddock with owner). When the exchange closes, the certificates without a
+  mount that the player takes are removed from them. The table of certificates by color is in `mount_colors`. Without the stable
+  there is no way for the server to give an equipped mount to a player (only by code).
+- P-C2 (breeding): putting the mount to breed (`Ep`), taking it out, the breeding objects (durability, maximum of objects, the
+  effect of each one on love, maturity and resistance), the tiredness that rises with movement, the young one (gestation, the
+  drawing of the color and the capabilities, the ancestors) and the `Ee` message of the young one.
+- P-C3 (purchase and sale): buying the paddock (only the guild leader, after a time of the guild, within the limit of the guild's
+  paddocks, with the price), selling (price or withdrawing), the owner, the guild and the `Rp` notice updated for whoever is on the map.
+  They depend on guilds.
+- P-C4 (mounts on the map): showing the mounts that breed as map actors (`GM`) and the breeding objects (`GDO`) when
+  the character enters the map; the automatic movement of the mounts.
+- P-C5: the rest of 10 tiredness per hour of the mounts (section 2, P-M2).
 
-## 4. A porcentagem de experiência no personagem (rodada 3, volta 1)
+## 4. The experience percentage on the character (round 3, round 1)
 
-Resolve P-M5. No jogo a porcentagem que o personagem dá à montaria (0 a 90) é um campo do **personagem**, não da montaria.
-Por isso:
+Resolves P-M5. In the game the percentage that the character gives the mount (0 to 90) is a field of the **character**, not of the mount.
+Therefore:
 
-- o personagem tem o campo `porcentagem da montaria`, de 0 a 90, que começa em 0 e vale com ou sem montaria equipada;
-- `Rx<n>` grava `n` (limitado a 0..90) no personagem, mesmo sem montaria, e responde `Rx<n>`;
-- a experiência da luta (2.6) usa a porcentagem do personagem; trocar de montaria não a muda;
-- soltar a montaria (`Rf`) não zera a porcentagem; só a perda da montaria por reinício do personagem a zera, o que não existe aqui;
-- ao escolher o personagem o jogo envia, antes da ficha de seleção, `Re+<pacote>` se há montaria equipada e depois sempre
-  `Rx<n>`; o servidor faz o mesmo;
-- guarda (formato 7): o registro do personagem ganha a porcentagem (versão 3) e o da montaria deixa de tê-la (versão 2).
-  Na migração do formato 6, cada personagem recebe a porcentagem da sua montaria equipada, ou 0 se não tem; o
-  jogo não oferece outro valor, o padrão do jogo é 0.
+- the character has the field `porcentagem da montaria`, from 0 to 90, which starts at 0 and applies with or without an equipped mount;
+- `Rx<n>` records `n` (limited to 0..90) on the character, even without a mount, and answers `Rx<n>`;
+- the fight experience (2.6) uses the character's percentage; switching mounts does not change it;
+- releasing the mount (`Rf`) does not zero the percentage; only the loss of the mount by a character reset zeroes it, which does not exist here;
+- on choosing the character the game sends, before the selection sheet, `Re+<pacote>` if there is an equipped mount and then always
+  `Rx<n>`; the server does the same;
+- storage (format 7): the character's record gains the percentage (version 3) and the mount's record no longer has it (version 2).
+  In the migration from format 6, each character receives the percentage of its equipped mount, or 0 if it has none; the
+  game offers no other value, the game's default is 0.
 
-P-M5 fica resolvida.
+P-M5 is resolved.
 
-## 5. O estábulo e o certificado de montaria (rodada 3, volta 2)
+## 5. The stable and the mount certificate (round 3, round 2)
 
-Resolve a parte do estábulo de P-C1 e P-M1. A criação (`Ep`, objetos, filhotes) e a compra do cercado continuam
-pendentes (P-C2, P-C3).
+Resolves the stable part of P-C1 and P-M1. Breeding (`Ep`, objects, young ones) and the purchase of the paddock stay
+pending (P-C2, P-C3).
 
-### 5.1 Onde uma montaria está
+### 5.1 Where a mount is
 
-Uma montaria está em um de quatro lugares: **equipada** (o personagem a leva), **no estábulo** de um cercado, **criando**
-(P-C2, não existe aqui) ou **no certificado** (um item do jogador). O servidor guarda o lugar: equipada (`equipada`), ou o
-mapa do cercado em que está no estábulo; sem nenhum dos dois ela é a de um certificado. Guarda (formato 8; ver também a seção 4): o registro da
-montaria passa à versão 3 e ganha o mapa do estábulo (vazio = nenhum); a versão 2 lê-se sem estábulo.
+A mount is in one of four places: **equipped** (the character takes it), **in the stable** of a paddock, **breeding**
+(P-C2, does not exist here) or **in the certificate** (an item of the player). The server keeps the place: equipped (`equipada`), or the
+paddock's map where it is in the stable; without either of these it is one of a certificate. Storage (format 8; see also section 4): the mount's record
+goes to version 3 and gains the stable's map (empty = none); version 2 is read without a stable.
 
-### 5.2 O certificado
+### 5.2 The certificate
 
-É um item de tipo 97 (o modelo vem da cor, tabela `mount_colors`). Leva três efeitos: `3e3` (995) com o número da montaria,
-`3e4` (996) com o nome do dono e `3e5` (997) com o nome da montaria. O texto do item é, nessa ordem,
-`3e4####<dono>,3e5####<nome>,3e3#<número em hexa>###0d0+<número>`. A montaria de um certificado é a de número igual ao
-efeito 995. Cor sem certificado na tabela: nada acontece.
+It is an item of type 97 (the model comes from the color, table `mount_colors`). It carries three effects: `3e3` (995) with the mount's number,
+`3e4` (996) with the owner's name and `3e5` (997) with the mount's name. The item's text is, in this order,
+`3e4####<dono>,3e5####<nome>,3e3#<número em hexa>###0d0+<número>`. The mount of a certificate is the one with the number equal to the
+effect 995. A color without a certificate in the table: nothing happens.
 
-**Certificado ganho na luta (T294).** O item de certificado que cai de uma luta (`combat.rs`) traz uma montaria nova da cor do modelo, no máximo (nível 100, amor e resistência 10 000, energia e maturidade cheias; `Mount::to_max`), do jogador que ganhou, e os três efeitos acima; cada certificado é um objeto próprio (`stable::win_certificate`). Os outros caminhos de criação (loja, ação de diálogo, console) seguem como na referência: o certificado nasce só com o texto do modelo e a saída do estábulo o tira da bolsa (§5, saída do estábulo). A troca com NPC que cria a montaria na referência não existe aqui.
+**Certificate won in a fight (T294).** The certificate item that drops from a fight (`combat.rs`) brings a new mount of the model's color, at the maximum (level 100, love and resistance 10,000, energy and maturity full; `Mount::to_max`), of the player who won, and the three effects above; each certificate is its own object (`stable::win_certificate`). The other creation paths (shop, dialogue action, console) stay as in the reference: the certificate is born only with the model's text, and leaving the stable takes it out of the bag (§5, leaving the stable). The NPC exchange that creates the mount in the reference does not exist here.
 
-### 5.3 Abrir o estábulo
+### 5.3 Opening the stable
 
-Uma resposta de diálogo com a ação `S` (no jogo, a ação 70) abre o estábulo. O cercado é o do mapa 8743, ou o do mapa 8848
-quando o personagem está no mapa 10332; se esse cercado não existe, nada abre. O servidor responde
-`ECK16|<montarias do estábulo do jogador, sem os filhotes de tamanho 50, separadas por ;>~<montarias criando>` (a lista de
-criação fica vazia) e, para cada filhote de tamanho 50 do jogador no estábulo, `Ee~<pacote>`. A troca fica aberta até `EV`.
-O jogo também recusa (`Im183`) quem tem 5 ou mais de desonra, e confere o direito de usar o cercado da guilda: sem honra
-nem guilda aqui, isso fica pendente. O jogo manda os filhotes meio segundo depois do `ECK`; o servidor os manda logo em seguida.
+A dialogue answer with the action `S` (in the game, action 70) opens the stable. The paddock is the one on map 8743, or the one on map 8848
+when the character is on map 10332; if that paddock does not exist, nothing opens. The server answers
+`ECK16|<montarias do estábulo do jogador, sem os filhotes de tamanho 50, separadas por ;>~<montarias criando>` (the breeding list
+stays empty) and, for each young one of size 50 of the player in the stable, `Ee~<pacote>`. The exchange stays open until `EV`.
+The game also refuses (`Im183`) whoever has 5 or more of dishonor, and checks the right to use the guild's paddock: with no honor
+or guild here, this stays pending. The game sends the young ones half a second after the `ECK`; the server sends them right after.
 
-### 5.4 Os pacotes `Er<letra><número>` (só com o estábulo aberto)
+### 5.4 The `Er<letra><número>` packets (only with the stable open)
 
-O cercado que vale é o do mapa em que o personagem está, ou o fixo da seção 5.3 se o mapa não tem cercado. O estábulo está
-cheio quando o jogador tem 100 montarias nele (cercado sem dono, o único caso daqui).
+The paddock that counts is the one of the map the character is on, or the fixed one of section 5.3 if the map has no paddock. The stable
+is full when the player has 100 mounts in it (paddock without owner, the only case here).
 
-- `C` (certificado para estábulo, número = item): o item tem de estar na bolsa. Estábulo cheio: `Im1105`. A montaria é a do
-  efeito 995; se não existe, nada. Senão ela passa a ser do jogador, o item some (`OR<item>`), a montaria entra no estábulo
-  e vem `Ee+<pacote>` (ou `Ee~` se for filhote de tamanho 50).
-- `c` (estábulo para certificado, número = montaria): ela tem de estar no estábulo; senão nada. Sai do estábulo, nasce o
-  certificado da cor (com os efeitos de 5.2, dono = o personagem) e vem o item (`OAKO`), depois `Ee-<número>`.
-- `g` (estábulo para equipada): montaria que não está no estábulo: `Im1104`. Com montaria equipada, ou montaria em gestação
-  (nunca há aqui): `BN`. Senão ela passa a ser do jogador, equipada, e vêm `Re+<pacote>`, `Ee-<número>` e `Rx<n>`.
-- `p` (equipada para estábulo, número = a montaria equipada): estábulo cheio: `Im1105`. Montaria com objetos: `Im1106` (não
-  há objetos de montaria aqui, nunca ocorre). Montado, desmonta primeiro (como `Rr`). Depois a montaria vai ao estábulo e
-  vêm `Ee+<pacote>` (ou `Ee~`), `Re-` e `Rx<n>`.
+- `C` (certificate to stable, number = item): the item must be in the bag. Stable full: `Im1105`. The mount is the one of
+  effect 995; if it does not exist, nothing. Otherwise it becomes the player's, the item disappears (`OR<item>`), the mount enters the stable
+  and `Ee+<pacote>` comes (or `Ee~` if it is a young one of size 50).
+- `c` (stable to certificate, number = mount): it must be in the stable; otherwise nothing. It leaves the stable, the color's
+  certificate is born (with the effects of 5.2, owner = the character) and the item comes (`OAKO`), then `Ee-<número>`.
+- `g` (stable to equipped): mount not in the stable: `Im1104`. With an equipped mount, or a mount in gestation
+  (never happens here): `BN`. Otherwise it becomes the player's, equipped, and `Re+<pacote>`, `Ee-<número>` and `Rx<n>` come.
+- `p` (equipped to stable, number = the equipped mount): stable full: `Im1105`. Mount with objects: `Im1106` (there are no mount objects
+  here, so it never occurs). Mounted, it dismounts first (as `Rr`). Then the mount goes to the stable and
+  `Ee+<pacote>` (or `Ee~`), `Re-` and `Rx<n>` come.
 
-Ao sair da troca (`EV`) o jogo responde `EV` e tira da bolsa, com `OR`, todo certificado (tipo 97) cuja montaria do efeito 995
-não existe.
+On leaving the exchange (`EV`) the game answers `EV` and takes out of the bag, with `OR`, every certificate (type 97) whose mount of effect 995
+does not exist.
 
-### 5.5 Divergências e pendências desta volta
+### 5.5 Divergences and pending items of this round
 
-- P-S1: o jogo não confere o dono ao tirar ou equipar do estábulo, e o estábulo de um cercado sem dono é uma lista só, de
-  todos os jogadores; o servidor só aceita montarias do próprio jogador (um cliente que mande o número de outra montaria não a
-  leva). Também não deixa uma montaria estar em dois lugares: o certificado só vale se a montaria é a de um certificado.
-- P-S2: a lista `ECK16` do jogo põe um `;` a mais por montaria de outro jogador no mesmo estábulo; o servidor só junta as do
-  jogador. A ordem é a do número da montaria (o jogo usa a ordem de entrada no estábulo).
-- P-S3: o cercado com dono (limite de 100 no total), o estábulo da guilda e a lista das montarias criando dependem de P-C2 e P-C3.
-- P-S4: ao pôr a montaria no estábulo com a montaria cansada demais para desmontar, o jogo deixa o personagem "montado" sem
-  montaria; o servidor o deixa a pé.
-- P-S5: o jogo, ao abrir o estábulo pela ação 70, também confere se há filhote a nascer (`checkBaby`): é da criação (P-C2).
-- P-S6: o jogo cria a montaria de um certificado entregue como presente da conta (castrada e no máximo); presentes não existem
-  aqui, então só vale o certificado de uma montaria que existe.
+- P-S1: the game does not check the owner when taking out or equipping from the stable, and the stable of a paddock without owner is a single list, of
+  all players; the server only accepts the player's own mounts (a client that sends the number of another mount does not take it).
+  It also does not let a mount be in two places: the certificate only counts if the mount is a certificate's.
+- P-S2: the game's `ECK16` list puts one extra `;` per mount of another player in the same stable;
+  the server only joins the player's. The order is that of the mount's number (the game uses the order of entry into the stable).
+- P-S3: the paddock with owner (limit of 100 in total), the guild's stable and the list of the mounts breeding depend on P-C2 and P-C3.
+- P-S4: when putting the mount in the stable with the mount too tired to dismount, the game leaves the character "mounted" with no
+  mount; the server leaves it on foot.
+- P-S5: the game, when opening the stable by action 70, also checks whether there is a young one to be born (`checkBaby`): it belongs to breeding (P-C2).
+- P-S6: the game creates the mount of a certificate delivered as an account gift (gelded and at the maximum); gifts do not exist
+  here, so only the certificate of a mount that exists counts.
 
-## 6. O familiar novo (rodada 3, volta 3)
+## 6. The new familiar (round 3, round 3)
 
-Resolve a parte clara de P-F7. Ao criar um objeto de familiar (tipo 18) por qualquer caminho normal (loja, drop, ofício,
-presente de NPC), o jogo **não** copia o texto de efeitos do modelo: o objeto nasce sem nenhuma característica numérica;
-só o estado (vida 10, data 0, corpulência 0) existe, e o servidor o mostra ao primeiro uso (1.3). As características
-chegam com as refeições. Só a criação "perfeita" (o console, com o máximo) dá características ao nascer: o jogo as tira do
-campo `jet` do modelo (uma das opções separadas por `|`, com a mesma chance), no valor máximo de cada efeito. Essa parte
-fica pendente: o `jet` não está em `familiares.txt` (P-F10). O objeto perfeito mantém o texto do modelo, como antes.
+Resolves the clear part of P-F7. When creating a familiar object (type 18) by any normal path (shop, drop, profession,
+NPC gift), the game does **not** copy the model's effect text: the object is born with no numeric characteristic;
+only the state (life 10, date 0, corpulence 0) exists, and the server shows it on first use (1.3). The characteristics
+come with the meals. Only the "perfect" creation (the console, at the maximum) gives characteristics at birth: the game takes them from the
+`jet` field of the model (one of the options separated by `|`, with the same chance), at the maximum value of each effect. That part
+stays pending: the `jet` is not in `familiares.txt` (P-F10). The perfect object keeps the model's text, as before.
 
-Pendências desta volta:
+Pending items of this round:
 
-- P-F10: o campo `jet` de `familiares.txt` (importador e criação perfeita, acima).
-- P-F2 e P-F3 continuam pendentes por razões que não são de familiar: a troca do fantasma com o NPC depende de uma ação de
-  diálogo de troca de item que o servidor não tem, e o uso de um item pelo menu (`OU`) não existe no servidor (só o
-  mover para a posição do familiar); a regra do jogo para a poção (marcar só o item, só se o item do familiar vestido
-  está nas condições do modelo da poção, e só fora de luta) é a da seção 1.7 e o menu de uso a reaproveitará.
-- P-M6 (a energia cair ao entrar em luta com cansaço alto) e P-M2 (o descanso do cansaço) seguem pendentes: não foram lidos
-  nesta rodada com o rigor das outras regras, e a luta e o relógio de montarias não existem aqui.
+- P-F10: the `jet` field of `familiares.txt` (importer and perfect creation, above).
+- P-F2 and P-F3 stay pending for reasons that are not about familiars: the ghost exchange with the NPC depends on a dialogue action of item exchange that the server does not have,
+  and the use of an item by the menu (`OU`) does not exist on the server (only the
+  moving to the familiar's position); the game's rule for the potion (marking only the item, only if the worn familiar's item
+  is within the conditions of the potion's model, and only outside a fight) is that of section 1.7 and the use menu will reuse it.
+- P-M6 (energy falling when entering a fight with high tiredness) and P-M2 (the rest of tiredness) stay pending: they were not read
+  in this round with the rigor of the other rules, and the fight and the mount clock do not exist here.
 
-## 7. Criação, cercados e os pacotes `R` restantes (S15, 18/12)
+## 7. Breeding, paddocks and the remaining `R` packets (S15, 18/12)
 
-Com esta seção os 11 pacotes `R` existem (`Rd`, `Rp`, `Rf`, `Rn`, `Rr`, `Rx`, `Rc`, `Rb`, `Rs`, `Rv`, `Ro`). Código:
-`game_server::breeding` (regras puras, testadas com sorteios fixos), `session/park.rs` (pacotes), `mounts` (estado) e
-`retro_game::mount_panels` (modelo do cliente). Textos de jogador em `retro_game::texts`.
+With this section the 11 `R` packets exist (`Rd`, `Rp`, `Rf`, `Rn`, `Rr`, `Rx`, `Rc`, `Rb`, `Rs`, `Rv`, `Ro`). Code:
+`game_server::breeding` (pure rules, tested with fixed draws), `session/park.rs` (packets), `mounts` (state) and
+`retro_game::mount_panels` (client model). Player texts in `retro_game::texts`.
 
-### 7.1 Pacotes
+### 7.1 Packets
 
-- `Rb` (comprar o cercado do mapa): recusa, nesta ordem, `Im197` (preço 0, não está à venda), `Im1135` (sem guilda), `Im198` (não
-  é o líder), aviso de espera (guilda com até uma hora de vida), `Im1103` (limite de cercados: nível da guilda ÷ 10), `Im182`
-  (kamas). Dá certo: tira os kamas, paga ao dono antigo no banco da conta dele, passa dono e guilda, o preço volta a 0 (fora
-  de venda) e o aviso `Rp` novo vai a todos do mapa.
-- `Rs<preço>` (pôr à venda ou tirar): só do dono e só com o cercado sem montarias (aviso próprio); `Im194` sem dono, `Im195` quem
-  não é o dono. O aviso `Rp` novo vai ao mapa.
-- `Rv`: o servidor responde `Rv` e o painel de venda fecha.
-- `Ro<célula>` (tirar o objeto de criação): sem guilda a resposta é vazia; sem o direito de cercados `Im193`. O objeto volta ao
-  inventário com o efeito de durabilidade (`32c####` + durabilidade em hexadecimal) e o servidor manda `GDO+` de remoção da
-  célula.
-- `Rp<número>` (do cliente, com cauda `|…` ignorada): descreve uma montaria do cercado como `Rd`.
-- `Ef`: com o estábulo aberto, `Efp<número>` leva a montaria do estábulo ao cercado e `Efg<número>` a traz de volta; a resposta
-  é `Ef+<pacote>` ou `Ef-<número>`. O cercado cheio dá `Im1107` (o limite é o tamanho do cercado; o estábulo tem o seu).
+- `Rb` (buy the paddock of the map): refuses, in this order, `Im197` (price 0, not for sale), `Im1135` (no guild), `Im198` (not
+  the leader), waiting notice (guild with up to one hour of life), `Im1103` (paddock limit: guild level ÷ 10), `Im182`
+  (kamas). If it works: takes the kamas, pays the old owner into their account's bank, passes owner and guild, the price goes back to 0 (out
+  of sale) and the new `Rp` notice goes to everyone on the map.
+- `Rs<preço>` (put up for sale or take down): only by the owner and only with the paddock without mounts (its own notice); `Im194` without owner, `Im195` whoever
+  is not the owner. The new `Rp` notice goes to the map.
+- `Rv`: the server answers `Rv` and the sale panel closes.
+- `Ro<célula>` (take out the breeding object): without a guild the answer is empty; without the paddock right `Im193`. The object returns to
+  the inventory with the durability effect (`32c####` + durability in hexadecimal) and the server sends `GDO+` removing it from the
+  cell.
+- `Rp<número>` (from the client, with `|…` tail ignored): describes a mount of the paddock like `Rd`.
+- `Ef`: with the stable open, `Efp<número>` takes the stable's mount to the paddock and `Efg<número>` brings it back; the answer
+  is `Ef+<pacote>` or `Ef-<número>`. A full paddock gives `Im1107` (the limit is the paddock's size; the stable has its own).
 
-### 7.2 Objetos de criação
+### 7.2 Breeding objects
 
-Cada modelo é de um tipo: maturidade, resistência, energia, amor, serenidade ou calma (faixas em `breeding::kind_of`). A montaria
-só usa o objeto se não estiver no limite de cansaço (240) nem pronta para cruzar. Cada uso gasta 1 de durabilidade (alguns modelos não
-gastam), dá o efeito do tipo multiplicado pelo fator de cansaço (`fatigue_factor`, 1,0 até 160 e subindo até 3,0; 0 no limite),
-soma 1 de cansaço e puxa a serenidade em 2 (para baixo no macho, para cima na fêmea). Maturidade só vale com a serenidade perto de 0
-e faz o filhote crescer ao chegar perto do máximo; resistência só com serenidade abaixo de 0; amor só acima de 0. A capacidade
-correspondente soma 1 ao ganho. `ParkState::place` guarda as recusas de pôr o objeto (sem guilda, sem direito, célula errada ou
-ocupada, cercado cheio).
+Each model is of a type: maturity, resistance, energy, love, serenity or calm (bands in `breeding::kind_of`). The mount
+only uses the object if it is not at the tiredness limit (240) nor ready to cross. Each use spends 1 of durability (some models do not
+spend it), gives the type's effect multiplied by the tiredness factor (`fatigue_factor`, 1.0 up to 160 and rising to 3.0; 0 at the limit),
+adds 1 of tiredness and pulls the serenity by 2 (down in the male, up in the female). Maturity only counts with the serenity near 0
+and makes the young one grow when it gets close to the maximum; resistance only with serenity below 0; love only above 0. The corresponding capability
+adds 1 to the gain. `ParkState::place` keeps the refusals of putting the object (no guild, no right, wrong or occupied cell,
+full paddock).
 
-### 7.3 Cansaço, descanso e o relógio
+### 7.3 Tiredness, rest and the clock
 
-A cada hora toda montaria perde 10 de cansaço (`rest_hour`, `rest_all`; resolve P-M2 e P-C5). O servidor, a cada 30 s, deixa cada
-montaria de cada cercado usar um objeto sorteado e cruza as que podem (`breeding::tick`), e manda a durabilidade nova ao mapa. O
-estado de movimento é aproximado: no jogo a montaria anda pelo cercado e usa o objeto da célula vizinha; aqui o sorteio faz esse papel.
+Every hour every mount loses 10 of tiredness (`rest_hour`, `rest_all`; resolves P-M2 and P-C5). The server, every 30 s, lets each
+mount of each paddock use a drawn object and crosses those that can (`breeding::tick`), and sends the new durability to the map. The
+movement state is approximate: in the game the mount walks around the paddock and uses the object of the neighboring cell; here the draw plays that role.
 
-### 7.4 Pareamento, gestação e filhotes
+### 7.4 Pairing, gestation and young ones
 
-Fêmea e macho de sexos diferentes, ambos prontos (nível, amor e resistência altos, reprodução abaixo de 20 e não castrados)
-cruzam: cada um paga 500 de amor e de resistência, a fêmea guarda a data e o par, o macho conta a reprodução na hora e a fêmea no
-parto. O parto vem depois de `gestation_hours` (média entre 36 e 12 horas pela geração); passada uma semana do prazo a ninhada é
-perdida. A ninhada é de 1 ou 2 (a capacidade de reprodução soma 1 por pai). A cor do filhote vem da tabela de cruzamentos
-(`CROSSINGS`) ou de um ancestral sorteado; os ancestrais são os 14 da mãe e do pai embaralhados em geração; o filhote nasce com
-tamanho 50, nível 1 e serenidade 5000, no estábulo do cercado, e pode ganhar uma capacidade sorteada ou herdada. O macho ou a
-fêmea selvagem some depois do parto. Os filhotes são contados ao abrir o estábulo (`Im1111` com a quantidade, `Im1105`, `Im1112`).
-Resolve P-S5 e a parte de gestação de P-C2.
+A female and a male of different sexes, both ready (high level, love and resistance, reproduction below 20 and not gelded)
+cross: each pays 500 of love and of resistance, the female keeps the date and the pair, the male counts the reproduction at once and the female at the
+birth. The birth comes after `gestation_hours` (average between 36 and 12 hours by generation); a week past the deadline the litter is
+lost. The litter is 1 or 2 (the reproduction capability adds 1 per parent). The color of the young one comes from the crossing table
+(`CROSSINGS`) or from a drawn ancestor; the ancestors are the 14 of the mother and the father shuffled by generation; the young one is born with
+size 50, level 1 and serenity 5000, in the paddock's stable, and may gain a drawn or inherited capability. The wild male or
+female disappears after the birth. The young ones are counted when opening the stable (`Im1111` with the quantity, `Im1105`, `Im1112`).
+Resolves P-S5 and the gestation part of P-C2.
 
-### 7.5 Persistência
+### 7.5 Persistence
 
-A montaria guarda no banco (formato de montaria versão 4) se está criando, a data da gestação e a companheira. O estado do
-cercado (dono, guilda, preço, objetos) é gravado desde a T281 (spec 49 §13).
+The mount keeps in the bank (mount format version 4) whether it is breeding, the date of the gestation and the partner. The state of the
+paddock (owner, guild, price, objects) has been recorded since T281 (spec 49 §13).
 
-### 7.6 Ressurreição do familiar
+### 7.6 Familiar resurrection
 
-`pets::resurrect_ghost` gasta um item de ressurreição (modelo 8012) do saco, volta o modelo vivo, 1 de vida, corpulência 0 e refeição
-nova, e devolve o objeto com os efeitos. A troca com o NPC (P-F2) chama a regra desde a T289 (7.9).
+`pets::resurrect_ghost` spends a resurrection item (model 8012) from the bag, brings back the living model, 1 of life, corpulence 0 and a new meal,
+and returns the object with the effects. The exchange with the NPC (P-F2) calls the rule since T289 (7.9).
 
-### 7.7 Cliente
+### 7.7 Client
 
-`retro_game::mount_panels` (`UI_Mount`, `UI_MountStorage`, `UI_MountParkSale`, `UI_MountViewer`, `UI_MountAncestorsViewer`): estado do
-estábulo e do cercado (`ECK16`, `Ee`, `Ef`, `Rd`, `Rv`) em `GameState::mounts` e os cliques que viram pacotes (`Efp`/`Efg`, `Rs`,
-`Rv`, `Rb`, `Rp`, `Ro`). O desenho não entra.
+`retro_game::mount_panels` (`UI_Mount`, `UI_MountStorage`, `UI_MountParkSale`, `UI_MountViewer`, `UI_MountAncestorsViewer`): state of the
+stable and of the paddock (`ECK16`, `Ee`, `Ef`, `Rd`, `Rv`) in `GameState::mounts` and the clicks that become packets (`Efp`/`Efg`, `Rs`,
+`Rv`, `Rb`, `Rp`, `Ro`). The drawing does not go in.
 
-### 7.8 Pendências
+### 7.8 Pending items
 
-- P-C2b, P-C6, P-F2: resolvidas na seção 7.9 (T289).
-- P-C4: resolvida em parte (7.9): as montarias são atores do mapa; falta o caminho: a montaria não anda sozinha pelo cercado.
+- P-C2b, P-C6, P-F2: resolved in section 7.9 (T289).
+- P-C4: resolved in part (7.9): the mounts are map actors; the path is missing: the mount does not walk around the paddock on its own.
 
-### 7.9 Objetos postos, montaria no mapa e troca do fantasma (T289, 18/12/2026)
+### 7.9 Objects placed, mount on the map and the ghost exchange (T289, 18/12/2026)
 
-- **`OU<objeto>|<alvo>|<célula>`** (`UseItemAt`): põe um objeto de criação (modelo das faixas de `kind_of`) na célula do cercado do
-  mapa. Recusas, nesta ordem: sem guilda e célula que não leva objeto ou já ocupada, resposta `BN`; sem o direito de cercados
-  `Im193`; cercado com todos os objetos `Im1107`. Dá certo: um objeto sai da bolsa, `Im022;1~<modelo>`, `GDO+<célula>;<modelo>;1;<dur>;<máx>`
-  ao mapa. A durabilidade vem do efeito `32c#<máx>#<agora>#<máx>` do objeto (em hexadecimal); a forma `32c####<agora>` (a que o `Ro`
-  escreve) tem só o agora e o máximo vem do modelo; sem efeito o objeto é novo e tem a durabilidade do modelo. Qualquer outro
-  objeto com `OU` e alvo segue o uso de antes.
-- **Montaria no cercado como ator do mapa**: `GM|+<célula>;1;0;<número>;<nome>;-9;<7002 ou 7005 (cor 88)>^<tamanho>;<dono>;<nível>;<cor>`
-  (`breeding::pen_actor`; o dono vazio mostra "Sem dono"). Quem entra no mapa as recebe junto dos outros atores; `Efp` manda o
-  `GM|+` ao mapa do cercado e `Efg` o `GM|-`. A célula é a de partida do cercado (`mount_cell`).
-- **Montaria montada**: o campo da montaria do ator do personagem (`Actor::set_mount`) leva a cor da montaria e, se ela tem a
-  capacidade 9, as três cores do personagem em decimal (`10,-1,-1,-1`). Montar e desmontar manda `GM|~` ao mapa (quem monta
-  também), e quem entra montado aparece assim. Não se manda nada quando a energia acaba na troca (`Im1114`).
-- **`Im0111;~x,y`**: o macho selvagem que cruza e sai do cercado (`Schedule::left`, consumido pelo relógio) some do mapa (`GM|-`)
-  e o dono, se está no jogo, recebe o aviso com as coordenadas do mapa, `Ee-<número>` e `Ef-<número>`.
-- **Troca do fantasma (`session/ghost.rs`)**: `ER17|<npc>` abre a janela (`ECK9|<npc>`) se o NPC está no mapa; `EMO+`/`EMO-` põem e
-  tiram objetos (a quantidade cabe no que a bolsa tem); com o fantasma e um item de ressurreição, um de cada, o NPC mostra o familiar
-  vivo; `EK` com os dois no lugar chama `resurrect_ghost`, manda o objeto de novo (`OCO`) e fecha com `EVa`; `EV` fecha sem mudar a bolsa.
-  A mudança de qualquer objeto tira a marca de pronto.
-- **Fica de fora**: o caminho automático da montaria pelo cercado (cada uma fica na célula de partida).
+- **`OU<objeto>|<alvo>|<célula>`** (`UseItemAt`): puts a breeding object (model from the bands of `kind_of`) on the cell of the paddock of the
+  map. Refusals, in this order: no guild and a cell that does not take an object or is already occupied, answer `BN`; without the paddock right
+  `Im193`; paddock with all the objects `Im1107`. If it works: one object leaves the bag, `Im022;1~<modelo>`, `GDO+<célula>;<modelo>;1;<dur>;<máx>`
+  to the map. The durability comes from the object's effect `32c#<máx>#<agora>#<máx>` (in hexadecimal); the form `32c####<agora>` (the one that `Ro`
+  writes) has only the now and the maximum comes from the model; without an effect the object is new and has the model's durability. Any other
+  object with `OU` and a target follows the earlier use.
+- **Mount in the paddock as a map actor**: `GM|+<célula>;1;0;<número>;<nome>;-9;<7002 ou 7005 (cor 88)>^<tamanho>;<dono>;<nível>;<cor>`
+  (`breeding::pen_actor`; an empty owner shows "Sem dono"). Whoever enters the map receives them together with the other actors; `Efp` sends the
+  `GM|+` to the paddock's map and `Efg` the `GM|-`. The cell is the paddock's starting one (`mount_cell`).
+- **Mounted mount**: the mount field of the character's actor (`Actor::set_mount`) carries the mount's color and, if it has the
+  capability 9, the three colors of the character in decimal (`10,-1,-1,-1`). Mounting and dismounting sends `GM|~` to the map (whoever mounts
+  too), and whoever enters mounted appears this way. Nothing is sent when the energy runs out in the exchange (`Im1114`).
+- **`Im0111;~x,y`**: the wild male that crosses and leaves the paddock (`Schedule::left`, consumed by the clock) disappears from the map (`GM|-`)
+  and the owner, if in the game, receives the notice with the map's coordinates, `Ee-<número>` and `Ef-<número>`.
+- **Ghost exchange (`session/ghost.rs`)**: `ER17|<npc>` opens the window (`ECK9|<npc>`) if the NPC is on the map; `EMO+`/`EMO-` put and
+  take out objects (the quantity fits what the bag has); with the ghost and a resurrection item, one of each, the NPC shows the familiar
+  alive; `EK` with both in place calls `resurrect_ghost`, sends the object again (`OCO`) and closes with `EVa`; `EV` closes without changing the bag.
+  Changing any object removes the ready mark.
+- **Left out**: the automatic path of the mount around the paddock (each one stays on the starting cell).
 
-Testes: `session/park.rs` (montaria no cercado como ator ao entrar e ao sair, `OU` com as três recusas, objetos do cercado ao entrar, aviso do
-macho que saiu), `session/mount.rs` (montar mostra a montaria ao mapa e à entrada), `session/ghost.rs`, `breeding/tests.rs` (o relógio
-registra o macho que saiu; o ator do cercado), `retro-protocol/tests` (`OU` com célula; campo da montaria do ator).
+Tests: `session/park.rs` (mount in the paddock as an actor when entering and leaving, `OU` with the three refusals, paddock objects when entering, notice of the
+male that left), `session/mount.rs` (mounting shows the mount to the map and at entry), `session/ghost.rs`, `breeding/tests.rs` (the clock
+records the male that left; the paddock actor), `retro-protocol/tests` (`OU` with cell; mount field of the actor).

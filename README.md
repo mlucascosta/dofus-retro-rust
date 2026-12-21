@@ -23,8 +23,7 @@ the author's direction. The author reviews, tests and answers for every change t
 ## Status
 
 A work in progress. [PORTE.md](PORTE.md) lists every feature with its state and what is left; the
-specifications in [ESPECIFICACOES/](ESPECIFICACOES/) describe each format, message and game rule in plain words
-(in Brazilian Portuguese). The code follows the specifications, not the other way round.
+specifications in [ESPECIFICACOES/](ESPECIFICACOES/) describe each format, message and game rule in plain words. The code follows the specifications, not the other way round.
 
 ## Crates
 
@@ -96,8 +95,8 @@ retro-converter completeness <pack>
 - Code, comments, tests, command-line options and commit messages: English.
 - Player-facing text: Brazilian Portuguese, in one place only, `retro_game::texts` (and `converter::texts` for the
   converter). The client opens the `pt` language of the data pack.
-- Specifications and `PORTE.md`: Brazilian Portuguese. The term ↔ code-name glossary is
-  `ESPECIFICACOES/00-glossario.md`.
+- Specifications, `PORTE.md` and every other Markdown file: English. The files keep their original (Portuguese)
+  names, which the code cites. The glossary of game terms and their code names is `ESPECIFICACOES/00-glossario.md`.
 
 ## Two shells
 

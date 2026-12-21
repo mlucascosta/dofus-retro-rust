@@ -1,44 +1,44 @@
-# 24 — Grupo (mundo e social, segunda parte)
+# 24 — Group (world and social, second part)
 
-Jogadores que andam e lutam juntos. Escrito a partir do comportamento do servidor real. Mensagens em
-`retro-protocol` (`inventory::PartyMember`), estado em `retro_game::state` (`party`, `party_invite`), painel em
+Players who walk and fight together. Written from the behavior of the real server. Messages in
+`retro-protocol` (`inventory::PartyMember`), state in `retro_game::state` (`party`, `party_invite`), panel in
 `retro_game::character` (`party_rows`).
 
-## 1. Mensagens
+## 1. Messages
 
-| Mensagem | Sentido | O que diz |
+| Message | Direction | What it says |
 |---|---|---|
-| `PI<nome>` | cliente | convida o jogador com esse nome de personagem |
-| `PIK<quem convidou>\|<quem foi convidado>` | servidor | há um convite aberto (os dois recebem) |
-| `PIE<motivo>` | servidor | o convite não foi feito: `n` não encontrado, `a` já está em grupo, `f` grupo cheio |
-| `PA` | cliente | aceita o convite |
-| `PR` | cliente | recusa o convite (quem convidou cancela com a mesma mensagem) |
-| `PR` | servidor | o convite fechou sem grupo |
-| `PCK<nome do líder>` | servidor | o personagem está num grupo |
-| `PL<membro>` | servidor | quem lidera |
-| `PM+<membro>\|...` | servidor | entraram (na criação vêm todos) |
-| `PM~<membro>\|...` | servidor | os números de um membro mudaram (vida, nível) |
-| `PM-<membro>` | servidor | saiu |
-| `PV` | cliente | sai do grupo |
-| `PV<membro>` | cliente | tira esse membro (só o líder) |
-| `PV[<quem>]` | servidor | o personagem está fora do grupo (com número: foi tirado por esse membro) |
+| `PI<nome>` | client | invites the player with that character name |
+| `PIK<quem convidou>\|<quem foi convidado>` | server | there is an open invitation (both receive it) |
+| `PIE<motivo>` | server | the invitation was not made: `n` not found, `a` already in a group, `f` group full |
+| `PA` | client | accepts the invitation |
+| `PR` | client | declines the invitation (whoever invited cancels with the same message) |
+| `PR` | server | the invitation closed without a group |
+| `PCK<nome do líder>` | server | the character is in a group |
+| `PL<membro>` | server | who leads |
+| `PM+<membro>\|...` | server | joined (on creation all of them come) |
+| `PM~<membro>\|...` | server | a member's numbers changed (life, level) |
+| `PM-<membro>` | server | left |
+| `PV` | client | leaves the group |
+| `PV<membro>` | client | removes that member (leader only) |
+| `PV[<quem>]` | server | the character is outside the group (with a number: removed by that member) |
 
-Um membro é `id;nome;figura;cor;cor;cor;itens;vida,máximo;nível;iniciativa;prospecção;lado`.
+A member is `id;nome;figura;cor;cor;cor;itens;vida,máximo;nível;iniciativa;prospecção;lado`.
 
-- O grupo tem um líder; se ele sai, o servidor escolhe outro e manda `PL`.
-- Um grupo de um só é desfeito pelo servidor (`PV` para quem sobrou).
-- Seguir um membro (`PF`, `PG`) e localizar o grupo (`PW`) não estão feitos.
+- The group has a leader; if they leave, the server picks another and sends `PL`.
+- A group of one is dissolved by the server (`PV` for whoever is left).
+- Following a member (`PF`, `PG`) and locating the group (`PW`) are not done.
 
-## 2. Na tela
+## 2. On screen
 
-- Convidar: pelo menu de outro jogador no mapa ("convidar para o grupo"). Recusa do servidor vira aviso.
-- O painel abre com o convite: quem foi convidado vê "aceitar" e "recusar"; quem convidou espera e pode cancelar.
-- Com o grupo feito, o painel lista cada membro (nível, vida, e a marca de líder); o líder tem "expulsar" nos outros;
-  a última linha sai do grupo. O painel fecha ao sair ou quando o convite é recusado.
+- Invite: from another player's menu on the map ("convidar para o grupo"). A refusal from the server becomes a notice.
+- The panel opens with the invitation: whoever was invited sees "aceitar" and "recusar"; whoever invited waits and can cancel.
+- With the group formed, the panel lists each member (level, life, and the leader mark); the leader has "expulsar" on the others;
+  the last line leaves the group. The panel closes when leaving or when the invitation is declined.
 
-## 3. A conferir e a fazer
+## 3. To check and to do
 
-- O original mostra o grupo como retratos na lateral da tela, não numa janela; aqui é o painel de reserva, que só
-  reabre com um novo convite.
-- Seguir e localizar membros; conversa do grupo; a luta em grupo.
-- Provado contra o servidor falso (um vizinho que aceita na hora); com dois clientes contra o servidor real, não.
+- The original shows the group as portraits on the side of the screen, not in a window; here it is the reserve panel, which only
+  reopens with a new invitation.
+- Following and locating members; group chat; group fighting.
+- Proven against the fake server (a neighbor who accepts right away); with two clients against the real server, not.

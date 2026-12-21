@@ -1,60 +1,60 @@
-# 27 — Guilda (mundo e social, quinta parte)
+# 27 — Guild (world and social, fifth part)
 
-A guilda do personagem: o que ela é, quem está nela, entrar e sair. Escrito a partir do comportamento do servidor real. Mensagens em `retro-protocol` (`inventory::GuildMember`), estado em `retro_game::state` (`guild`,
-`guild_invite`), painel em `retro_game::character` (`guild_rows`).
+The character's guild: what it is, who is in it, joining and leaving. Written from the behavior of the real server. Messages in `retro-protocol` (`inventory::GuildMember`), state in `retro_game::state` (`guild`,
+`guild_invite`), panel in `retro_game::character` (`guild_rows`).
 
-## 1. Mensagens
+## 1. Messages
 
-| Mensagem | Sentido | O que diz |
+| Message | Direction | What it says |
 |---|---|---|
-| `gS<nome>\|<brasão>\|<direitos>` | servidor | o personagem está nessa guilda (ao entrar no jogo e ao entrar na guilda); o brasão são quatro campos (fundo, cor, símbolo, cor) |
-| `gIG` / `gIM` | cliente | pede a guilda em geral / os membros |
-| `gIG<válida>\|<nível>\|<piso>\|<experiência>\|<teto>` | servidor | a guilda em geral (`válida`: tem membros bastantes) |
-| `gIM+<membro>\|...` | servidor | os membros |
-| `gJR<nome>` | cliente | convida o jogador com esse nome de personagem |
-| `gJR<nome>` | servidor | o convite foi enviado (para quem convidou) |
-| `gJr<quem convida>\|<nome dele>\|<guilda>` | servidor | alguém convida o personagem |
-| `gJK<quem convidou>` / `gJE<quem convidou>` | cliente | aceita / recusa |
-| `gJKa<nome>` / `gJKj` | servidor | esse jogador entrou / o personagem entrou |
-| `gJE<motivo>` | servidor | o convite falhou: `u` não encontrado, `a` já tem guilda, `o` ocupado, `d` sem direito, `c` recusado |
-| `gK<nome>` | cliente | tira esse membro; com o próprio nome, sai da guilda |
-| `gKK<quem fez>\|<quem saiu>` | servidor | um membro saiu |
-| `gKE<motivo>` | servidor | ninguém saiu |
+| `gS<nome>\|<brasão>\|<direitos>` | server | the character is in this guild (on entering the game and on joining the guild); the crest is four fields (background, color, symbol, color) |
+| `gIG` / `gIM` | client | asks for the guild in general / for the members |
+| `gIG<válida>\|<nível>\|<piso>\|<experiência>\|<teto>` | server | the guild in general (`válida`: has enough members) |
+| `gIM+<membro>\|...` | server | the members |
+| `gJR<nome>` | client | invites the player with this character name |
+| `gJR<nome>` | server | the invitation was sent (to the inviter) |
+| `gJr<quem convida>\|<nome dele>\|<guilda>` | server | someone invites the character |
+| `gJK<quem convidou>` / `gJE<quem convidou>` | client | accepts / declines |
+| `gJKa<nome>` / `gJKj` | server | this player joined / the character joined |
+| `gJE<motivo>` | server | the invitation failed: `u` not found, `a` already has a guild, `o` busy, `d` no right, `c` declined |
+| `gK<nome>` | client | removes this member; with its own name, leaves the guild |
+| `gKK<quem fez>\|<quem saiu>` | server | a member left |
+| `gKE<motivo>` | server | nobody left |
 
-Um membro é `id;nome;nível;figura;cargo;experiência dada;parte dada;direitos;conectado;alinhamento;horas desde a
-última conexão`. O cargo 1 é o líder.
+A member is `id;nome;nível;figura;cargo;experiência dada;parte dada;direitos;conectado;alinhamento;horas desde a
+última conexão`. Rank 1 is the leader.
 
-- Outras partes da guilda vêm por `gI` com outras letras (coletores, cercados, casas) e não estão lidas.
-- Os direitos são um número com um bit por permissão (convidar, expulsar, mudar cargos...); o cliente oferece a ação e
-  o servidor recusa quando falta o direito.
+- Other parts of the guild come via `gI` with other letters (collectors, enclosures, houses) and are not read.
+- The rights are a number with one bit per permission (invite, expel, change ranks...); the client offers the action and
+  the server refuses when the right is missing.
 
-## 2. Na tela
+## 2. On screen
 
-- A janela abre pelo botão da guilda na barra e pede a guilda em geral e os membros. Painel de reserva: nome, nível e
-  experiência dentro do nível; depois cada membro com nível, cargo e se está desconectado. A própria linha tem
-  "sair"; as outras, "expulsar".
-- Quem está numa guilda tem "convidar para a guilda" no menu de outro jogador.
-- Um convite recebido abre o painel com "aceitar" e "recusar".
+- The window opens from the guild button on the bar and asks for the guild in general and the members. Reserve panel: name, level and
+  experience within the level; then each member with level, rank and whether it is disconnected. The player's own row has
+  "sair" (leave); the others, "expulsar" (expel).
+- Whoever is in a guild has "convidar para a guilda" in another player's menu.
+- A received invitation opens the panel with "aceitar" and "recusar".
 
-## 2b. A guilda pelo molde do pacote
+## 2b. The guild through the package template
 
-Com o pacote real, quem está numa guilda vê o livro dela pelo molde `UI_Guild`; o convite continua no painel de
-reserva (o original usa uma caixa própria).
+With the real package, whoever is in a guild sees its book through the `UI_Guild` template; the invitation stays in the
+reserve panel (the original uses its own box).
 
-- No alto, o nome da guilda, o nível e a barra de experiência (da experiência do nível até a do próximo).
-- As abas Membros, Personalização, Coletores, Padoque e Casas, com os nomes do idioma; só a de membros mostra algo.
-- Os membros na caixa do conteúdo, um por linha: o nome e, à direita, nível, "líder" e "desconectado" quando for o
-  caso. A caixa de cima, em cor-chave que o original pinta por código, fica escondida; a de baixo, na mesma posição,
-  recebe as linhas.
-- Clique numa linha escolhe o membro; a ponta direita da linha escolhida vira "Expulsar" (ou "Sair", na minha
-  linha), e um clique nela manda `gK<nome>`. Embaixo, quantos membros há e quantos estão conectados.
+- At the top, the guild name, the level and the experience bar (from the experience of the level up to that of the next).
+- The tabs Membros, Personalização, Coletores, Padoque and Casas, with the names from the language; only the members tab shows anything.
+- The members in the content box, one per line: the name and, on the right, level, "líder" and "desconectado" when applicable. The
+  upper box, in a key color that the original paints by code, is hidden; the lower one, in the same position,
+  receives the lines.
+- Clicking a line selects the member; the right end of the selected line becomes "Expulsar" (or "Sair", on my own
+  row), and a click on it sends `gK<nome>`. Below, how many members there are and how many are connected.
 
-## 3. A conferir e a fazer
+## 3. To check and to do
 
-- No molde: brasão, ficha do membro com cargos e direitos (o original abre `UI_GuildMemberInfos` ao clicar no membro;
-  aqui a ação fica na ponta da linha), abas de personalização, coletores, padoques e casas.
+- In the template: crest, member sheet with ranks and rights (the original opens `UI_GuildMemberInfos` when clicking the member;
+  here the action sits at the end of the row), customization tabs, collectors, paddocks and houses.
 
-- Criar guilda (com o brasão), mudar cargo, direitos e parte da experiência de um membro, os nomes dos cargos.
-- Brasão desenhado, coletores, cercados e casas da guilda, conversa da guilda.
-- (feito, só a aba de membros) A janela pelo molde `UI_Guild`.
-- Provado contra o servidor falso (uma guilda de dois, um vizinho que aceita na hora); contra o servidor real, não.
+- Create guild (with the crest), change a member's rank, rights and share of experience, the rank names.
+- Drawn crest, collectors, enclosures and guild houses, guild chat.
+- (done, members tab only) The window through the `UI_Guild` template.
+- Proven against the fake server (a guild of two, a neighbor who accepts on the spot); against the real server, not.

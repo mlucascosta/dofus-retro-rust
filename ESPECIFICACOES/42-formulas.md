@@ -1,464 +1,464 @@
-# 42 — Fórmulas de luta (S6)
+# 42 — Combat formulas (S6)
 
-Regras descritas com palavras próprias; o código está em `crates/game-server/src/formulas.rs`. **Estado: regras não provadas contra o servidor real rodando** (a prova exige o servidor compilado, que ainda não está disponível).
+Rules described in our own words; the code is in `crates/game-server/src/formulas.rs`. **Status: rules not proven against the real server running** (the proof requires the compiled server, which is not yet available).
 
-## 1. Números do lutador
+## 1. Fighter numbers
 
-Cada lutador guarda seus números por id de efeito: características (força 118,
-agilidade 119, sorte 123, inteligência 126), dano fixo (121), dano em porcentagem (138), dano físico (142), curas
-(178), reduções física (184) e mágica (183), esquivas de PA (160) e de PM (161), resistências.
+Each fighter keeps its numbers by effect id: characteristics (strength 118,
+agility 119, luck 123, intelligence 126), fixed damage (121), percentage damage (138), physical damage (142), heals
+(178), physical (184) and magic (183) reductions, AP dodges (160) and MP dodges (161), resistances.
 
-- **Personagem**: a soma dos efeitos de todos os objetos vestidos (`items::Bonus::stats`). As características de base
-  do personagem ainda não são guardadas pelo servidor, então só os objetos contam.
-- **Monstro**: as sete resistências do grau, na ordem da linha do grau: neutra, terra, fogo, água, ar
-  (porcentagem), esquiva de PA, esquiva de PM. As características do monstro (força etc.) e o dano fixo do grau ainda
-  não saem do gerador de tabelas; contam como 0.
+- **Character**: the sum of the effects of all the worn items (`items::Bonus::stats`). The character's base characteristics
+  are not yet kept by the server, so only the items count.
+- **Monster**: the seven resistances of the grade, in the order of the grade's line: neutral, earth, fire, water, air
+  (percentage), AP dodge, MP dodge. The monster's characteristics (strength etc.) and the grade's fixed damage do not yet come out
+  of the table generator; they count as 0.
 
-## 2. Dano direto de feitiço
+## 2. Direct spell damage
 
-Efeitos 96 água, 97 terra, 98 ar, 99 fogo, 100 neutro. Em ordem, com números de 32 bits, como o jogo:
+Effects 96 water, 97 earth, 98 air, 99 fire, 100 neutral. In order, with 32-bit numbers, as the game does:
 
-1. Característica do elemento do lançador (neutro e terra: força; água: sorte; fogo: inteligência; ar: agilidade);
-   negativa conta como 0.
-2. `valor = sorteio × (100 + característica + dano%) / 100 + dano fixo`; neutro e terra somam também o dano físico.
-3. Resistência em porcentagem do alvo no elemento; se o alvo é personagem, no máximo 50. Se quem lança é personagem,
-   somam-se as resistências "contra personagem" do alvo (as de JxJ).
-4. `valor −= trunc(valor / 100 × resistência%)`, depois `valor −= resistência fixa + redução` (física para neutro e
-   terra, mágica para os outros).
-5. Abaixo de 1 vira 0.
+1. Characteristic of the caster's element (neutral and earth: strength; water: luck; fire: intelligence; air: agility);
+   negative counts as 0.
+2. `valor = sorteio × (100 + característica + dano%) / 100 + dano fixo`; neutral and earth also add the physical damage.
+3. The target's percentage resistance in the element; if the target is a character, at most 50. If the caster is a character,
+   the target's "against character" resistances are added (the PvP ones).
+4. `valor −= trunc(valor / 100 × resistência%)`, then `valor −= resistência fixa + redução` (physical for neutral and
+   earth, magic for the others).
+5. Below 1 becomes 0.
 
-Os ids das resistências fixas são o par do próprio jogo (neutra 241, terra 242, água 243, fogo 240, ar 244);
-foram mantidos como estão, mesmo diferindo da numeração mais conhecida.
+The fixed resistance ids are the game's own pairs (neutral 241, earth 242, water 243, fire 240, air 244);
+they were kept as they are, even though they differ from the best-known numbering.
 
-**Erosão**: personagem atingido perde da vida máxima um décimo do dano, arredondado para baixo, até o fim da luta.
+**Erosion**: a character that is hit loses one tenth of the damage from its maximum life, rounded down, until the end of the fight.
 
-Fora por enquanto (o golpe com arma, o multiplicador de golpe e a zona por tipo entraram em S6, spec 43 T290): multiplicador de dano (114), armaduras de
-feitiço (265 e 105), reenvio de dano (220), feitiços com regra própria (66, 71, 164, 181, 196, 200, 219, 450),
-armadilhas (225, 226). Entram com os efeitos de feitiço (S7).
+Left out for now (the weapon hit, the hit multiplier and the zone by type came in S6, spec 43 T290): damage multiplier (114), spell armours
+(265 and 105), damage reflection (220), spells with their own rule (66, 71, 164, 181, 196, 200, 219, 450),
+traps (225, 226). They come in with the spell effects (S7).
 
-## 3. Outras fórmulas
+## 3. Other formulas
 
-| Fórmula | Regra |
+| Formula | Rule |
 |---|---|
-| Cura de feitiço (corrigida na volta de S7, spec 43 §Grupo 1) | `sorteio × (100 + inteligência) / 100 + curas / 2`; inteligência negativa conta 0. A cura de item é `sorteio × (100 + inteligência) / 100 + curas`, ainda sem uso |
-| Chance de travar | `300 × (agilidade de quem trava + 25) / (soma das duas agilidades + 50) − 100` |
-| PA/PM perdidos | um sorteio de 0 a 100 por ponto; perde se `arredondar(pontos restantes / pontos do turno × esquiva de quem lança / esquiva do alvo × 0,5 × 100)` ≥ sorteio; esquivas ≤ 0 contam 1 |
-| Custo da vitalidade | `AB11` gasta 1 ponto de capital por 1 ponto de vitalidade base (`formulas::VITALITY_COST`); a vida máxima e a atual sobem 1 e a `As` nova mostra o capital menor. Fonte: regra do jogo, tabela de custo de característica por classe (spec 17 §1), a linha de todas as classes menos a classe 11; a classe 11 e as outras características (custo por faixa) ficam para outra volta, sem resposta. Código: `session::login::boost_stat` |
-| Custo de subir feitiço | pontos de feitiço até o nível `n`: 1 + 2 + … + (n − 1) |
-| Pontos ao subir de nível | cada nível ganho dá 5 pontos de característica (capital, grupo 2 da ficha `As`) e 1 ponto de feitiço (grupo 3). Fonte: spec 51, pendência do comando `LEVEL` (o jogo dá 5 pontos de capital e 1 ponto de feitiço) |
+| Spell heal (corrected in iteration of S7, spec 43 §Group 1) | `sorteio × (100 + inteligência) / 100 + curas / 2`; negative intelligence counts 0. The item heal is `sorteio × (100 + inteligência) / 100 + curas`, still unused |
+| Chance to lock | `300 × (agilidade de quem trava + 25) / (soma das duas agilidades + 50) − 100` |
+| AP/MP lost | a roll from 0 to 100 per point; lost if `arredondar(pontos restantes / pontos do turno × esquiva de quem lança / esquiva do alvo × 0,5 × 100)` ≥ roll; dodges ≤ 0 count 1 |
+| Vitality cost | `AB11` spends 1 capital point per 1 base vitality point (`formulas::VITALITY_COST`); the maximum and current life each go up 1 and the new `As` shows the smaller capital. Source: game rule, characteristic cost table per class (spec 17 §1), the line of all classes except class 11; class 11 and the other characteristics (cost by band) are left for another iteration, without an answer. Code: `session::login::boost_stat` |
+| Spell upgrade cost | spell points up to level `n`: 1 + 2 + … + (n − 1) |
+| Points on level up | each level gained gives 5 characteristic points (capital, group 2 of the `As` sheet) and 1 spell point (group 3). Source: spec 51, pending item of the `LEVEL` command (the game gives 5 capital points and 1 spell point) |
 
-## 4. Diferença conhecida
+## 4. Known difference
 
-O sorteio do feitiço continua uniforme entre o mínimo e o máximo (`spells::draw`). O jogo rola dados (`XdY+Z`), o
-que dá a mesma faixa com outra distribuição. A tabela `feiticos.txt` ainda não traz a fórmula dos dados.
+The spell roll is still uniform between the minimum and the maximum (`spells::draw`). The game rolls dice (`XdY+Z`), which
+gives the same range with another distribution. The table `feiticos.txt` does not yet bring the dice formula.
 
-## 5. Testes
+## 5. Tests
 
-`formulas::tests` (17 casos sintéticos, um por regra acima). A luta usa as fórmulas em `Fight::hit` para o feitiço do
-personagem e o do monstro; os testes de luta anteriores continuam iguais, porque os monstros deles têm resistência 0.
+`formulas::tests` (17 synthetic cases, one per rule above). The fight uses the formulas in `Fight::hit` for the character's spell
+and the monster's; the earlier fight tests stay the same, because their monsters have resistance 0.
 
-## R7-E1 — Pacote de buffs (GIE), montaria e marcas de duração (rodada 7, área e, volta 1)
+## R7-E1 — Buff packet (GIE), mount and duration marks (round 7, area e, iteration 1)
 
-Esta volta não tem código: fica registrado o que o jogo manda e o que falta para a próxima volta.
+This iteration has no code: what the game sends and what is missing for the next iteration is recorded here.
 
-**1. Onde o GIE nasce.** O pacote `GIE` é montado pela função de envio de buffs do combate, chamada de dentro da
-função que aplica buff. Essa função recebe o id, o valor, a duração, se é debuff, o feitiço, os argumentos, quem
-lançou, e dois sinais: um manda `GA` e outro manda `GIE`.
-- Quando o sinal de `GA` está ligado, sai antes `GA;7` com o turno guardado do efeito.
-- Quando o sinal de `GIE` está ligado, sai o pacote de buff para todos os lutadores (time 7), com a duração local,
-  depois dos descontos do próprio método.
-- Ou seja: o valor do GIE não é o valor guardado no buff. O guardado é o que vem antes dos dois blocos de desconto
-  locais; o GIE leva o valor depois deles. Para um buff que o lançador põe em si mesmo (fora dos efeitos 84 e 950 e do
-  feitiço 446), o valor do GIE é um a menos que o guardado; para os feitiços 1, 4, 5, 6, 7, 14, 18 e 20 lançados em
-  outro lutador, idem. O buff em si conta pelo guardado.
-- Caminho de reinício: os buffs da lista são copiados, a lista é esvaziada e, 750 ms depois (agendamento por timer),
-  cada um volta sem os sinais de GA e de GIE, e sai o pacote de buff por chamada direta, com duração `turn` se quem
-  lançou não é o próprio lutador, senão `turn - 1`. A conta usa a variável de fora do método (parece um erro do jogo):
-  não portamos esse ramo; fica na pendência.
+**1. Where GIE is born.** The `GIE` packet is assembled by the fight's buff-sending function, called from inside the
+function that applies a buff. That function receives the id, the value, the duration, whether it is a debuff, the spell, the arguments, who
+cast it, and two signals: one sends `GA` and the other sends `GIE`.
+- When the `GA` signal is on, `GA;7` with the stored turn of the effect goes out first.
+- When the `GIE` signal is on, the buff packet goes out to all fighters (team 7), with the local duration,
+  after the method's own deductions.
+- That is: the GIE value is not the value stored in the buff. The stored one is what comes before the two local
+  deduction blocks; GIE takes the value after them. For a buff that the caster puts on itself (outside effects 84 and 950 and
+  spell 446), the GIE value is one less than the stored one; for spells 1, 4, 5, 6, 7, 14, 18 and 20 cast on
+  another fighter, the same. The buff itself counts by the stored one.
+- Restart path: the buffs in the list are copied, the list is emptied and, 750 ms later (timer scheduling),
+  each one comes back without the GA and GIE signals, and the buff packet goes out by direct call, with duration `turn` if the
+  caster is not the fighter itself, otherwise `turn - 1`. The count uses the variable from outside the method (it looks like a game bug):
+  we did not port this branch; it stays as a pending item.
 
-**2. Montaria.** Na classe base de lutador, a montaria é vazia; as subclasses de personagem a sobrescrevem. A cor da
-montaria vem de uma função própria, nula na base.
-No nosso servidor não há dado de montaria: não há tabela de montarias nem estatísticas de montaria em `crates/`
-(só o desenho da montaria em `retro-game/src/render2d.rs` e `retro-data/src/sheet.rs`). Não portado: a entrada já
-montado depende do dado da montaria, que não existe aqui.
+**2. Mount.** In the base fighter class, the mount is empty; the character subclasses override it. The mount's colour comes from
+its own function, null in the base.
+In our server there is no mount data: there is no mount table nor mount statistics in `crates/`
+(only the mount drawing in `retro-game/src/render2d.rs` and `retro-data/src/sheet.rs`). Not ported: the entry already
+mounted depends on the mount data, which does not exist here.
 
-**3. Marcas de `fight/`.** As linhas 1503 e 1504 do arquivo antigo (citadas na §40) estão hoje em `steal_points`
-(roubo de PA e de PM, efeitos 84 e 77). Esta volta não tratou da regra de roubo de PA e PM; a marca segue aberta.
+**3. Marks of `fight/`.** Lines 1503 and 1504 of the old file (cited in §40) are today in `steal_points`
+(theft of PA and PM, effects 84 and 77). This iteration did not deal with the PA and PM theft rule; the mark remains open.
 
-**Pendências (lista desta área):**
-1. pendente: escrever o formato do pacote de buff (campos depois do lutador: valor, parâmetros, texto, turnos,
-   feitiço). O teste de protocolo usa `GIE101;2;1;;;;1;249` como exemplo do cliente, não confirmado pelo jogo.
-2. pendente: regra do GIE, mandar o valor depois dos descontos locais (não o guardado), como acima. Nosso `add_buff`
-   (`fight/`, perto da linha 1718) devolve só o valor guardado e não manda GIE.
-3. pendente: caminho de reinício (750 ms, `turn - 1`), não portado; o uso da variável de fora do método precisa de
-   conferência.
-4. pendente: montaria, sem dado de montaria no servidor; depende de uma tabela de montarias (fora desta área).
-5. pendente: regra de roubo de PA e PM (`steal_points`, efeitos 84 e 77), a confirmar contra o jogo.
+**Pending items (this area's list):**
+1. pending: write the buff packet format (fields after the fighter: value, parameters, text, turns,
+   spell). The protocol test uses `GIE101;2;1;;;;1;249` as the client example, not confirmed by the game.
+2. pending: GIE rule, send the value after the local deductions (not the stored one), as above. Our `add_buff`
+   (`fight/`, near line 1718) returns only the stored value and does not send GIE.
+3. pending: restart path (750 ms, `turn - 1`), not ported; the use of the variable from outside the method needs
+   checking.
+4. pending: mount, with no mount data on the server; depends on a mount table (outside this area).
+5. pending: PA and PM theft rule (`steal_points`, effects 84 and 77), to be confirmed against the game.
 
-## R7-G1 — Pacote GIE dos buffs e duração enviada (rodada 7, área g, volta 1)
+## R7-G1 — GIE buff packet and duration sent (round 7, area g, iteration 1)
 
-Conferido: nenhuma diferença que mudasse o port.
+Checked: no difference that would change the port.
 
-**1. Formato.** `GIE<efeito>;<alvo>;<corpo>;<duração>;<feitiço>`. O corpo é uma lista de campos, cada um seguido de `;`.
-- Efeito 79: `valor;máx;chance;;`.
-- Efeitos 91 a 100, 107, 114, 165, 781, 782: se o máximo do argumento for `-1` ou o feitiço for 82 ou 94,
-  `valor;;;;`; senão `valor;máx;;;`.
-- Efeito 106: `-1;valor;10;;`.
-- Efeitos 108, 606, 607, 608, 609, 611: `mín;máx;máx;;` (sorteio do jato no argumento 5).
-- Efeito 788 com argumento `125`: além do pacote, sai à parte `GIE108;<alvo>;<arg1>;;;;<turnos-1>;<feitiço>` para os
-  receptores; o pacote principal segue com `;<arg1>;<arg2>;;`.
-- Efeito 950: `valor;;valor;;`.
-- Demais efeitos: `valor;;;;`.
-- A duração é a da chamada (`clientDuration`, passada pela função de buff), não a guardada; o valor -999, que manda usar
-  o turno guardado, não é usado no nosso caminho.
+**1. Format.** `GIE<efeito>;<alvo>;<corpo>;<duração>;<feitiço>`. The body is a list of fields, each followed by `;`.
+- Effect 79: `valor;máx;chance;;`.
+- Effects 91 to 100, 107, 114, 165, 781, 782: if the argument's maximum is `-1` or the spell is 82 or 94,
+  `valor;;;;`; otherwise `valor;máx;;;`.
+- Effect 106: `-1;valor;10;;`.
+- Effects 108, 606, 607, 608, 609, 611: `mín;máx;máx;;` (roll of the jet in argument 5).
+- Effect 788 with argument `125`: besides the packet, a separate `GIE108;<alvo>;<arg1>;;;;<turnos-1>;<feitiço>` goes out to the
+  receivers; the main packet continues with `;<arg1>;<arg2>;;`.
+- Effect 950: `valor;;valor;;`.
+- Other effects: `valor;;;;`.
+- The duration is the call's (`clientDuration`, passed by the buff function), not the stored one; the value -999, which says to use
+  the stored turn, is not used on our path.
 
-**2. Duração que o GIE leva (regra da função de buff).** O buff guarda `S` (já com os acréscimos de quem lança em si,
-do escudo em outro lutador e do bônus de monstro de 0 para -1). Depois de guardar, a função faz dois descontos locais,
-e o GIE leva o resultado `G`:
-- se o alvo não é quem lançou e o feitiço está na lista 1, 4, 5, 6, 7, 14, 18, 20: `G = S - 1`;
-- se o efeito não é 950 e o feitiço não é 446: se o feitiço é 101, 114 ou 170, `G` desconta 1 quando `G` não é 0;
-  senão, desconta 1 quando quem lança é o próprio alvo (ou o alvo está preso, ainda não portado).
-Ou seja: o buff conta pelo `S`; o pacote mostra `G`. Para os efeitos 84 e 950 e o feitiço 446 os descontos são outros,
-ver a regra acima.
+**2. Duration that GIE carries (buff function rule).** The buff stores `S` (already with the additions by the caster on itself,
+by the shield on another fighter and by the monster bonus from 0 to -1). After storing it, the function makes two local deductions,
+and GIE carries the result `G`:
+- if the target is not the caster and the spell is on the list 1, 4, 5, 6, 7, 14, 18, 20: `G = S - 1`;
+- if the effect is not 950 and the spell is not 446: if the spell is 101, 114 or 170, `G` deducts 1 when `G` is not 0;
+  otherwise, deducts 1 when the caster is the target itself (or the target is held, not yet ported).
+In short: the buff counts by `S`; the packet shows `G`. For effects 84 and 950 and spell 446 the deductions are different,
+see the rule above.
 
-**3. O que portamos nesta volta.** `Fight::add_buff` continua igual (sem mensagem). Passa a existir a função que monta a
-duração do GIE a partir de `S` (`local_buff_turns`), e o pacote `GIE` com o corpo "valor;;;;" (efeito padrão) e, para
-o efeito 106, "-1;valor;10;;". O `buff_effect` (o caminho dos buffs de atributo, que o jogo trata com os dois sinais
-ligados) manda o GIE depois do `GA` do próprio buff, como o jogo.
+**3. What we ported in this iteration.** `Fight::add_buff` stays the same (no message). There is now a function that assembles the
+GIE duration from `S` (`local_buff_turns`), and the `GIE` packet with the body "valor;;;;" (default effect) and, for
+effect 106, "-1;valor;10;;". The `buff_effect` (the path of the attribute buffs, which the game handles with both signals
+on) sends the GIE after the buff's own `GA`, as the game does.
 
-**Pendências (área g, volta 1):**
-1. Corpos que dependem dos argumentos do feitiço (79, 91 a 165, 108, 606 a 611, 788, 950): não portados; o nosso
-   `Effect` não guarda a lista de argumentos. Ficam sem GIE até termos o dado.
-2. Efeito 788 com argumento 125 (pacote à parte `GIE108`): não portado.
-3. Ramo de reconexão (efeitos 149 e 150, `GA` ao jogador que volta): portado, ver §8 de 41.
-4. Caminho de reinício (750 ms depois, com `turn - 1`): não portado; usa a variável de fora do método, provavelmente um
-   erro do jogo. Não copiamos.
-5. Lutador preso (armadilha) no desconto da função de buff: não temos o estado; o cálculo assume que não está preso.
-6. Efeitos que o jogo põe com o sinal de GIE desligado (por exemplo, um buff de efeito de feitiço com GA desligado e GIE
-   ligado, e os ramos 84 e 77 com GA desligado): tratados caso a caso nas próximas voltas.
-7. Os pares de roubo de característica ainda não foram confirmados contra o jogo; não mandamos GIE neles.
+**Pending items (area g, iteration 1):**
+1. Bodies that depend on the spell's arguments (79, 91 to 165, 108, 606 to 611, 788, 950): not ported; our
+   `Effect` does not keep the list of arguments. They stay without GIE until we have the data.
+2. Effect 788 with argument 125 (separate packet `GIE108`): not ported.
+3. Reconnection branch (effects 149 and 150, `GA` to the returning player): ported, see §8 of 41.
+4. Restart path (750 ms later, with `turn - 1`): not ported; it uses the variable from outside the method, probably a
+   game bug. We did not copy it.
+5. Held fighter (trap) in the buff function's deduction: we do not have the state; the calculation assumes it is not held.
+6. Effects the game puts with the GIE signal off (for example, a spell-effect buff with GA off and GIE
+   on, and branches 84 and 77 with GA off): handled case by case in the next iterations.
+7. The characteristic theft pairs have not yet been confirmed against the game; we do not send GIE for them.
 
-## R7-G2 — Roubo de PA (84) e de PM (77): duração e mensagens (rodada 7, área g, volta 2)
+## R7-G2 — PA (84) and PM (77) theft: duration and messages (round 7, area g, iteration 2)
 
-Conferido: mesmas chamadas de buff (101/127 com `turns == 0 ? 1 : turns`, sem GA; 111 com 0 e 128 com `turns` para
-quem lança) e mesmas mensagens GA 308/309, 101/127 (turno cru) e 111/128. As constantes: 101, 111, 127, 128. Única
-diferença de forma: o jogo checa se o lutador pode jogar; nós usamos `is_active` (já na lista).
+Checked: same buff calls (101/127 with `turns == 0 ? 1 : turns`, without GA; 111 with 0 and 128 with `turns` for
+the caster) and same messages GA 308/309, 101/127 (raw turn) and 111/128. The constants: 101, 111, 127, 128. Only difference in form:
+the game checks whether the fighter can play; we use `is_active` (already in the list).
 
-O desenho é o mesmo para PA (84) e PM (77), trocando um pelo outro.
+The design is the same for PA (84) and PM (77), swapping one for the other.
 
-**1. Por alvo** (com `value` = sorteio do jato; `pointsLost` = a conta de pontos perdidos, `formulas::points_lost` sobre o valor):
-- Se `pointsLost < value`: sai `GA;308` (84) ou `GA;309` (77) de quem lança, com `value - pointsLost`, para o alvo.
-- Se `pointsLost >= 1`: o alvo recebe um buff 101 ou 127 com `pointsLost`, duração `turns == 0 ? 1 : turns`, sem GA e com
-  GIE. Ou seja: o buff de perda dura `turns`, ou 1 quando `turns` é 0; não sai `GA` do buff, sai só o pacote `GIE`
-  (ver R7-G1). Depois sai `GA;101` (ou `GA;127`) de quem lança, com `-pointsLost` e o `turns` **cru** do feitiço (pode
-  ser 0). O total soma `pointsLost`.
-- A perda não mexe no PA/PM do alvo na hora: o buff não chama a troca de PA nem de PM. O ponto sai pelo buff.
+**1. Per target** (with `value` = the jet's roll; `pointsLost` = the count of points lost, `formulas::points_lost` over the value):
+- If `pointsLost < value`: `GA;308` (84) or `GA;309` (77) goes out from the caster, with `value - pointsLost`, to the target.
+- If `pointsLost >= 1`: the target receives a buff 101 or 127 with `pointsLost`, duration `turns == 0 ? 1 : turns`, without GA and with
+  GIE. In other words: the loss buff lasts `turns`, or 1 when `turns` is 0; no `GA` of the buff goes out, only the `GIE` packet
+  (see R7-G1). Then `GA;101` (or `GA;127`) goes out from the caster, with `-pointsLost` and the spell's **raw** `turns` (it can be
+  0). The total adds up `pointsLost`.
+- The loss does not touch the target's PA/PM right away: the buff does not call the PA nor the PM exchange. The point leaves through the buff.
 
-**2. Depois do laço** (uma vez, com o total de todos os alvos): se o total não é 0, quem lança recebe um buff 111 ou 128
-com `total`, com `turnos`, com GA e GIE ligados:
-- para o roubo de PA (84) o turno guardado é `0` (o jogo escreve 0); para o de PM (77) é o `this.turns` do feitiço;
-- sai `GA;111` (ou `GA;128`) com o valor e o turno **guardado** (`caster,total,S`) e depois o `GIE`;
-- e, só se quem lança pode jogar, sobe o PA ou PM na hora.
+**2. After the loop** (once, with the total of all targets): if the total is not 0, the caster receives a buff 111 or 128
+with `total`, with `turnos`, with GA and GIE on:
+- for the PA theft (84) the stored turn is `0` (the game writes 0); for the PM one (77) it is the spell's `this.turns`;
+- `GA;111` (or `GA;128`) goes out with the value and the **stored** turn (`caster,total,S`) and then the `GIE`;
+- and, only if the caster can play, the PA or PM goes up right away.
 
-**3. O que a nossa versão fazia e o que muda.** `Fight::steal_points` tirava o ponto do alvo na hora, mandava `GA;101`
-ou `GA;127` com duração 1 (inventada: a tabela não tem a duração), não punha buff nenhum no alvo, e dava o ganho a quem
-lança com `GA;111`/`GA;128` sem valor de turno. A volta troca isso pelo que o jogo manda:
-- alvo: buff 101/127 com `turns` (1 se 0), `GIE` no lugar de `GA`, mensagem `GA;101/127` com o `turns` cru do feitiço;
-- o ponto não sai do alvo na hora (ele sai pelo buff);
-- quem lança: buff 111/128 com o turno guardado (84: `0` pela regra da função de buff, que dá 1 para quem lança em si;
-  77: `turns` mais o acréscimo de quem lança em si), mensagem `GA` com `valor,turno guardado`, e `GIE`; o PA/PM sobe na
-  hora só quando o lutador é o da vez (`is_active`), como o jogo faz e como `gain_mp` já faz.
+**3. What our version did and what changes.** `Fight::steal_points` took the point from the target right away, sent `GA;101`
+or `GA;127` with duration 1 (made up: the table has no duration), did not put any buff on the target, and gave the gain to whoever
+casts it with `GA;111`/`GA;128` without a turn value. The iteration replaces this with what the game sends:
+- target: buff 101/127 with `turns` (1 if 0), `GIE` in place of `GA`, message `GA;101/127` with the spell's raw `turns`;
+- the point does not leave the target right away (it leaves through the buff);
+- caster: buff 111/128 with the stored turn (84: `0` by the rule of the buff function, which gives 1 to whoever casts on itself;
+  77: `turns` plus the caster's self-addition), message `GA` with `valor,turno guardado`, and `GIE`; the PA/PM goes up right away
+  only when the fighter is the one whose turn it is (`is_active`), as the game does and as `gain_mp` already does.
 
-**Pendências (área g, volta 2):**
-1. Vários alvos: o jogo dá um ganho só, com o total. Nosso `apply_effect` chama `steal_points` uma vez por alvo,
-   então cada alvo gera o seu `GA`/`GIE` de ganho. Não corrigido aqui (o laço é de quem chama, fora da área).
-2. O ajuste de PA/PM do alvo não entra: o jogo não mexe no ponto do alvo na hora (ver 1).
-3. pendente: a conta de pontos perdidos usa a mesma letra para PA e PM no jogo; portamos o cálculo que já existia
-   (`formulas::points_lost`), sem trocar o critério. Confirmar a letra usada para PM, se for outra.
+**Pending items (area g, iteration 2):**
+1. Several targets: the game gives one gain only, with the total. Our `apply_effect` calls `steal_points` once per target,
+   so each target generates its own gain `GA`/`GIE`. Not fixed here (the loop belongs to the caller, outside the area).
+2. The adjustment of the target's PA/PM does not apply: the game does not touch the target's point right away (see 1).
+3. pending: the count of lost points uses the same letter for PA and PM in the game; we ported the calculation that already existed
+   (`formulas::points_lost`), without changing the criterion. Confirm the letter used for PM, if it is different.
 
-## R8-N1 — Argumentos brutos do efeito (`Effect`): o terceiro valor (rodada 8, área n, volta 1)
+## R8-N1 — Raw effect arguments (`Effect`): the third value (round 8, area n, iteration 1)
 
-O jogo lê `args` como `valor;v2;v3;turnos;chance;dado` (valor é `args[0]`, turnos `args[3]`, chance `args[4]`, dado
-`args[5]`). O corpo do pacote de buff ainda lê `args[1]` e `args[2]` por efeito.
+The game reads `args` as `valor;v2;v3;turnos;chance;dado` (value is `args[0]`, turns `args[3]`, chance `args[4]`, dice
+`args[5]`). The buff packet body still reads `args[1]` and `args[2]` per effect.
 
-**1. O que faltava.** Nosso `Effect` guardava `min` (`args[0]`), `max` (`args[1]`), `turns`, `chance` e `dice`, mas não
-`args[2]` (o terceiro valor, aqui `v3`). A tabela que o gerador escreve (`effect,min,max,turns,chance,dice`, fora do
-repositório) não traz `v3`, então ele se perde antes de chegar ao servidor.
+**1. What was missing.** Our `Effect` kept `min` (`args[0]`), `max` (`args[1]`), `turns`, `chance` and `dice`, but not
+`args[2]` (the third value, here `v3`). The table the generator writes (`effect,min,max,turns,chance,dice`, outside the
+repository) does not bring `v3`, so it is lost before reaching the server.
 
-**2. Decisão desta volta.** `Effect` ganha `third: i64` (o `v3`, `args[2]`, 0 quando a linha não o dá). O leitor aceita
-uma terceira forma de linha, de 7 campos: `effect,min,max,v3,turns,chance,dice`. As formas de 3 e de 6 campos continuam
-iguais, com `third = 0`. Nada muda de comportamento: nenhum efeito lê `third` ainda (vem na volta 2).
+**2. Decision of this iteration.** `Effect` gains `third: i64` (the `v3`, `args[2]`, 0 when the line does not give it). The reader accepts a
+third line form, of 7 fields: `effect,min,max,v3,turns,chance,dice`. The 3- and 6-field forms stay the
+same, with `third = 0`. Nothing changes in behaviour: no effect reads `third` yet (it comes in iteration 2).
 
-**3. Pendências desta volta.**
-1. pendente: o gerador de tabelas (fora do repositório) precisa escrever o `v3` na forma de 7 campos. Até lá, as tabelas
-   atuais têm `third = 0` e os efeitos que leem `v3` (79, 788, 950) saem com esse zero.
-2. Os argumentos `:` (efeito 181) continuam como estão: `min` e `max` guardam o primeiro valor de cada lista.
+**3. Pending items of this iteration.**
+1. pending: the table generator (outside the repository) must write `v3` in the 7-field form. Until then, the current tables
+   have `third = 0` and the effects that read `v3` (79, 788, 950) come out with that zero.
+2. The `:` arguments (effect 181) stay as they are: `min` and `max` keep the first value of each list.
 
-## R8-Q — Fórmulas de `formulas.rs` conferidas linha a linha com a regra do jogo (rodada 8, área q, volta 1 e 2)
+## R8-Q — Formulas of `formulas.rs` checked line by line against the game rule (round 8, area q, iterations 1 and 2)
 
-**1. Conferência, função por função.** "Igual" quer dizer: mesma ordem de contas e mesmas constantes.
+**1. Check, function by function.** "Same" means: same order of calculations and same constants.
 
-| Nossa função (`formulas.rs`) | Regra do jogo | Resultado |
+| Our function (`formulas.rs`) | Game rule | Result |
 |---|---|---|
-| `Element::characteristic`, `resistances`, `player_resistances`, `is_physical` | cálculo do dano final, por elemento | Igual: força 118 (neutro e terra), chance 123 (água), inteligência 126 (fogo), agilidade 119 (ar); resistências 210 a 214 e 240 a 244; PvP 250 a 264; físico 184, mágico 183. |
-| `FightStats::effect` | leitura de efeitos de característica | Igual nos ids que ela trata, **exceto** o 124 (sabedoria): o jogo não tem caso para 124, então a leitura do 124 é a crua. Nosso mapeamento tinha `124 => perde 156`. Corrigido (volta 1). |
-| `FightStats::get` | leitura sem caso especial | Igual (cru). |
-| `damage` / `damage_with_armour` (caminho do feitiço) | cálculo do dano final | Ver item 2. Igual na ordem: fator de (100 + característica + dano em %), dano fixo (121, mais 142 no físico), redução em % (truncada), depois a armadura (265/105), depois a resistência fixa; tetos de 50% só para personagem; não abaixo de 0. |
-| `armour_owner` | armaduras por elemento | Igual: 1/452 fogo, 6/453 terra e neutro, 14/454 ar, 18/451 água contam só para o seu elemento e com os números de quem lançou; as outras armaduras valem para todo elemento com os números de quem usa. |
-| `armour` | armadura, mesmo trecho | Igual: `valor × (100 + inteligência / 2 + característica / 2) / 100`, divisões truncadas. |
-| `erosion` | erosão (`removePdvMax(floor(num / 10))`) | Igual: um décimo, truncado, só para personagem (quem chama decide). |
-| `heal` | cura de feitiço | **Diferente**: o jogo lê a inteligência pelo efeito 126 (com a perda 155 tirada), e nós líamos o cru. Corrigido (volta 1). O divisor 105 (corpo a corpo) não entra: todas as chamadas de feitiço passam falso na aplicação de cura (efeito 108). |
-| `tackle_chance` | chance de travar | Igual: `300 × (agi tacleador + 25) / (agi + agi + 50) - 100`, divisor 0 vira 1. |
-| `points_lost` | PA/PM perdidos | **Diferente** em dois pontos (ver item 3). |
-| `spell_cost` | custo de subir feitiço | Igual: soma de 1 até nível menos 1. |
-| `critical_rate` | taxa de crítico (caminho da arma, `critStrikeCheck`) | A conta é igual (`truncado(taxa × 2,9901 / ln(agi + 12))`, agi negativo como 0, mínimo 2). Mas a ordem no jogo é: se a taxa for menor que 2, não há crítico **antes** de tirar a bônus de crítico (115); nosso chamador tira antes e testa 0. Anotado, fora da área (ver pendências). |
+| `Element::characteristic`, `resistances`, `player_resistances`, `is_physical` | final damage calculation, by element | Same: strength 118 (neutral and earth), luck 123 (water), intelligence 126 (fire), agility 119 (air); resistances 210 to 214 and 240 to 244; PvP 250 to 264; physical 184, magic 183. |
+| `FightStats::effect` | reading of characteristic effects | Same for the ids it handles, **except** 124 (wisdom): the game has no case for 124, so the reading of 124 is the raw one. Our mapping had `124 => perde 156`. Fixed (iteration 1). |
+| `FightStats::get` | reading without a special case | Same (raw). |
+| `damage` / `damage_with_armour` (spell path) | final damage calculation | See item 2. Same in order: factor of (100 + characteristic + damage in %), fixed damage (121, plus 142 for physical), percentage reduction (truncated), then the armour (265/105), then the fixed resistance; 50% caps only for characters; not below 0. |
+| `armour_owner` | armours by element | Same: 1/452 fire, 6/453 earth and neutral, 14/454 air, 18/451 water count only for their own element and with the numbers of the caster; the other armours apply to every element with the numbers of the user. |
+| `armour` | armour, same stretch | Same: `valor × (100 + inteligência / 2 + característica / 2) / 100`, truncated divisions. |
+| `erosion` | erosion (`removePdvMax(floor(num / 10))`) | Same: one tenth, truncated, only for characters (the caller decides). |
+| `heal` | spell heal | **Different**: the game reads intelligence through effect 126 (with the loss 155 taken out), and we read the raw one. Fixed (iteration 1). The divisor 105 (melee) does not apply: all spell calls pass false in the heal application (effect 108). |
+| `tackle_chance` | chance to lock | Same: `300 × (agi tacleador + 25) / (agi + agi + 50) - 100`, divisor 0 becomes 1. |
+| `points_lost` | PA/PM lost | **Different** in two points (see item 3). |
+| `spell_cost` | spell upgrade cost | Same: sum from 1 to level minus 1. |
+| `critical_rate` | critical rate (weapon path, `critStrikeCheck`) | The calculation is the same (`truncado(taxa × 2,9901 / ln(agi + 12))`, negative agi as 0, minimum 2). But the order in the game is: if the rate is below 2, there is no critical **before** taking out the critical bonus (115); our caller takes it out first and tests 0. Noted, outside the area (see pending items). |
 
-**2. Dano do feitiço: o que o jogo soma e nós não somávamos.** Antes, o fator era `100 + característica + dano em %`.
-O jogo faz `(100 + força + dano em % - perda do alvo + multiplicador × 100) / 100`, com:
-- o multiplicador é o efeito 114 do lançador (`STATS_MULTIPLY_DOMMAGE`), e entra como `× 100`;
-- a perda do alvo é o efeito 186 (`STATS_REM_PERDOM`), que sai do fator.
-Corrigido na volta 2, com dois testes que falham na versão anterior.
+**2. Spell damage: what the game adds and we did not.** Before, the factor was `100 + característica + dano em %`.
+The game does `(100 + força + dano em % - perda do alvo + multiplicador × 100) / 100`, with:
+- the multiplier is the caster's effect 114 (`STATS_MULTIPLY_DOMMAGE`), and enters as `× 100`;
+- the target's loss is effect 186 (`STATS_REM_PERDOM`), which comes out of the factor.
+Fixed in iteration 2, with two tests that fail in the previous version.
 
-**3. `points_lost`: duas diferenças.**
-- Arredondamento: o jogo arredonda para o inteiro mais próximo, metade para cima (com `floor(x + 0,5)`), sobre
-  `pts / max × esquiva de quem lança / esquiva do alvo × 0,5 × 100`. Nós usávamos `f32::round` (metade para longe de
-  zero). Só muda quando o valor é negativo, e isso acontece: com mais pontos tirados do que o alvo tinha, `pts` fica
-  negativo. Corrigido.
-- Divisor 0: o jogo divide direto (`pts / 0` vira infinito, e arredondar infinito dá o maior inteiro; zero dividido por
-  zero vira 0). Nós trocávamos o máximo 0 por 1. Corrigido para o mesmo que o jogo faz.
+**3. `points_lost`: two differences.**
+- Rounding: the game rounds to the nearest integer, half up (with `floor(x + 0,5)`), over
+  `pts / max × esquiva de quem lança / esquiva do alvo × 0,5 × 100`. We used `f32::round` (half away from
+  zero). It only changes when the value is negative, and that does happen: with more points taken out than the target had, `pts` stays
+  negative. Fixed.
+- Divisor 0: the game divides directly (`pts / 0` becomes infinity, and rounding infinity gives the largest integer; zero divided by
+  zero becomes 0). We swapped the maximum 0 for 1. Fixed to the same as the game does.
 
-**4. O que não portamos (pendências desta rodada, não corrigidas aqui).**
-1. Efeito 450 (Folia sanguínea): o jogo não tira dano, só resistências. Precisa do id do feitiço, que a
-   assinatura de `damage` não recebe (e os chamadores estão fora da área).
-2. Poções de veneno (feitiços 66, 164, 71, 196, 219, 181, 200): o jogo faz outra conta (só a característica do
-   tipo do veneno, sem armadura nem resistência fixa, e o buff 184 do alvo). Precisa do id do feitiço.
-3. Mudança do dano pelo buff 114 (valor do buff): nosso `FightStats` não guarda o valor do buff como dano, só o
-   efeito. Pendente.
-4. Armadilha do alvo (efeitos 225 e 226 do lançador, alvo preso): precisa do estado da armadilha. Pendente.
-5. Devolução (efeito 220): o jogo tira dano de quem lança. Muta o lançador: fica para o chamador.
-6. Ataque corpo a corpo: o jogo põe a bônus da classe e a maestria da arma. Não portado.
-7. Dano fixo (elemento -1): o jogo não aplica resistência nem característica. Nenhum chamador passa esse
-   elemento hoje; sem caminho de dados.
-8. Esquiva da `points_lost`: o jogo lê a esquiva do lançador só com a base, e a do alvo com base mais buffs, somando
-   sabedoria e tirando a perda de esquiva. Nosso chamador passa `stats.get(dodge)` cru. Dado do chamador, fora da área
-   (`fight/`). Também o PA/PM máximo de monstro é do chamador.
-9. Tackle e erosão: quem chama deve passar a agilidade com `effect` e decidir se o alvo é personagem.
+**4. What we did not port (pending items of this round, not fixed here).**
+1. Effect 450 (Folia sanguínea): the game does not take damage, only resistances. It needs the spell id, which the
+   signature of `damage` does not receive (and the callers are outside the area).
+2. Poison potions (spells 66, 164, 71, 196, 219, 181, 200): the game does another calculation (only the characteristic of the
+   poison's type, without armour or fixed resistance, and the target's buff 184). It needs the spell id.
+3. Damage change through buff 114 (buff value): our `FightStats` does not keep the buff value as damage, only the
+   effect. Pending.
+4. Target trap (effects 225 and 226 of the caster, target held): it needs the trap's state. Pending.
+5. Return (effect 220): the game takes damage from the caster. It mutates the caster: left to the caller.
+6. Melee attack: the game adds the class bonus and the weapon mastery. Not ported.
+7. Fixed damage (element -1): the game does not apply resistance or characteristic. No caller passes that
+   element today; no data path.
+8. Dodge of the `points_lost`: the game reads the caster's dodge with the base only, and the target's with base plus buffs, adding
+   wisdom and taking out the dodge loss. Our caller passes the raw `stats.get(dodge)`. Caller's data, outside the area
+   (`fight/`). Also the monster's maximum PA/PM belongs to the caller.
+9. Lock and erosion: the caller must pass the agility with `effect` and decide whether the target is a character.
 
-**5. Influência da cura (spec 44 §42), o que o dado gerado precisaria. Só leitura, sem código de IA.**
-- O jogo soma `100 × jet médio` por efeito e dá 0 se algum efeito não for 108. A conta do jet médio é
-  `(1 + faces) / 2 × des + add`, e dá 0 quando o texto não lê (inclusive `0d0+0`, que dá 0).
-- A cura de verdade usa o mesmo jet: a aplicação do efeito 108 faz `heal = 1` quando o `args` tem menos de 6 campos,
-  e sorteia o dado do sexto campo quando tem. Ou seja: o jet é o sexto campo (`args[5]`), e sem ele a cura é **1**,
-  não o primeiro valor.
-- Nosso dado: `feiticos.txt` já aceita o sexto campo (`effect,min,max,turns,chance,dice`, `spells.rs`) e
-  `Dice::parse` lê `<n>d<faces>+<add>`. Para a cura (108) carregar dado, o gerador de tabelas (fora do repositório,
-  que não está nesta máquina, então não pudemos ler o arquivo gerado) precisa escrever, em cada linha de efeito 108, o
-  sexto campo do `args` do jogo, no formato `<n>d<faces>+<add>` (`0d0+0` quando não há jet, que vira "sem dado" em
-  `Dice::is_none`). Nada mais muda no formato.
-- Nossa `heal_influence` hoje usa `100 × (min + max) / 2`. Trocar para `100 × middle_jet(e)` (que já existe em
-  `fight/`) só faz sentido com esse dado. Sem ele, todas as curas dariam influência 0 e `best_heal` (que exige
-  influência acima de 0) deixaria de curar. Por isso não trocamos aqui, e não tocamos a IA.
-- Diferenças do jet para anotar quando o dado vier: (a) a conta do jet médio com sinal negativo (`1d5-2`) dá 0 no jogo
-  (a leitura separa por `+` e falha), e nosso `Dice::parse` recusa a linha inteira; (b) o jogo não trata jet ausente
-  (`null`) como 0 (a leitura falha fora do tratamento de erro); (c) a cura de verdade sem jet dá 1, não o `min` que nosso
-  `effect_value` usa para efeito sem dado. (c) é fora da área (`spells.rs` e `fight/`), anotado para quem for dono.
-- Outra diferença da cura, fora da área: a cura (efeito 108) não age quando o ataque é corpo a corpo nem quando o
-  feitiço é 441, e só age com `turns <= 0`. Nosso `HEAL_EFFECT` não tem essas regras.
+**5. Influence of the heal (spec 44 §42), what the generated data would need. Reading only, no AI code.**
+- The game adds `100 × jet médio` per effect and gives 0 if any effect is not 108. The average jet calculation is
+  `(1 + faces) / 2 × des + add`, and gives 0 when the text does not parse (including `0d0+0`, which gives 0).
+- The actual heal uses the same jet: applying effect 108 makes `heal = 1` when the `args` has fewer than 6 fields,
+  and rolls the die of the sixth field when it has one. In other words: the jet is the sixth field (`args[5]`), and without it the heal is **1**,
+  not the first value.
+- Our data: `feiticos.txt` already accepts the sixth field (`effect,min,max,turns,chance,dice`, `spells.rs`) and
+  `Dice::parse` reads `<n>d<faces>+<add>`. For the heal (108) to carry data, the table generator (outside the repository,
+  which is not on this machine, so we could not read the generated file) must write, in each effect 108 line, the
+  sixth field of the game's `args`, in the format `<n>d<faces>+<add>` (`0d0+0` when there is no jet, which becomes "no die" in
+  `Dice::is_none`). Nothing else changes in the format.
+- Our `heal_influence` today uses `100 × (min + max) / 2`. Switching to `100 × middle_jet(e)` (which already exists in
+  `fight/`) only makes sense with that data. Without it, all heals would give influence 0 and `best_heal` (which requires
+  influence above 0) would stop healing. So we did not switch here, and we did not touch the AI.
+- Jet differences to note when the data comes: (a) the average jet calculation with a negative sign (`1d5-2`) gives 0 in the game
+  (the reading splits on `+` and fails), and our `Dice::parse` refuses the whole line; (b) the game does not treat a missing jet
+  (`null`) as 0 (the reading fails outside the error handling); (c) the actual heal without a jet gives 1, not the `min` that our
+  `effect_value` uses for an effect without data. (c) is outside the area (`spells.rs` and `fight/`), noted for whoever owns it.
+- Another difference of the heal, outside the area: the heal (effect 108) does not act when the attack is melee nor when the
+  spell is 441, and only acts with `turns <= 0`. Our `HEAL_EFFECT` does not have these rules.
 
-**Testes desta rodada (`formulas.rs`):** ver a lista no commit. Cada teste novo falha na versão anterior: o 124 (efeito
-da leitura crua), a inteligência da cura com perda, o multiplicador 114 e a perda 186 no dano, o arredondamento negativo da
-`points_lost` e o divisor 0.
+**Tests of this round (`formulas.rs`):** see the list in the commit. Each new test fails in the previous version: the 124 (effect
+of the raw reading), the heal's intelligence with loss, the multiplier 114 and the loss 186 in the damage, the negative rounding of the
+`points_lost` and the divisor 0.
 
-## R8-N2 — Corpo do pacote GIE por família de efeito (rodada 8, área n, volta 2)
+## R8-N2 — GIE packet body by effect family (round 8, area n, iteration 2)
 
-O corpo por efeito está no ramo de seleção por id dentro da função de pacote de buff. O mínimo e o máximo do dado
-vêm da conta do dado da linha; o turno guardado `S` é gravado depois dos acréscimos, e é dele que o pacote de 788
-subtrai 1. O corpo que a volta 1 pôs em `Effect.third` vem daqui.
+The body per effect is in the selection branch by id inside the buff packet function. The minimum and maximum of the data
+come from the data line's calculation; the stored turn `S` is written after the additions, and it is from it that the 788 packet
+subtracts 1. The body that iteration 1 put in `Effect.third` comes from here.
 
-**1. Corpo por família** (os campos depois do alvo; cada um seguido de `;`, o turno e o feitiço vêm depois):
-- 106: `-1;valor;10;;` com o valor sorteado do buff (já portado).
-- 79: `min;máx;terceiro;;`, com os três valores **brutos** da linha do efeito (`args[0..2]`), não o sorteio.
-- 91 a 100, 107, 114, 165, 781, 782: `min;;;;` se o máximo da linha é `-1` ou o feitiço é 82 ou 94; senão `min;máx;;;`
-  (brutos da linha).
-- 108, 606, 607, 608, 609, 611: `mín;máx;máx;;`, com `mín = quantidade + acréscimo` e
-  `máx = quantidade × faces + acréscimo` do dado da linha (mínimo e máximo do dado, não o intervalo do sorteio:
-  para `3d0+0` o pacote leva `3;0;0`). Sem dado: `0;0;0`.
-- 788: `;máx;terceiro;;` (o corpo começa com um `;` a mais, como o jogo: `GIE788;alvo;;máx;terceiro;;turno;feitiço`).
-  Quando o primeiro valor da linha é 125, sai antes, para os jogadores, um pacote à parte `GIE108;alvo;máx;;;;(S-1);feitiço`.
-- 950: `terceiro;;terceiro;;` (brutos).
-- os demais: `valor;;;;` com o valor sorteado do buff (a volta anterior já fazia).
+**1. Body per family** (the fields after the target; each followed by `;`, the turn and the spell come after):
+- 106: `-1;valor;10;;` with the value drawn from the buff (already ported).
+- 79: `min;máx;terceiro;;`, with the three **raw** values of the effect line (`args[0..2]`), not the roll.
+- 91 to 100, 107, 114, 165, 781, 782: `min;;;;` if the line's maximum is `-1` or the spell is 82 or 94; otherwise `min;máx;;;`
+  (raw from the line).
+- 108, 606, 607, 608, 609, 611: `mín;máx;máx;;`, with `mín = quantidade + acréscimo` and
+  `máx = quantidade × faces + acréscimo` from the data line (minimum and maximum of the die, not the roll range:
+  for `3d0+0` the packet carries `3;0;0`). Without data: `0;0;0`.
+- 788: `;máx;terceiro;;` (the body starts with one extra `;`, as the game does: `GIE788;alvo;;máx;terceiro;;turno;feitiço`).
+  When the line's first value is 125, a separate packet `GIE108;alvo;máx;;;;(S-1);feitiço` goes out first, to the players.
+- 950: `terceiro;;terceiro;;` (raw).
+- the others: `valor;;;;` with the value drawn from the buff (the previous iteration already did this).
 
-A duração do pacote é a mesma de R7-G1 (`local_buff_turns`); a do pacote à parte de 788 é `S - 1`, com `S` o turno guardado.
+The packet's duration is the same as in R7-G1 (`local_buff_turns`); that of the separate 788 packet is `S - 1`, with `S` the stored turn.
 
-**2. Onde sai.** O pacote só sai quando há buff. Hoje, no nosso despacho:
-- os buffs de tempo (91 a 100 e 108 com turnos, `put_over_time`) mandam o `GIE` agora, sem `GA`, como o buff com
-  GA desligado e GIE ligado do jogo (conferido no 91 e no 108; os demais 91 a 100 são cópias dele, não conferidos um a um);
-- os buffs de atributo e de roubo de característica seguem como estavam (valor sorteado).
-As perdas e ganhos de PA e PM (101, 127, 111, 128) continuam no corpo padrão.
+**2. Where it goes out.** The packet only goes out when there is a buff. Today, in our dispatch:
+- the time buffs (91 to 100 and 108 with turns, `put_over_time`) send the `GIE` now, without `GA`, like the game's buff with
+  GA off and GIE on (checked on 91 and 108; the other 91 to 100 are copies of it, not checked one by one);
+- the attribute and characteristic-theft buffs stay as they were (drawn value).
+The PA and PM losses and gains (101, 127, 111, 128) stay on the default body.
 
-**3. Pendências (área n, volta 2).**
-1. Efeitos 79, 606 a 611, 788 e 950: o pacote está montado e testado, mas o nosso despacho ainda não põe buff para eles
-   (`apply_effect` não tem ramo; o jogo põe buff nesses efeitos). Ficam sem `GIE` em jogo até o buff ser portado
-   (fora desta área).
-2. O terceiro valor só chega com o gerador ligado (R8-N1, pendência 1): até lá, `terceiro` é 0 e os pacotes de 79, 788 e
-   950 saem com zero.
-3. Pacote de 788 com 125 (à parte): sai só quando o buff de 788 existir (ponto 1).
-4. O `GIE` de 91 a 100 com turnos usa o dado da linha (`min`, `máx`), não o sorteio: confere com o jogo, mas não
-   há teste contra o cliente.
+**3. Pending items (area n, iteration 2).**
+1. Effects 79, 606 to 611, 788 and 950: the packet is assembled and tested, but our dispatch does not yet put a buff for them
+   (`apply_effect` has no branch; the game puts a buff on these effects). They stay without `GIE` in play until the buff is ported
+   (outside this area).
+2. The third value only arrives with the generator on (R8-N1, pending item 1): until then, `terceiro` is 0 and the packets for 79, 788 and
+   950 come out with zero.
+3. 788 packet with 125 (separate): it only goes out when the 788 buff exists (point 1).
+4. The `GIE` of 91 to 100 with turns uses the line's data (`min`, `máx`), not the roll: it matches the game, but there is
+   no test against the client.
 
-## R8-S — Quem chama as fórmulas em `fight/`: crítico, `points_lost` e cura (rodada 8, área s)
+## R8-S — Who calls the formulas in `fight/`: critical, `points_lost` and heal (round 8, area s)
 
-Esta seção só trata dos chamadores que estão na área `fight/` (sorteio de crítico e falha no lançamento, chamada de
-`points_lost`, aplicação da cura e `effect_value` da cura). Não tocamos nos limites de `may_cast_at`, em `gie_packet`,
-no `Hero` nem na IA.
+This section only deals with the callers that are in the `fight/` area (critical roll and spell failure, call to
+`points_lost`, application of the heal and the heal's `effect_value`). We did not touch the limits of `may_cast_at`, in `gie_packet`,
+in the `Hero` nor in the AI.
 
-**1. Taxa de crítico: a ordem não muda no caminho do feitiço.** A fila pedia para portar a ordem "taxa menor que 2 antes
-de tirar a bônus de crítico (efeito 115)". Conferido: essa checagem existe só no caminho da arma. O caminho do feitiço
-não tem checagem de "menor que 2": só testa taxa 0, depois aplica o modificador de crítico. Para personagem, o
-modificador tira a bônus 115, tira o modificador da classe (efeito 287 do feitiço), divide por `ln(agilidade + 12)` com
-o fator 2,9901 e devolve no mínimo 2. Para monstro, o modificador é o padrão: a taxa é a do feitiço.
-- Nosso `critical_hit` já faz essa ordem: testa 0 na taxa crua, tira a 115, divide pela agilidade e põe mínimo 2. Igual.
-  Nenhuma mudança de código. Teste novo: taxa 1 vira 2 (o jogo dá 1 de 2 chances, o mínimo 2 vale).
-- pendente: o modificador 287 da classe, que depende de dado de item por classe.
-- A pedido da fila, a checagem "menor que 2 antes" fica para quando houver caminho de arma; hoje não há ataque corpo a
-  corpo no `fight/` (ver item 3).
+**1. Critical rate: the order does not change on the spell path.** The queue asked to port the order "rate less than 2 before
+taking out the critical bonus (effect 115)". Checked: that check exists only on the weapon path. The spell path
+has no "less than 2" check: it only tests rate 0, then applies the critical modifier. For a character, the
+modifier takes out bonus 115, takes out the class modifier (spell effect 287), divides by `ln(agilidade + 12)` with
+the factor 2,9901 and returns at least 2. For a monster, the modifier is the default: the rate is the spell's.
+- Our `critical_hit` already does this order: it tests 0 on the raw rate, takes out 115, divides by the agility and sets minimum 2. Same.
+  No code change. New test: rate 1 becomes 2 (the game gives 1 in 2 chances, the minimum of 2 applies).
+- pending: the class modifier 287, which depends on item data per class.
+- At the queue's request, the "less than 2 before" check is left for when there is a weapon path; today there is no melee attack in `fight/`
+  (see item 3).
 
-**2. `points_lost`: a esquiva e o máximo.** O jogo lê:
-- a esquiva de quem lança só com a base, com a sabedoria e as perdas que a leitura de efeito aplica;
-- a esquiva do alvo com base mais buffs.
-Nossa chamada passava `stats.get(dodge)` cru, sem sabedoria nem perdas. Corrigido: `effect(dodge)` nas duas, com o
-base do lançador e o total (base mais buffs) do alvo, como o jogo.
-- O PA/PM máximo de monstro é o PA/PM da ficha: nosso `max_ap` / `max_mp` do monstro é o mesmo número (a ficha).
-  Sem mudança para monstro.
-- pendente: para personagem o jogo lê o PA base pelo efeito 111; nós usamos `max_ap`, que vem da sessão (`hero.ap`).
-  Não verificamos que os dois números são sempre iguais. Não há campo de "é monstro" no `Fighter`; criar um só para
-  isso fica para quem for dono da estrutura.
-- pendente, divergência que não portamos nesta volta: o jogo usa o PA total do alvo como os pontos atuais dele
-  (base mais buffs), e não o PA que sobrou no turno. O PA que sobra fica guardado no estado do combate (`curFighterPa`).
-  Nosso `points_taken` usa o PA que sobrou. Mudar isso muda a chance de todo recuo de PA; fica para decisão do coordenador.
+**2. `points_lost`: dodge and maximum.** The game reads:
+- the caster's dodge with the base only, with wisdom and the losses that the effect reading applies;
+- the target's dodge with base plus buffs.
+Our call passed the raw `stats.get(dodge)`, without wisdom or losses. Fixed: `effect(dodge)` in both, with the
+caster's base and the target's total (base plus buffs), as the game does.
+- The monster's maximum PA/PM is the sheet's PA/PM: our monster `max_ap` / `max_mp` is the same number (the sheet).
+  No change for monsters.
+- pending: for a character the game reads the base PA through effect 111; we use `max_ap`, which comes from the session (`hero.ap`).
+  We have not checked that the two numbers are always equal. There is no "is monster" field in `Fighter`; creating one only for
+  this is left to whoever owns the structure.
+- pending, a divergence we did not port in this iteration: the game uses the target's total PA as its current points
+  (base plus buffs), and not the PA left over in the turn. The PA left over is stored in the fight state (`curFighterPa`).
+  Our `points_taken` uses the PA left over. Changing that changes the chance of every PA loss; it is for the coordinator to decide.
 
-**3. Cura sem dado e corpo a corpo.**
-- O jogo: se o `args` tem menos de 6 campos, a cura base é **1**; com o sexto campo, é o sorteio desse campo. Nosso
-  `HEAL_EFFECT` usa `effect.min` quando a linha não tem dado (`spells::draw`).
-  **Não portado nesta volta.** Testamos a regra: ela quebra pelo menos sete testes de cura que usam linhas `108,min,max`
-  sem o sexto campo. O dado de produção (o gerador de tabelas, fora do repositório) não pudemos ler. Se a linha de cura
-  de produção não tiver o sexto campo, toda cura real cairia para 1. A ordem certa é: o gerador escreve o sexto campo
-  em cada linha 108 (o que a R8-Q já pede), e só então a regra entra. Pendente, bloqueado pelo dado.
-- Corpo a corpo: o jogo não cura quando o ataque é corpo a corpo. Nosso `fight/` não tem caminho de ataque corpo a
-  corpo: todo lançamento, inclusive o feitiço 7 de monstro, passa pelo caminho do feitiço (`false` no jogo). A regra não
-  tem como disparar; não criamos o parâmetro.
-- pendente (fora da fila): o feitiço 441 não cura no jogo. A aplicação da cura não o conhece hoje; fica para a volta
-  que tratar dos ids de feitiço na cura.
+**3. Heal without data and melee.**
+- The game: if the `args` has fewer than 6 fields, the base heal is **1**; with the sixth field, it is that field's roll. Our
+  `HEAL_EFFECT` uses `effect.min` when the line has no data (`spells::draw`).
+  **Not ported in this iteration.** We tested the rule: it breaks at least seven heal tests that use lines `108,min,max`
+  without the sixth field. We could not read the production data (the table generator, outside the repository). If the production heal line
+  does not have the sixth field, every real heal would fall to 1. The right order is: the generator writes the sixth field
+  in each line 108 (which R8-Q already asks for), and only then does the rule come in. Pending, blocked by the data.
+- Melee: the game does not heal when the attack is melee. Our `fight/` has no melee attack path: every cast,
+  including monster spell 7, goes through the spell path (`false` in the game). The rule
+  cannot trigger; we did not create the parameter.
+- pending (outside the queue): spell 441 does not heal in the game. The heal application does not know it today; it is left for the iteration
+  that deals with the spell ids in the heal.
 
-## R8-Y — Chance de perder PA/PM: o total do alvo, não o que sobrou no turno (rodada 8, área y, volta 1)
+## R8-Y — Chance of losing PA/PM: the target's total, not what was left in the turn (round 8, area y, iteration 1)
 
-Esta volta fecha o ponto que a R8-S deixou pendente no item 2 (divergência do `points_lost`).
+This iteration closes the point that R8-S left pending in item 2 (the `points_lost` divergence).
 
-**1. Confirmação.** O jogo calcula, a cada ponto, `pts = PA do alvo − perdidos` (no caso de PM, o PM do alvo). O PA do
-alvo é o total: base mais buffs, pelo efeito de PA; o PM faz o mesmo com o efeito de PM. O número não cai com o gasto
-de PA do turno: o total continua o mesmo. Nosso `points_taken` passava o que sobrava no turno (`t.ap` ou `t.mp`), e esse
-número cai a cada gasto. Divergência confirmada, para PA e para PM.
+**1. Confirmation.** The game calculates, for each point, `pts = PA do alvo − perdidos` (in the case of PM, the target's PM). The target's PA
+is the total: base plus buffs, through the PA effect; PM does the same with the PM effect. The number does not drop with the turn's PA
+spending: the total stays the same. Our `points_taken` passed what was left in the turn (`t.ap` or `t.mp`), and this
+number drops with each spending. Divergence confirmed, for PA and for PM.
 
-**2. O que mudou.** Só o valor `pts` da conta. O total do alvo passa a ser:
-- PA: a ficha (`max_ap`, com os objetos) mais os buffs de PA, `buff_points(alvo, false)`;
-- PM: a ficha (`max_mp`) mais os buffs de PM, `buff_points(alvo, true)`.
-Esse é o mesmo número com que o turno começa, e acompanha buffs criados depois no turno.
+**2. What changed.** Only the `pts` value of the calculation. The target's total becomes:
+- PA: the sheet (`max_ap`, with the items) plus the PA buffs, `buff_points(alvo, false)`;
+- PM: the sheet (`max_mp`) plus the PM buffs, `buff_points(alvo, true)`.
+This is the same number the turn starts with, and it follows buffs created later in the turn.
 
-Não mudou:
-- o máximo (`ptsMax`), que continua sendo `max_ap` / `max_mp`;
-- o teto final do resultado, que continua sendo o que o alvo tem agora (`t.ap` / `t.mp`). Esse teto é nosso, não do
-  jogo: ele só impede de tirar mais pontos do que o alvo tem no momento, o que `take_points` já faz com zero.
+It did not change:
+- the maximum (`ptsMax`), which remains `max_ap` / `max_mp`;
+- the final cap of the result, which remains what the target has now (`t.ap` / `t.mp`). This cap is ours, not the game's:
+  it only prevents taking more points than the target has at the moment, which `take_points` already does with zero.
 
-**3. Testes.**
-- Novo: alvo com 1 PA no turno e 6 de total. A chance por ponto é a de alvo cheio (50 por cento, com as duas
-  esquivas em 1), e o código antigo dava cerca de 8 por cento, porque lia o 1 PA que sobrou. Este teste falha no código antigo.
-- Os testes existentes usam o alvo com o PA cheio, em que o total e o que sobra são iguais; por isso não mudam.
-  O que os testes afirmam sobre a esquiva com sabedoria continua valendo.
+**3. Tests.**
+- New: target with 1 PA in the turn and 6 total. The chance per point is that of a full target (50 percent, with both
+  dodges at 1), and the old code gave about 8 percent, because it read the 1 PA left over. This test fails in the old code.
+- The existing tests use the target with full PA, where the total and what is left are equal; so they do not change.
+  What the tests assert about the dodge with wisdom still holds.
 
-**4. Pendente.**
-- A doc da função `formulas::points_lost` (em `formulas.rs`, fora da área desta volta) ainda diz que `left` é "os
-  pontos do alvo agora". O parâmetro agora recebe o total. Corrigir a doc fica para quem for dono de `formulas.rs`.
-- Continua pendente o `ptsMax` de personagem, que a R8-S deixou para o chamador: o jogo lê o PA base pelo efeito 111,
-  e nós usamos `max_ap`. Não muda nesta volta.
+**4. Pending.**
+- The doc of the function `formulas::points_lost` (in `formulas.rs`, outside this iteration's area) still says that `left` is "the
+  target's points now". The parameter now receives the total. Fixing the doc is left to whoever owns `formulas.rs`.
+- Still pending: the character's `ptsMax`, which R8-S left to the caller: the game reads the base PA through effect 111,
+  and we use `max_ap`. It does not change in this iteration.
 
-## R9-OURS — Teto de PA/PM perdidos: sai nosso corte pelo que o alvo tem agora (rodada 9, volta 1)
+## R9-OURS — Cap of PA/PM lost: our cut by what the target has now is removed (round 9, iteration 1)
 
-Esta volta tira do código uma regra nossa, inventada na rodada 8 (R8-Y, item 2). Trata-se de um item da lista de regras
-inventadas: o que cai aqui é o corte, não a chance.
+This iteration removes from the code a rule of ours, made up in round 8 (R8-Y, item 2). It is an item in the list of made-up rules:
+what falls here is the cut, not the chance.
 
-**1. O que o jogo faz.** Para cada ponto da remoção, o jogo sorteia se o alvo perde um ponto. A chance usa o total de PA
-(ou de PM) do alvo, com os buffs (a mesma conta de R8-Y), e as esquivas dos dois lados. O jogo conta os pontos perdidos
-ao final do laço e não compara esse número com o PA ou PM que o alvo tem naquele momento. O número inteiro vai para o
-buff de remoção (pelos turnos do efeito) e para a mensagem de perda.
+**1. What the game does.** For each point of the removal, the game rolls whether the target loses a point. The chance uses the target's total PA
+(or PM), with the buffs (the same calculation as R8-Y), and the dodges of both sides. The game counts the points lost
+at the end of the loop and does not compare this number with the PA or PM the target has at that moment. The whole number goes to the
+removal buff (for the effect's turns) and to the loss message.
 
-**2. O que era nosso.** `points_taken` cortava o resultado em `t.ap` / `t.mp`, o que sobra no turno. O jogo não faz esse
-corte. Assim, um alvo com 1 PA de um total de 6 perdia no máximo 1 ponto, mesmo quando o sorteio dava 2 ou 3.
+**2. What was ours.** `points_taken` cut the result at `t.ap` / `t.mp`, what is left in the turn. The game does not make this
+cut. So a target with 1 PA out of a total of 6 lost at most 1 point, even when the roll gave 2 or 3.
 
-**3. Como fica.**
-- `points_taken` devolve o resultado do sorteio, sem corte; a mensagem de perda (101 ou 127), o buff e o valor da
-  esquiva parcial usam esse número.
-- O PA ou PM atual continua não baixando de zero (`take_points`). Isto é implementação do contador do turno, não regra
-  de remoção: o número perdido vai inteiro para o buff, e o contador só para em zero.
+**3. How it is now.**
+- `points_taken` returns the roll's result, without a cut; the loss message (101 or 127), the buff and the value of the
+  partial dodge use that number.
+- The current PA or PM still does not go below zero (`take_points`). This is the implementation of the turn's counter, not a removal rule:
+  the lost number goes whole to the buff, and the counter only stops at zero.
 
-**4. Pesquisa em fontes da comunidade.** Um guia de combate da comunidade (artigo "Les bases du combat") fala da
-sabedoria, que aumenta a chance de esquivar perdas de PA e de PM, e diz que o PA pode variar com os feitiços. Ele não diz
-se a perda é limitada ao PA do turno. Por isso vale a regra do jogo (o código de referência), sem divergência anotada.
+**4. Research in community sources.** A community combat guide (article "Les bases du combat") talks about
+wisdom, which increases the chance of dodging PA and PM losses, and says that PA can vary with spells. It does not say
+whether the loss is limited to the turn's PA. So the game's rule (the reference code) applies, with no divergence noted.
 
-**5. Testes.**
-- Novo: alvo com 1 PA no turno e total de 6, remoção de 3 pontos, esquivas iguais. Com alguma semente o sorteio dá 2 ou
-  mais pontos perdidos. O código antigo cortava em 1, por isso este teste falha no código antigo.
-- Os testes existentes continuam valendo; nenhum afirmava o corte.
+**5. Tests.**
+- New: target with 1 PA in the turn and a total of 6, removal of 3 points, equal dodges. With some seed the roll gives 2 or
+  more points lost. The old code cut at 1, so this test fails in the old code.
+- The existing tests still hold; none asserted the cut.
 
-**6. Pendente.**
-- O jogo tira do PA do turno, na hora, o que a remoção de PA tira? Não conferido nesta volta. Nosso `take_points` tira
-  na hora; o trecho de referência que aplica a remoção de PA ao contador do turno não foi achado com segurança. Fica como
-  pendência, fora desta volta: não é o teto.
-- A doc de `formulas::points_lost` ainda cita o "PA agora" (pendência de R8-Y, dona: `formulas.rs`).
+**6. Pending.**
+- Does the game take from the turn's PA, right away, what the PA removal takes? Not checked in this iteration. Our `take_points` takes
+  it right away; the reference passage that applies the PA removal to the turn's counter was not found with certainty. It stays as a
+  pending item, outside this iteration: it is not the cap.
+- The doc of `formulas::points_lost` still cites the "PA agora" wording (pending item of R8-Y, owner: `formulas.rs`).
 
-## R9-OURS (volta 4) — Efeito 788 com vida e ganho negativo: o jogo como está no código de referência
+## R9-OURS (iteration 4) — Effect 788 with life and negative gain: the game as in the reference code
 
-Pedido do coordenador, sobre a seção R9-788 da §43 (pendências 1 e 2; a §43 não é desta área, então a regra fica aqui).
+Request of the coordinator, about the R9-788 section of §43 (pending items 1 and 2; §43 is not from this area, so the rule stays here).
 
-**1. Vida acima do máximo (pendência 1).** O código de referência escreve a vida com `setPdv(pdv + ganho)`, e esse
-método corta em `min(vida máxima, pdv)`. O corte pela vida máxima é, portanto, do jogo, e fica como está: o servidor
-continua limitando a vida ao máximo. O que era nosso e saía do jogo: o pacote de vida (`GA;110`) só era mandado quando
-faltava vida, e mandava o valor cortado. O jogo manda `GA;110` com o ganho inteiro, mesmo quando a vida já está cheia,
-e o acúmulo da característica sobe pelo ganho inteiro (como antes). Passa a ser assim.
+**1. Life above the maximum (pending item 1).** The reference code writes life with `setPdv(pdv + ganho)`, and this
+method cuts at `min(vida máxima, pdv)`. The cut by the maximum life is, therefore, the game's, and it stays as it is: the server
+continues to cap life at the maximum. What was ours and was outside the game: the life packet (`GA;110`) was only sent when
+life was missing, and it sent the cut value. The game sends `GA;110` with the whole gain, even when life is already full,
+and the characteristic's accumulation goes up by the whole gain (as before). It now works this way.
 
-**2. Ganho negativo (pendência 2).** Um ganho negativo (dano virado em cura pelo 79 antes do 788) não é cortado no teto
-(a condição do jogo é só `ganho > teto`), e se é diferente de zero entra no fluxo normal. Então o jogo:
-- soma o ganho negativo ao acúmulo da característica (o total cai);
-- na vida (125): tira esse valor da vida e manda `GA;110` com o número negativo;
-- nas outras características: põe o buff de 5 turnos com o valor negativo e manda `GA;7` com ele.
-Só um ganho exatamente zero não faz nada. Nosso código deixava o ganho negativo de fora; passa a seguir o jogo.
+**2. Negative gain (pending item 2).** A negative gain (damage turned into heal by the 79 before the 788) is not cut at the cap
+(the game's condition is only `ganho > teto`), and if it is different from zero it enters the normal flow. So the game:
+- adds the negative gain to the characteristic's accumulation (the total drops);
+- on life (125): takes this value from life and sends `GA;110` with the negative number;
+- on the other characteristics: puts the 5-turn buff with the negative value and sends `GA;7` with it.
+Only a gain of exactly zero does nothing. Our code left the negative gain out; it now follows the game.
 
-**3. Pesquisa em fontes da comunidade.** Não encontrei texto que descreva o efeito 788 (chatimento) com esses casos.
-Vale o código de referência, sem divergência anotada.
+**3. Research in community sources.** I did not find text describing effect 788 (chatimento) with these cases.
+The reference code applies, with no divergence noted.
 
-**4. Testes.**
-- Novo: ganho negativo de vida (um 79 transformou o dano em cura antes do 788): a vida cai pelo valor e o acúmulo cai
-  da mesma forma. O código antigo deixava tudo como estava; este teste falha nele.
-- Mudado: `the_788_gives_life_with_the_game_packet_and_the_life_stops_at_the_maximum`. Afirmava que o pacote de vida
-  levava o valor cortado (2, a vida que faltava). O jogo leva o ganho (5). A vida continua em 50 (o teto de `setPdv`),
-  e o acúmulo continua 5. Mudei o número do pacote porque o teste afirmava a nossa escolha de cortar o pacote.
-- Novo: vida cheia com ganho: o pacote de `GA;110` sai com o ganho inteiro (teste de regra, falha no código antigo, que
-  não mandava pacote).
+**4. Tests.**
+- New: negative life gain (a 79 turned the damage into heal before the 788): life drops by the value and the accumulation drops
+  the same way. The old code left everything as it was; this test fails on it.
+- Changed: `the_788_gives_life_with_the_game_packet_and_the_life_stops_at_the_maximum`. It asserted that the life packet
+  carried the cut value (2, the life that was missing). The game carries the gain (5). Life stays at 50 (the cap of `setPdv`),
+  and the accumulation stays 5. I changed the packet number because the test asserted our choice to cut the packet.
+- New: full life with gain: the `GA;110` packet goes out with the whole gain (rule test, fails on the old code, which
+  did not send a packet).
 
-**5. Pendente.**
-- O jogo verifica a morte depois de um ganho negativo que leva a vida a zero? O código de referência, nesse trecho,
-  só soma; não confirmei quem trata a morte depois. Nosso código também não trata nesse ponto.
+**5. Pending.**
+- Does the game check death after a negative gain that brings life to zero? The reference code, in this passage,
+  only adds; I did not confirm who handles death afterwards. Our code does not handle it at this point either.
 
-## TK1 — Taclagem na caminhada: chance, sorteio e perda (volta TK1)
+## TK1 — Tackling while walking: chance, roll and loss (iteration TK1)
 
-A chance é a de `formulas::tackle_chance`, sem mudança: `300 × (agilidade do que tacla + 25) / (agilidade do que tacla +
-agilidade do alvo + 50) − 100`, com divisor 0 trocado por 1, e as duas agilidades são as totais. O jogo confere a chance
-uma vez por vizinho inimigo da casa de saída, na ordem `b`, `d`, `f`, `h`.
+The chance is that of `formulas::tackle_chance`, unchanged: `300 × (agilidade do que tacla + 25) / (agilidade do que tacla +
+agilidade do alvo + 50) − 100`, with divisor 0 swapped for 1, and both agilities are the totals. The game checks the chance
+once per enemy neighbour of the exit cell, in the order `b`, `d`, `f`, `h`.
 
-O sorteio é de 0 a 99 (uniforme). A taclagem acontece quando o sorteio é maior que a chance. O sorteio do jogo não tem
-semente; o nosso tira o número de uma semente da luta, do número da ação e de uma constante da taclagem. A perda, quando
-a taclagem acontece, é `PA × chance / 100` (divisão inteira que corta para zero, tomada sem sinal), e o PM vai a zero.
+The roll is from 0 to 99 (uniform). The tackle happens when the roll is greater than the chance. The game's roll does not have
+a seed; ours takes the number from a fight seed, the action number and a constant of the tackle. The loss, when
+the tackle happens, is `PA × chance / 100` (integer division that cuts to zero, taken unsigned), and the PM goes to zero.
 
-Detalhes e pendências na spec 47, §16 a §18. Diferença com a comunidade: ela descreve uma perda fixa sem sorteio; o código
-sorteia; seguimos o código (pendência 1 de 47 §18).
+Details and pending items in spec 47, §16 to §18. Difference with the community: it describes a fixed loss without a roll; the code
+rolls; we follow the code (pending item 1 of 47 §18).
 
-Testes desta volta: em `crates/game-server/src/fight/` (caminhada), ver 47 §19.
+Tests of this iteration: in `crates/game-server/src/fight/` (walking), see 47 §19.

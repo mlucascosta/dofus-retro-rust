@@ -1,29 +1,29 @@
-# 26 — Mapa do mundo (mundo e social, quarta parte)
+# 26 — World map (world and social, fourth part)
 
-Onde o personagem está no mundo. Tudo vem do idioma `maps` (`02-idioma.md`); o servidor não participa. Dados em
-`retro_data::typed_lang::Maps`, painel em `retro_game::character` (`rows` de `Kind::WorldMap`).
+Where the character is in the world. Everything comes from the `maps` language (`02-idioma.md`); the server does not take part. Data in
+`retro_data::typed_lang::Maps`, panel in `retro_game::character` (`rows` of `Kind::WorldMap`).
 
-## 1. Dados
+## 1. Data
 
-- Cada mapa tem uma posição (`x`, `y`) e uma subárea; a subárea pertence a uma área; a área, a uma região (superárea).
-- O norte é `y` menor; o leste é `x` maior.
-- Vários mapas podem ter a mesma posição (interiores, andares, calabouços). O painel fica com o de menor número.
-- Posições só se comparam dentro da mesma região: a mesma posição em outra região é outro lugar.
+- Each map has a position (`x`, `y`) and a subarea; the subarea belongs to an area; the area, to a region (superarea).
+- North is a smaller `y`; east is a larger `x`.
+- Several maps can share the same position (interiors, floors, dungeons). The panel keeps the one with the lowest number.
+- Positions are only compared within the same region: the same position in another region is another place.
 
-## 2. Na tela
+## 2. On screen
 
-A janela abre pelo botão do mapa na barra (painel de reserva):
+The window opens from the map button on the bar (reserve panel):
 
-- a posição do mapa atual, a subárea, a área e a região;
-- o que há uma posição ao norte, ao sul, a oeste e a leste, pelo nome da subárea (ou "nada");
-- os arredores desenhados com marcas, nove por nove posições com o personagem no meio: `[@]` onde ele está, `[ ]`
-  onde há mapa, ` . ` onde não há.
+- the position of the current map, the subarea, the area and the region;
+- what is one position to the north, south, west and east, by the subarea's name (or "nada");
+- the surroundings drawn with marks, nine by nine positions with the character in the middle: `[@]` where it is, `[ ]`
+  where there is a map, ` . ` where there is not.
 
-Um mapa que o idioma não posiciona mostra só o aviso de que não está no mapa do mundo.
+A map that the language does not position shows only the notice that it is not on the world map.
 
-## 3. A conferir e a fazer
+## 3. To check and to do
 
-- O mapa do mundo ilustrado do original (as imagens das regiões, com rolagem e ampliação), as dicas de lugar, a
-  bandeira que o jogador põe e a bússola que o servidor manda (`IC`).
-- Marcar onde há passagem de fato: ter mapa na posição vizinha não quer dizer que haja saída para lá.
-- Provado com o idioma sintético e conferido num quadro com o idioma real; não depende do servidor.
+- The original's illustrated world map (the images of the regions, with scrolling and zoom), the place hints, the
+  flag the player places and the compass the server sends (`IC`).
+- Marking where there is actually a passage: having a map in the neighbouring position does not mean there is an exit there.
+- Proven with the synthetic language and checked in a frame with the real language; it does not depend on the server.

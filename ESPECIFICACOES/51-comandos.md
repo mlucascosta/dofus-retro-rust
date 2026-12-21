@@ -1,323 +1,323 @@
-# 51 — Comandos do jogador (chat) e comandos de administração (console)
+# 51 — Player commands (chat) and administration commands (console)
 
-Escopo: os comandos que o jogo aceita por texto. Há dois canais: o **chat do mapa**, onde uma linha que começa com
-`.` é um comando de jogador, e o **console de administração**, a mensagem `BA<texto>` do cliente, que só responde a
-personagens que têm um grupo de administração. Este arquivo cresce por voltas; cada volta tem a sua seção.
+Scope: the commands the game accepts by text. There are two channels: the **map chat**, where a line starting with
+`.` is a player command, and the **administration console**, the client's `BA<texto>` message, which only answers to
+characters that have an administration group. This file grows by loops; each loop has its own section.
 
-## 1. O acesso: grupos, não níveis numéricos
+## 1. Access: groups, not numeric levels
 
-O jogo **não tem nível de GM na conta**. O acesso é um **grupo de administração**, guardado **no personagem** (número
-inteiro; `-1` = nenhum grupo). Cada grupo tem: número, nome, um marcador "é de jogador" e o conjunto de comandos que
-pode usar (ou "todos"). Os grupos que o jogo traz:
+The game **has no GM level on the account**. Access is an **administration group**, stored **on the character** (integer;
+`-1` = no group). Each group has: number, name, an "is a player" flag and the set of commands it
+can use (or "all"). The groups the game ships with:
 
-| Grupo | Nome | Comandos |
+| Group | Name | Commands |
 |---|---|---|
-| 1 | Fondateur | todos |
-| 2 | Administrateur | todos |
-| 3 | Community Manager | lista fixa (ver `commands.rs`, tabela `COMMUNITY_MANAGER`) |
+| 1 | Fondateur | all |
+| 2 | Administrateur | all |
+| 3 | Community Manager | fixed list (see `commands.rs`, table `COMMUNITY_MANAGER`) |
 
-Os dois marcadores "é de jogador" são falsos nos três grupos. Não existem outros grupos; um número desconhecido é
-"sem grupo" para efeito de acesso.
+Both "is a player" flags are false in the three groups. There are no other groups; an unknown number is
+"no group" for access purposes.
 
-Nota de projeto: a tarefa pedia "campo de nível GM na conta". O jogo não faz isso, então o campo foi para o
-**personagem** (`group`), e o formato do banco subiu de 3 para **4** (o 3 já era o das senhas com hash). O registro do
-personagem passou da versão 1 para a 2 (campo `group` no fim); um registro v1 lê-se com grupo `-1`. A migração do
-formato 3 para o 4 só regrava o número do formato; nenhum dado se perde. Para criar o primeiro administrador sem
-console, a linha de texto do personagem aceita o sufixo `:g<número>` (antes do `:j…` dos ofícios, ou depois).
+Project note: the task asked for a "GM level field on the account". The game does not do that, so the field went to the
+**character** (`group`), and the database format went from 3 to **4** (3 was already the one for hashed passwords). The
+character record went from version 1 to 2 (`group` field at the end); a v1 record is read with group `-1`. Migrating from
+format 3 to 4 only rewrites the format number; no data is lost. To create the first administrator without a
+console, the character's text line accepts the suffix `:g<número>` (before the `:j…` of the crafts, or after).
 
-## 2. O console (`BA<texto>`)
+## 2. The console (`BA<texto>`)
 
-- A mensagem é cortada em palavras por espaço; a primeira é o comando.
-- Quem não tem grupo que o conheça: o jogo **desconecta** o jogador (sem grupo). Nós seguimos: sem grupo, a sessão fecha.
-- Se o grupo não tem o comando: resposta `Commande invalide !` (aviso normal).
-- A comparação com a lista de um grupo restrito é **exata, com maiúsculas**; um grupo "todos" aceita qualquer nome, e
-  um nome que ninguém implementa não responde nada. Os comandos implementados comparam sem diferenciar maiúsculas.
-- Erro interno durante o comando: o jogador recebe `Error: <causa>` como aviso normal.
-- Todo texto de saída vai em `BAT<tipo>|12||<texto>` (a versão do cliente é maior que 1.35.0): tipo 0 normal, 1 erro,
-  2 sucesso.
-- Cada linha de console de um personagem com grupo é registrada no log do servidor (conta, personagem, linha).
+- The message is split into words by space; the first one is the command.
+- Whoever has no group that knows it: the game **disconnects** the player (no group). We follow suit: without a group, the session closes.
+- If the group does not have the command: reply `Commande invalide !` (normal notice).
+- The comparison with the list of a restricted group is **exact, case-sensitive**; an "all" group accepts any name, and
+  a name nobody implements gets no reply. The implemented commands compare case-insensitively.
+- Internal error during the command: the player receives `Error: <causa>` as a normal notice.
+- Every output text goes in `BAT<tipo>|12||<texto>` (the client version is greater than 1.35.0): type 0 normal, 1 error,
+  2 success.
+- Each console line from a character with a group is recorded in the server log (account, character, line).
 
-### Volta 1 — comandos portados
+### Loop 1 — commands ported
 
-| Comando | Efeito |
+| Command | Effect |
 |---|---|
-| `HELP [parte]` | sem argumento: o nome do grupo e todos os comandos do grupo, com argumentos e descrição; com argumento: só os comandos cujo nome contém o texto (maiúsculo) |
-| `TP <mapa> <casa> [nome]` | teleporta; mapa que não existe → "MapID invalide."; casa fora do mapa → "cellID invalide." (aqui a volta 1 só teleporta o próprio personagem; o alvo nomeado fica para a volta 2) |
-| `GON`/`GONAME`/`JOIN <nome>` | vai até o personagem (mesmo mapa e casa dele); nome que não existe → "Le personnage de destination n'existe pas." |
-| `INFOS` | tempo ligado em d/h/m/s e jogadores conectados |
-| `SAVE` | grava o estado e responde que a gravação foi lançada |
+| `HELP [parte]` | no argument: the group's name and all the group's commands, with arguments and description; with an argument: only the commands whose name contains the text (uppercase) |
+| `TP <mapa> <casa> [nome]` | teleports; map that does not exist → "MapID invalide."; cell outside the map → "cellID invalide." (here loop 1 only teleports the character itself; the named target is left for loop 2) |
+| `GON`/`GONAME`/`JOIN <nome>` | goes to the character (same map and cell as theirs); name that does not exist → "Le personnage de destination n'existe pas." |
+| `INFOS` | time online in d/h/m/s and connected players |
+| `SAVE` | saves the state and replies that the save was started |
 
-A tabela `COMMANDS` de `commands.rs` traz só os comandos que já têm código (nome e argumentos como no jogo; a descrição
-é nossa); `HELP` lista os do grupo que estão nela. Os nomes que o grupo 3 lista e que ainda não têm código respondem
-nada. A lista do grupo 3 **não contém `HELP`** (nem `LEVEL`, `KAMAS`, `ITEM`, `SETGROUPE`…): para ele `HELP` é
-"comando inválido", como no jogo.
+The `COMMANDS` table in `commands.rs` only brings the commands that already have code (name and arguments as in the game; the description
+is ours); `HELP` lists the group's ones that are in it. The names that group 3 lists and that do not yet have code reply
+nothing. Group 3's list **does not contain `HELP`** (nor `LEVEL`, `KAMAS`, `ITEM`, `SETGROUPE`…): for it `HELP` is
+"comando inválido", as in the game.
 
-Alvo em outra conexão: cada conexão é uma sessão própria, então `TP … <nome>` e `GON … <nome>` deixam uma **ordem**
-na presença (`Teleport`, `Kick`); a conexão do alvo a cumpre no próximo tick (até ~1 s) e responde ao alvo como a um
-mudança de mapa. Alvo em luta: recusado. Alvo que não está no jogo: o jogo mexe no personagem fora de linha; aqui
-recusa (pendência).
+Target on another connection: each connection is its own session, so `TP … <nome>` and `GON … <nome>` leave an **order**
+in the presence (`Teleport`, `Kick`); the target's connection carries it out on the next tick (up to ~1 s) and replies to the target as to a
+map change. Target in a fight: refused. Target not in the game: the game changes the character offline; here it
+refuses (pending item).
 
-## 3. Comandos de jogador (chat do mapa, canal `*`)
+## 3. Player commands (map chat, channel `*`)
 
-- Uma linha que começa com `.` é comando e **não** chega ao mapa; o servidor responde `BN` ao fim. O `|` é removido
-  da linha antes de tudo.
-- O nome casa por **prefixo sem diferenciar maiúsculas**, e a linha precisa ser **mais longa** que `.` + nome
-  (`.help` casa; `.infosxyz` também casa com `infos`). A ordem de teste é fixa (abaixo).
-- Um comando desconhecido responde o texto de ajuda.
-- Resposta ao jogador: `cs<font color='#B9121B'>texto</font>`.
+- A line starting with `.` is a command and **does not** reach the map; the server replies `BN` at the end. The `|` is removed
+  from the line before everything.
+- The name matches by **case-insensitive prefix**, and the line must be **longer** than `.` + name
+  (`.help` matches; `.infosxyz` also matches with `infos`). The test order is fixed (below).
+- An unknown command replies with the help text.
+- Reply to the player: `cs<font color='#B9121B'>texto</font>`.
 
-Ordem de teste: help, all, noall, staff/admin, deblo, infos, master/maitre/maître/maestro, pass, interval,
+Test order: help, all, noall, staff/admin, deblo, infos, master/maitre/maître/maestro, pass, interval,
 start/astrub, walkfast, vip, savepos, transfert, banque, groupe, event, auction.
 
-### Volta 1 — portados
+### Loop 1 — ported
 
-| Comando | Efeito |
+| Command | Effect |
 |---|---|
-| `.help` | o texto de ajuda |
-| `.infos` | tempo ligado e jogadores em linha |
-| `.staff` / `.admin` | lista os personagens conectados com grupo (nome do grupo e nome), exceto os invisíveis; sem nenhum, aviso próprio |
-| `.deblo` | se a casa onde o personagem está **não** anda: vai a uma casa livre aleatória do mesmo mapa; se anda: "Você não está bloqueado." Não age em luta |
-| `.savepos` | volta ao ponto de salvamento (não age em luta) |
-| `.start` / `.astrub` | vai ao mapa 952, casa 250 (não age em luta) |
+| `.help` | the help text |
+| `.infos` | time online and players online |
+| `.staff` / `.admin` | lists the connected characters with a group (group name and name), except the invisible ones; with none, its own notice |
+| `.deblo` | if the cell the character is on does **not** walk: goes to a random free cell of the same map; if it walks: "Você não está bloqueado." Does not act in a fight |
+| `.savepos` | returns to the save point (does not act in a fight) |
+| `.start` / `.astrub` | goes to map 952, cell 250 (does not act in a fight) |
 
-## 4. Pendências (volta 1)
+## 4. Pending items (loop 1)
 
-- Os textos de saída são nossos (o jogo os tem em arquivos de tradução de um servidor específico); só o efeito vale.
-- `INFOS` do console no jogo também lista memória e threads da máquina virtual: não se aplica.
-- Fora desta volta, dos comandos de jogador: `.all`/`.noall` (canal geral entre servidores), `.master`/`.pass`/
-  `.interval` (mulas de grupo), `.transfert`, `.banque` (exige assinatura), `.groupe`, `.event`, `.auction`, `.vip`,
+- The output texts are ours (the game has them in translation files of a specific server); only the effect counts.
+- The console's `INFOS` in the game also lists the virtual machine's memory and threads: not applicable.
+- Outside this loop, of the player commands: `.all`/`.noall` (cross-server general channel), `.master`/`.pass`/
+  `.interval` (group mules), `.transfert`, `.banque` (requires subscription), `.groupe`, `.event`, `.auction`, `.vip`,
   `.walkfast`.
-- Estado de prisão e `cantTP` do jogo (impedem `.start` etc.) ainda não existem aqui.
-- A invisibilidade (`INV`) ainda não existe: `.staff` lista todos os conectados com grupo.
-- `.deblo`: o jogo exclui da escolha também as casas com objeto, curral e casas de fim de movimento, e as de grupos de
-  monstros e de jogadores; aqui só as casas que não andam e as de NPC são excluídas.
-- `TP` para alvo fora de linha, e o alvo que só entra no jogo depois do teleporte (ainda sem `GI`): sem tratamento.
-- Os comandos do console não têm limite de ritmo; o jogo também não tem.
+- The game's prison state and `cantTP` (which prevent `.start` etc.) do not exist here yet.
+- Invisibility (`INV`) does not exist yet: `.staff` lists all connected characters with a group.
+- `.deblo`: the game also excludes from the choice the cells with an object, pen and end-of-movement cells, and those of groups of
+  monsters and players; here only the cells that do not walk and NPC cells are excluded.
+- `TP` to an offline target, and the target that only enters the game after the teleport (still without `GI`): no handling.
+- The console commands have no rate limit; the game does not either.
 
-## 5. Volta 2 — comandos portados
+## 5. Loop 2 — commands ported
 
-Alvo de um comando: o jogo procura o personagem **em linha** pelo nome; onde o texto diz "ou o próprio" é porque o jogo
-cai no próprio personagem quando o nome não existe (e não responde erro).
+Target of a command: the game looks for the character **online** by name; where the text says "or the own one" it is because the game
+falls back to the character itself when the name does not exist (and does not reply with an error).
 
-| Comando | Efeito |
+| Command | Effect |
 |---|---|
-| `KICK <nome> [motivo]` | sem nome: erro "informe o nome"; nome que não está em linha: erro; senão o alvo recebe `M018\|<quem expulsou>;` (com `<br>motivo` quando há motivo) e a conexão fecha; sucesso para quem expulsou |
-| `KAMAS <qtd> [nome]` | soma (ou tira, se negativa) kamas do alvo ou do próprio; valor que não é número: "valor incorreto"; zero: "valor inútil"; o resultado fica entre 0 e 1.000.000.000; o alvo recebe a ficha |
-| `LEVEL <nível> [nome]` | alvo ou o próprio; nível menor que 1 vale 1, maior que o máximo (200) vale o máximo; **só sobe**: se o nível atual é menor, o personagem vai ao nível pedido com a experiência mínima dele e vida cheia, e o alvo recebe `AN<nível>` e a ficha; sucesso (tipo 2) mesmo quando nada mudou; texto que não é número: "nível inválido" |
-| `ITEM <modelo> [qtd] [jp]` | cria o objeto na bolsa de quem digita; modelo 0 ou que não existe: "o modelo N não existe"; quantidade menor que 1 vale 1; responde "criação do item N concluída"; manda o objeto, a ficha e os pods |
-| `NGO <nome> [destino]` | leva o alvo até o destino (ou até quem digita); alvo fora de linha: erro; alvo em luta: erro; destino fora de linha: erro |
-| `DEBUG <nome>` | leva o alvo ao ponto de salvamento; sem nome não faz nada; alvo em luta: erro |
-| `SETGROUPE <grupo> [nome]` | -1 tira o grupo; um número sem grupo lista os grupos ("-> id - nome"); sem nome: erro "nenhum jogador"; alvo que não está em linha: nada; senão grava o grupo e o alvo recebe `BAIO` (com grupo) ou `BAIC` (sem) |
-| `ANAME <texto>` | manda a todos em linha uma mensagem `Im116` com o nome e o grupo de quem escreveu; o texto perde `<` e `>` quando uma tag não fecha |
+| `KICK <nome> [motivo]` | no name: error "informe o nome"; a name not online: error; otherwise the target receives `M018\|<quem expulsou>;` (with `<br>motivo` when there is a reason) and the connection closes; success for whoever kicked |
+| `KAMAS <qtd> [nome]` | adds (or removes, if negative) kamas of the target or of the own character; value that is not a number: "valor incorreto"; zero: "valor inútil"; the result stays between 0 and 1.000.000.000; the target receives the sheet |
+| `LEVEL <nível> [nome]` | target or the own one; level below 1 counts as 1, above the maximum (200) counts as the maximum; **only goes up**: if the current level is lower, the character goes to the requested level with its minimum experience and full life, and the target receives `AN<nível>` and the sheet; success (type 2) even when nothing changed; text that is not a number: "nível inválido" |
+| `ITEM <modelo> [qtd] [jp]` | creates the object in the bag of whoever types; model 0 or nonexistent: "o modelo N não existe"; quantity below 1 counts as 1; replies "criação do item N concluída"; sends the object, the sheet and the pods |
+| `NGO <nome> [destino]` | takes the target to the destination (or to whoever types); target offline: error; target in a fight: error; destination offline: error |
+| `DEBUG <nome>` | takes the target to the save point; without a name does nothing; target in a fight: error |
+| `SETGROUPE <grupo> [nome]` | -1 removes the group; a number without a group lists the groups ("-> id - nome"); without a name: error "nenhum jogador"; target not online: nothing; otherwise records the group and the target receives `BAIO` (with group) or `BAIC` (without) |
+| `ANAME <texto>` | sends everyone online a `Im116` message with the name and group of whoever wrote; the text loses `<` and `>` when a tag does not close |
 
-Pendências da volta 2:
-- `ITEM`: o jogo sorteia os atributos do objeto (ou usa o máximo com `MAX`) e aceita um quinto argumento que liga o
-  objeto ao jogador citado; o servidor ainda não sorteia atributos de objeto (a loja também dá o objeto sem atributos),
-  então `jp` e o quinto argumento são lidos e ignorados. Objetos de criação sem texto-modelo e certificados de
-  montaria (o jogo trata cada um à parte) não foram portados.
-- `LEVEL`: o jogo também dá 5 pontos de capital, 1 ponto de feitiço e os feitiços do nível; o servidor ainda não guarda
-  esses pontos. Sem tabela de experiência o nível sobe mas a experiência fica sem valor próprio.
-- `KAMAS` e `LEVEL` com nome que não está em linha caem no próprio personagem, como o jogo.
-- `SETGROUPE`: o jogo só procura personagens em linha; também aqui.
+Loop 2 pending items:
+- `ITEM`: the game draws the object's attributes (or uses the maximum with `MAX`) and accepts a fifth argument that binds the
+  object to the cited player; the server does not draw object attributes yet (the shop also gives the object without attributes),
+  so `jp` and the fifth argument are read and ignored. Creation objects without a template text and mount certificates
+  (the game handles each one separately) were not ported.
+- `LEVEL`: the game also gives 5 capital points, 1 spell point and the spells of the level; the server does not yet store
+  these points. Without an experience table the level goes up but the experience has no value of its own.
+- `KAMAS` and `LEVEL` with a name that is not online fall back to the own character, as in the game.
+- `SETGROUPE`: the game only looks for characters online; here too.
 
-## 6. Volta 3 — comandos portados
+## 6. Loop 3 — commands ported
 
-| Comando | Efeito |
+| Command | Effect |
 |---|---|
-| `STARTFIGHT` | fora de luta: "você precisa estar em uma luta"; em luta: força o início da luta de quem digita (todos os da luta passam a prontos; o início é o mesmo do último pronto) e responde que a luta começou |
-| `INCARNAM` | teleporta quem digita ao mapa 10292, casa 284 |
-| `ASTRUB` | teleporta quem digita ao mapa 7411, casa 311 (o `.start` do jogador vai a outro lugar: mapa 952, casa 250; são dois destinos do jogo) |
-| `A <texto>` | manda a todos em linha `Im116` com o prefixo `<b>Server</b>`; sem texto: erro |
-| `ENERGIE <n> <nome>` | os dois argumentos são obrigatórios (sem eles o jogo não responde); alvo que não está em linha: nada; soma `n` à energia do alvo, no máximo 10000; o alvo recebe a ficha |
-| `LIFE <pct> [nome]` | porcentagem de 0 a 100 da vida máxima; o alvo cai no próprio personagem quando o nome não existe; número ruim: "valor incorreto"; o alvo recebe a ficha |
+| `STARTFIGHT` | outside a fight: "você precisa estar em uma luta"; in a fight: forces the start of the fight of whoever types (everyone in the fight becomes ready; the start is the same as the last ready one) and replies that the fight started |
+| `INCARNAM` | teleports whoever types to map 10292, cell 284 |
+| `ASTRUB` | teleports whoever types to map 7411, cell 311 (the player's `.start` goes elsewhere: map 952, cell 250; these are two destinations of the game) |
+| `A <texto>` | sends everyone online `Im116` with the prefix `<b>Server</b>`; without text: error |
+| `ENERGIE <n> <nome>` | both arguments are required (without them the game does not reply); target not online: nothing; adds `n` to the target's energy, at most 10000; the target receives the sheet |
+| `LIFE <pct> [nome]` | percentage from 0 to 100 of maximum life; the target falls back to the own character when the name does not exist; bad number: "valor incorreto"; the target receives the sheet |
 
-Pendências da volta 3:
-- **`SPAWN`** (grupo de monstros na casa de quem digita, no formato `monstro,graumin,graumax;…`, grau sorteado entre os
-  que cabem no intervalo, grupo que não é fixo): não portado. Exige grupos criados em tempo de execução; hoje os
-  grupos de um mapa vêm da tabela e cada um é achado por número de ordem (`Monsters::group(mapa, k, …)`), e a
-  presença, o encontro e a luta partem desse número. Um registro de grupos criados em execução toca `monsters.rs`,
-  `combat.rs` e a presença (e o trabalho das masmorras). Fica para uma rodada própria.
-- `STARTFIGHT` quando a luta já começou: o jogo chama o início de novo e responde o mesmo texto; aqui nada muda e a
-  resposta é a mesma.
-- `ENERGIE`: o jogo aceita soma negativa (energia abaixo de zero). O servidor usa -1 como "morto"; uma soma abaixo de
-  zero, ou um alvo morto, não muda nada (pendência).
-- Dos comandos do catálogo do jogo ainda sem código: `WHO`/`WHOALL` (precisam de nome de classe e IP), `MUTE`/`JAIL`/
-  `BAN…` (estado de conta ainda não existe), `RES` (fantasma e estátua da fênix existem, mas o jogo mexe em estados
-  que ainda não guardamos), `KICKALL`, `SHUTDOWN`/`EXIT`/`ETATSERVER`, `MORPH`/`SIZE`, `ADDNPC`/`DELNPC`, os de
-  armadilha (`…TRIGGER`), os de mapa de luta (`…FIGHTPOS`, `…SF`), os de missão, de ofício, de guilda, de monstros
-  de sub-área e os de pacote bruto (`SEND…`).
+Loop 3 pending items:
+- **`SPAWN`** (monster group on the cell of whoever types, in the format `monstro,graumin,graumax;…`, grade drawn among those
+  that fit the range, group that is not fixed): not ported. It requires groups created at run time; today the groups of a map come from the table and each one is found by its order number (`Monsters::group(mapa, k, …)`), and
+  the presence, the encounter and the fight start from that number. A record of groups created at run time touches `monsters.rs`,
+  `combat.rs` and the presence (and the work of the dungeons).
+  It is left for its own round.
+- `STARTFIGHT` when the fight has already started: the game calls the start again and replies the same text; here nothing changes and the
+  reply is the same.
+- `ENERGIE`: the game accepts a negative sum (energy below zero). The server uses -1 as "dead"; a sum below
+  zero, or a dead target, changes nothing (pending item).
+- Of the game's catalog commands still without code: `WHO`/`WHOALL` (they need a class name and IP), `MUTE`/`JAIL`/
+  `BAN…` (account state does not exist yet), `RES` (ghost and phoenix statue exist, but the game changes states
+  that we do not store yet), `KICKALL`, `SHUTDOWN`/`EXIT`/`ETATSERVER`, `MORPH`/`SIZE`, `ADDNPC`/`DELNPC`, the trap ones
+  (`…TRIGGER`), the fight-map ones (`…FIGHTPOS`, `…SF`), the mission, crafting and guild ones, the sub-area monster ones
+  and the raw packet ones (`SEND…`).
 
-## 7. Lote 1 de moderação e consulta (18/12)
+## 7. Moderation and lookup batch 1 (18/12)
 
-Código em `session/console_admin.rs`; estado em `moderation.rs` (na `Presence`); respostas ao jogador em português em
-`retro_game::texts` (`admin_*`). Um teste por comando.
+Code in `session/console_admin.rs`; state in `moderation.rs` (in the `Presence`); replies to the player in Portuguese in
+`retro_game::texts` (`admin_*`). One test per command.
 
-| Comando | Efeito |
+| Command | Effect |
 |---|---|
-| `WHO`, `WHOALL`, `WHOFIGHT` | lista (30 primeiros, todos, só os em luta): nome, número, classe, sexo, nível, mapa e "Luta"; `WHO` conta os que passam do limite; sem ninguém em luta o texto diz isso |
-| `WHOIS <nome>` | os personagens da conta do alvo, com o grupo e "banido" (o jogo agrupa por IP; aqui não há IP) |
-| `MAPINFO` | jogadores e NPCs do mapa de quem digita |
-| `ETATSERVER <n>` | guarda o estado do servidor (1 sem número) |
-| `SHOWITEM`, `SHOWBANK <nome>` | objetos (número, modelo, quantidade) e kamas do personagem ou do banco da conta |
-| `JAIL <nome>`, `UNJAIL <nome>` | prisão: mapa 666, uma de quatro células sorteada; grupo de administração não se prende; alvo em luta ou fora de linha: erro; `UNJAIL` leva ao ponto de salvamento só quem está no mapa da prisão |
-| `BAN <nome> [dias]`, `BANACCOUNT <conta>`, `BANBYID <n>`, `UNBAN <nome>` | banem ou liberam a conta (sem dias, para sempre); quem está em linha recebe a expulsão (em luta, só o aviso `Im1201`); uma conta banida não escolhe mais personagem. Só memória: a recusa no login e a gravação são da S1 |
-| `KICKALL` | expulsa (`M04`) todos os que não têm grupo |
-| `RES [nome]` | morto por energia volta com 1000; os outros ficam com a vida cheia; em luta: erro |
-| `SHUTDOWN <1\|0> [min]`, `EXIT` | agenda (30 min sem número) ou cancela o reinício; com 15 min ou menos bloqueia as lutas; avisa todos (`Im115`); ao fim da contagem, ou com `EXIT`, o relógio do servidor grava e sai (`net::restart_tick`). O jogo, ao cancelar, deixa as lutas bloqueadas; aqui elas se liberam |
-| `FREEZE`, `NOAGRO`, `BLOCKFIGHT`, `BLOCKMAP`, `BLOCKTRADE`, `SETMAX`, `WALKFAST`, `MPTOTP` | guardam o marcador ou o bloqueio e respondem; **o jogo ainda não os lê** (andar, agressão, luta, mapa, troca e limite de jogadores) |
-| `SPELLPOINT`, `CAPITAL <n> [nome]` | somam (ou tiram, até zero) pontos; o alvo recebe a ficha |
-| `DELINVENTORY <nome>` | apaga todos os objetos (`OR` de cada um e a ficha) |
-| `SEND`, `SENDTO`, `SENDTOMAP` | pacote bruto para si, para um jogador, para o mapa |
-| `SHOWRIGHTGROUPE <grupo> [parte]` | comandos do catálogo que o grupo tem |
-| `JOBLEFT` | solta a oficina que espera |
+| `WHO`, `WHOALL`, `WHOFIGHT` | list (first 30, all, only those in a fight): name, number, class, sex, level, map and "Luta"; `WHO` counts those above the limit; with nobody in a fight the text says so |
+| `WHOIS <nome>` | the characters of the target's account, with the group and "banido" (the game groups by IP; there is no IP here) |
+| `MAPINFO` | players and NPCs of the map of whoever types |
+| `ETATSERVER <n>` | stores the server state (1 without a number) |
+| `SHOWITEM`, `SHOWBANK <nome>` | objects (number, model, quantity) and kamas of the character or of the account's bank |
+| `JAIL <nome>`, `UNJAIL <nome>` | prison: map 666, one of four cells drawn at random; an administration group cannot be jailed; target in a fight or offline: error; `UNJAIL` takes to the save point only those who are on the prison map |
+| `BAN <nome> [dias]`, `BANACCOUNT <conta>`, `BANBYID <n>`, `UNBAN <nome>` | ban or free the account (without days, forever); whoever is online receives the kick (in a fight, only the `Im1201` notice); a banned account no longer chooses a character. Memory only: the refusal at login and the saving belong to S1 |
+| `KICKALL` | kicks (`M04`) everyone who has no group |
+| `RES [nome]` | dead from energy comes back with 1000; the others get full life; in a fight: error |
+| `SHUTDOWN <1\|0> [min]`, `EXIT` | schedules (30 min without a number) or cancels the restart; at 15 min or less it blocks fights; warns everyone (`Im115`); at the end of the countdown, or with `EXIT`, the server clock saves and exits (`net::restart_tick`). The game, when cancelling, leaves the fights blocked; here they are released |
+| `FREEZE`, `NOAGRO`, `BLOCKFIGHT`, `BLOCKMAP`, `BLOCKTRADE`, `SETMAX`, `WALKFAST`, `MPTOTP` | store the marker or the block and reply; **the game does not read them yet** (walking, aggression, fight, map, trade and the player limit) |
+| `SPELLPOINT`, `CAPITAL <n> [nome]` | add (or remove, down to zero) points; the target receives the sheet |
+| `DELINVENTORY <nome>` | deletes all objects (`OR` for each one and the sheet) |
+| `SEND`, `SENDTO`, `SENDTOMAP` | raw packet to oneself, to a player, to the map |
+| `SHOWRIGHTGROUPE <grupo> [parte]` | catalog commands that the group has |
+| `JOBLEFT` | releases the workshop that is waiting |
 
-Pendências: comandos de IP (`BANIP`, `BANBYIP`, `UNBANIP`, `MUTEIP`, `UNMUTEIP`; o servidor de jogo não guarda o IP), `KICKFIGHT`,
-`RENAMEPERSO` (o nome é a chave dos objetos), `SPAWN` (§6), `XPJOB`, `LJOB` e os demais do lote 2.
+Pending items: IP commands (`BANIP`, `BANBYIP`, `UNBANIP`, `MUTEIP`, `UNMUTEIP`; the game server does not store the IP), `KICKFIGHT`,
+`RENAMEPERSO` (the name is the key of the objects), `SPAWN` (§6), `XPJOB`, `LJOB` and the rest of batch 2.
 
-## 8. Lote 2 de administração (18/12)
+## 8. Administration batch 2 (18/12)
 
-Código em `session/console_lot2.rs`; respostas em português em `retro_game::texts` (`admin_*`). Um teste por comando.
+Code in `session/console_lot2.rs`; replies in Portuguese in `retro_game::texts` (`admin_*`). One test per command.
 
-| Comando | Efeito |
+| Command | Effect |
 |---|---|
-| `SHOWPOINTS [nome]` | "<nome> possui N ponto(s) de loja"; N são os pontos da conta do personagem no armazém (0 sem armazém ou sem a conta, T305) |
-| `SHOWSTORE <nome>` | os objetos da banca do personagem (número, modelo, quantidade), entre duas linhas de `=` |
-| `ONLINE [nome]` | grava e manda o jogador embora (`M04`) para ele entrar de novo com o estado lido; sobre si mesmo só grava e responde |
-| `XPJOB <ofício> <xp> [nome]` | soma experiência a um ofício que o alvo conhece; valor que não é número, ofício -1 ou experiência negativa: "valores inválidos"; ofício que o alvo não tem: erro; o alvo recebe `JX` (e `JN` se subiu de nível) |
-| `LJOB <ofício> [nome]` | o alvo aprende o ofício no nível 1 (`JS`, `JX`, `JO`); número que não é ofício: "valor inválido" |
-| `DELJOB <ofício> [nome]` | o alvo esquece o ofício; número menor que 1 ou ofício que o alvo não tem: nada; nome que não está em linha: erro |
-| `RENAMEGUILDE <antigo> <novo>` | renomeia a guilda (sem distinguir maiúsculas no antigo); guilda que não existe ou nome já usado: erro; grava as guildas |
-| `RENAMEPERSO <antigo> <novo>` | renomeia o personagem (qualquer um da lista, não só os em linha); os objetos e a banca vão junto; nome já usado: erro; o jogo não confere as letras do nome novo, nem aqui |
-| `LISTEXTRA` | "não existe nenhum monstro extra" (o servidor não tem monstros extras) |
-| `LISTTYPE <tipo>` | os números dos modelos de objeto daquele tipo, em ordem |
-| `ITEMSET <panóplia> [MAX]` | um objeto de cada peça da panóplia na bolsa de quem digita; panóplia 0 ou desconhecida: erro |
-| `RESET [nome]`, `RESETALL` | zera os pontos comprados (base e vitalidade) e devolve ao capital 5 pontos por nível depois do primeiro; `RESETALL` vale para todos os personagens do servidor |
-| `LOG` | liga e desliga o registro do console (só o marcador) |
+| `SHOWPOINTS [nome]` | "<nome> possui N ponto(s) de loja"; N is the points of the character's account in the warehouse (0 without a warehouse or without the account, T305) |
+| `SHOWSTORE <nome>` | the objects of the character's stall (number, model, quantity), between two lines of `=` |
+| `ONLINE [nome]` | saves and kicks the player (`M04`) so they enter again with the state read back; on oneself it only saves and replies |
+| `XPJOB <ofício> <xp> [nome]` | adds experience to a craft the target knows; value that is not a number, craft -1 or negative experience: "valores inválidos"; craft the target does not have: error; the target receives `JX` (and `JN` if it levelled up) |
+| `LJOB <ofício> [nome]` | the target learns the craft at level 1 (`JS`, `JX`, `JO`); number that is not a craft: "valor inválido" |
+| `DELJOB <ofício> [nome]` | the target forgets the craft; number below 1 or a craft the target does not have: nothing; name not online: error |
+| `RENAMEGUILDE <antigo> <novo>` | renames the guild (case-insensitive on the old name); guild that does not exist or name already used: error; saves the guilds |
+| `RENAMEPERSO <antigo> <novo>` | renames the character (any one on the list, not only those online); the objects and the stall go along; name already used: error; the game does not check the letters of the new name, nor does this one |
+| `LISTEXTRA` | "não existe nenhum monstro extra" (the server has no extra monsters) |
+| `LISTTYPE <tipo>` | the numbers of the object models of that type, in order |
+| `ITEMSET <panóplia> [MAX]` | one object of each piece of the set in the bag of whoever types; set 0 or unknown: error |
+| `RESET [nome]`, `RESETALL` | zeroes the bought points (base and vitality) and returns 5 points per level after the first to capital; `RESETALL` applies to all characters on the server |
+| `LOG` | turns the console log on and off (just the marker) |
 
-### Banimento gravado
+### Recorded ban
 
-O banimento (`BAN`, `BANACCOUNT`, `BANBYID`, `UNBAN`) agora vai ao banco (`store`, tabela `bans`: conta e segundo em
-que acaba, ou sem fim), em cada mudança, e o servidor o relê ao ligar. A recusa ao escolher personagem (`AS`) já
-existia (§7) e passa a valer depois de um reinício.
+The ban (`BAN`, `BANACCOUNT`, `BANBYID`, `UNBAN`) now goes to the database (`store`, table `bans`: account and the second
+when it ends, or without an end), on each change, and the server reads it again on startup. The refusal when choosing a character (`AS`)
+already existed (§7) and now holds after a restart.
 
-Pendências do lote 2:
-- `SPAWN` (§6), os de IP (`BANIP`, `BANBYIP`, `UNBANIP`, `MUTEIP`, `UNMUTEIP`: o servidor de jogo não guarda o IP).
-- `KICKFIGHT`, `ENDFIGHT`, `ENDFIGHTNULL`, `ENDFIGHTALL`, `CLEANFIGHT`: mexem no motor de luta, que outra frente está
-  tocando.
-- `MORPH`, `SIZE`, `DEMORPHALL`, `FULLMORPH`, `UNFULLMORPH` (o personagem não tem aparência trocável), `TITRE`, `INV`,
+Pending items of batch 2:
+- `SPAWN` (§6), the IP ones (`BANIP`, `BANBYIP`, `UNBANIP`, `MUTEIP`, `UNMUTEIP`: the game server does not store the IP).
+- `KICKFIGHT`, `ENDFIGHT`, `ENDFIGHTNULL`, `ENDFIGHTALL`, `CLEANFIGHT`: they touch the fight engine, which another front is
+  touching.
+- `MORPH`, `SIZE`, `DEMORPHALL`, `FULLMORPH`, `UNFULLMORPH` (the character has no changeable appearance), `TITRE`, `INV`,
   `EMOTE`, `LSPELL`, `UNLSPELL`, `GETCASES`, `RETURNTP`, `SAVETHAT`, `APPLYTHAT`.
-- Armadilhas (`ADDTRIGGER`...), mapa (`ERASEMAP`, `RMOBS`, `MOVEMOB`, `ADDNPC`, `DELNPC`...), monstros de sub-área,
-  `SF`, `FIGHTPOS`, guilda criada por comando, presentes, `RELOAD`, `UTILITY`.
-- `RENAMEPERSO`: quem está em linha vê o nome antigo até entrar de novo; o nome é chave dos objetos e da banca (feito)
-  e de nada mais que o servidor guarde por nome (a conferir quando o nome deixar de ser chave).
+- Traps (`ADDTRIGGER`...), map (`ERASEMAP`, `RMOBS`, `MOVEMOB`, `ADDNPC`, `DELNPC`...), sub-area monsters,
+  `SF`, `FIGHTPOS`, guild created by command, gifts, `RELOAD`, `UTILITY`.
+- `RENAMEPERSO`: whoever is online sees the old name until they enter again; the name is the key of the objects and of the stall (done)
+  and of nothing else the server stores by name (to check when the name stops being a key).
 
-## 9. Lote 2 de comandos de jogador (18/12)
+## 9. Batch 2 of player commands (18/12)
 
-| Comando | Efeito |
+| Command | Effect |
 |---|---|
-| `.all <texto>` | uma linha no canal geral (`Im116`, com a hora, "Geral" e o nome), para todos em linha que não desligaram o canal, quem fala incluído; `;` vira `:` e `~`, `<` e `>` somem; quem não tem grupo espera 10 s entre duas linhas ("espere mais N segundo(s)"); preso (mapa 666) não fala; o canal desligado responde "seu canal geral está desativado". Sem o envio a outros servidores (o servidor é um só) |
-| `.noall` | liga e desliga o canal geral só para quem digitou |
-| `.walkfast` | liga e desliga a marcha instantânea (o mesmo marcador do console, sem checar grupo; o jogo ainda não o lê) |
-| `.vip` | mostra o texto do bônus VIP |
-| `.banque` | abre o banco da conta de qualquer lugar (o jogo exige assinatura; aqui toda conta tem); sem efeito em luta, preso, ou com banco, loja ou oficina abertos |
-| `.transfert [bank]` | com o banco aberto, passa para o banco todo objeto solto da bolsa (fora os modelos 491, 493 a 496); `bank` traz de volta só os objetos sem efeitos; responde "N objeto(s) transferido(s)" e mostra o banco de novo; sem o banco aberto: aviso |
-| `.master`, `.pass`, `.interval` | só as recusas do jogo: sem grupo ("você não está em nenhum grupo"), sem ser o líder, sem mestre; o modo mestre (seguidores, passar a vez, intervalo) não existe, então o grupo nunca tem mestre |
+| `.all <texto>` | one line in the general channel (`Im116`, with the time, "Geral" and the name), for everyone online who has not turned off the channel, the speaker included; `;` becomes `:` and `~`, `<` and `>` disappear; whoever has no group waits 10 s between two lines ("espere mais N segundo(s)"); jailed (map 666) does not speak; the channel turned off replies "seu canal geral está desativado". No sending to other servers (the server is only one) |
+| `.noall` | turns the general channel on and off only for whoever typed |
+| `.walkfast` | turns instant walking on and off (the same marker as the console, without checking the group; the game does not read it yet) |
+| `.vip` | shows the VIP bonus text |
+| `.banque` | opens the account's bank from anywhere (the game requires a subscription; here every account has one); no effect in a fight, jailed, or with bank, shop or workshop open |
+| `.transfert [bank]` | with the bank open, moves to the bank every loose object from the bag (except models 491, 493 to 496); `bank` brings back only the objects without effects; replies "N objeto(s) transferido(s)" and shows the bank again; without the bank open: notice |
+| `.master`, `.pass`, `.interval` | only the game's refusals: no group ("você não está em nenhum grupo"), not the leader, no master; the master mode (followers, passing the turn, interval) does not exist, so the group never has a master |
 
-Pendências: `.groupe` (grupo com os outros personagens da mesma conexão), `.event`, `.auction`; o modo mestre inteiro;
-`.transfert` sem a exclusão dos tipos de objeto do jogo (poção, documento, missão e outros) e sem a variante do mestre
-(recolher os objetos dos seguidores); `.banque` sem a assinatura.
+Pending items: `.groupe` (group with the other characters of the same connection), `.event`, `.auction`; the whole master mode;
+`.transfert` without excluding the game's object types (potion, document, mission and others) and without the master variant
+(collecting the followers' objects); `.banque` without the subscription.
 
-`LISTMAP` (T283): lista os mapas que estão na mesma posição do mundo que o mapa de quem digita, `número | ` para cada um, pela tabela de
-posição do importador (spec 46 §31); sem posição para o mapa, uma linha avisando.
+`LISTMAP` (T283): lists the maps that are in the same world position as the map of whoever types, `número | ` for each one, by the
+world position table of the importer (spec 46 §31); without a position for the map, a line warns.
 
-## 10. Lote 3 de administração e o grupo (18/12, T292)
+## 10. Batch 3 of administration and the group (18/12, T292)
 
-Código: `session/console_lot3.rs` (comandos), `edits.rs` (ajustes dos comandos, só na memória: o servidor ao reiniciar volta
-às tabelas), `parties.rs` e `session/party.rs` (grupo). Textos em `retro_game::texts` (bloco "Console, lote 3").
+Code: `session/console_lot3.rs` (commands), `edits.rs` (adjustments to the commands, memory only: the server goes back to the tables on restart),
+`parties.rs` and `session/party.rs` (group). Texts in `retro_game::texts` (block "Console, lote 3").
 
-**Pacotes do grupo (S12b).** `PF+<id>` / `PF-<id>`: seguir (bússola `IC` na célula do seguido, resposta `PF+<id>`; o seguido
-recebe `Info` 052 com o nome de quem o segue); `PF-` desfaz (bússola apagada, `PF-`, o seguido recebe `Info` 053). `PG+<id>` /
-`PG-<id>`: o mesmo para todo o grupo (`Info` 0178). `PW`: lista `x;y;mapa;2;id;nome` de cada membro. Sair do grupo desfaz o
-seguir. A ficha ao vivo `PM~` vai a todo o grupo quando a vida, o nível ou a posição do membro mudam (comando `LIFE`, ficha
-refeita, fim de luta).
+**Group packets (S12b).** `PF+<id>` / `PF-<id>`: follow (compass `IC` on the followed one's cell, reply `PF+<id>`; the followed one
+receives `Info` 052 with the name of whoever follows them); `PF-` undoes it (compass erased, `PF-`, the followed one receives `Info` 053). `PG+<id>` /
+`PG-<id>`: the same for the whole group (`Info` 0178). `PW`: lists `x;y;mapa;2;id;nome` of each member. Leaving the group undoes
+following. The live sheet `PM~` goes to the whole group when the member's life, level or position change (`LIFE` command, sheet
+redone, end of fight).
 
-**Endereço (IP).** Cada conexão guarda o endereço do par (`Presence::set_ip`). O servidor recusa conexão de endereço banido
-(tabela de bans, linha `ip:<endereço>`).
+**Address (IP).** Each connection stores the peer's address (`Presence::set_ip`). The server refuses connection from a banned address
+(ban table, line `ip:<endereço>`).
 
-| Comando | Efeito |
+| Command | Effect |
 |---|---|
-| `KICKFIGHT <nome>` | tira o personagem da luta (os outros veem a saída; ele volta ao mapa); luta sem um dos lados termina |
-| `ENDFIGHT <0\|1\|2> [nome]` | encerra a luta do personagem (ou de quem digita): 0 sem vencedor, 1 time vermelho vence, 2 time azul |
-| `ENDFIGHTNULL [nome]` | o mesmo com tipo 0 |
-| `ENDFIGHTALL` | encerra as lutas ainda não começadas (time vermelho vence) |
-| `CLEANFIGHT` | desfaz as lutas do mapa de quem digita, sem vencedor |
-| `SPAWN <monstro,min,max;...>` | grupo de monstros na célula de quem digita (grau entre min e max) |
-| `RMOBS` | apaga os grupos postos à mão e traz de volta os que sumiram do mapa |
-| `MOVEMOB` | um grupo do mapa dá um passo para uma célula livre ao lado |
-| `ADDMOBSUBAREA <grupo>` / `GSMOBSUBAREA <4 números>` | põe o grupo nos mapas da sub-área do mapa / guarda os limites da sub-área (só guarda) |
-| `FINDEXTRAMONSTER` | lista os mapas dos monstros extras |
-| `MORPH <figura> [nome]` | troca a figura (-1 devolve a própria); `FULLMORPH <figura>` o faz em quem digita; `UNFULLMORPH [nome]` e `DEMORPHALL` devolvem |
-| `SIZE <percentual> [nome]`, `INV` | tamanho; `INV` liga e desliga o tamanho 0 (invisível) |
-| `TITRE <título> [nome]` | título mostrado ao lado da classe |
-| `EMOTE <n> [nome]` | dá o emoticon n (a lista é enviada de novo) |
-| `LSPELL <feitiço> [nome]` | o personagem aprende o feitiço no nível 1 |
-| `PETSRES <objeto>` | ressuscita o mascote do objeto (vida 1) |
-| `SHOWMOUNT <nome>` | lista o que a montaria carrega (aqui a montaria não carrega objetos: só o cabeçalho; a referência lista os objetos do inventário da montaria, que não existe aqui, T305) |
-| `ERASEMAP`, `ERASEALLMAP` | apagam os objetos do chão do mapa / de todos os mapas |
-| `ADDTRIGGER <mapa>,<célula>`, `DELTRIGGER <célula>` | gatilho de passo que leva a outro lugar / apaga os gatilhos da célula |
-| `SAVETHAT` (`STRIGGER`), `APPLYTHAT`, `APTRIGGER` | guarda o lugar; gatilho daqui para o lugar guardado; do lugar guardado para cá |
-| `RETURNTP` | devolve quem foi levado por mensagem privada (`MPTOTP`) ao lugar de onde saiu |
-| `ADDNPC <modelo>`, `DELNPC <número>` | põe um NPC (cópia do modelo da tabela) na célula de quem digita / tira o NPC do mapa |
-| `ADDNPCITEM <npc> <objeto>`, `DELNPCITEM <npc> <objeto>` | põe e tira um objeto da loja do NPC (preço da tabela de objetos) |
-| `SHOWFIGHTPOS`, `ADDFIGHTPOS <time> [célula]`, `DELFIGHTPOS <time> [célula]`, `DELALLFIGHTPOS` | células de posicionamento do mapa (valem na luta seguinte) |
-| `ADDSF`, `RSF`, `MSF <de> <para>`, `SF <n>`, `ISSF <n>`, `SHOWSF`, `HAVESF` | esquemas de posicionamento: criar do mapa, apagar o do mapa, trocar um por outro, dar ao mapa, ver se cabe, listar, ver o do mapa |
-| `DALLSFBUG`, `APPLYALEASF` | tira as células ruins dos mapas com monstros / dá esquema que cabe aos mapas sem células |
-| `GETCASES` (`B1`), `A1`, `C1` | captura as células por onde quem digita anda (liga e desliga); célula das montarias do cercado; células de objeto do cercado |
-| `FLOOD <nome> <n>` | só confere as palavras e recusa (o servidor nunca abre páginas no computador do jogador); a referência não tem esse comando, então não há comportamento a portar (T305) |
-| `MUTEIP <nome> <min>`, `UNMUTEIP <nome>` | silencia / libera todas as contas que jogam do endereço do personagem |
-| `BANIP <nome>`, `BANBYIP <ip>`, `UNBANIP <nome ou ip>` | bane o endereço (e as contas em linha dele) / bane o endereço dado / retira o ban |
+| `KICKFIGHT <nome>` | removes the character from the fight (the others see the exit; it returns to the map); a fight without one of the sides ends |
+| `ENDFIGHT <0\|1\|2> [nome]` | ends the fight of the character (or of whoever types): 0 no winner, 1 red team wins, 2 blue team |
+| `ENDFIGHTNULL [nome]` | the same with type 0 |
+| `ENDFIGHTALL` | ends the fights not yet started (red team wins) |
+| `CLEANFIGHT` | undoes the fights on the map of whoever types, without a winner |
+| `SPAWN <monstro,min,max;...>` | monster group on the cell of whoever types (grade between min and max) |
+| `RMOBS` | erases the groups placed by hand and brings back those that vanished from the map |
+| `MOVEMOB` | a group on the map takes a step to a free adjacent cell |
+| `ADDMOBSUBAREA <grupo>` / `GSMOBSUBAREA <4 números>` | puts the group on the maps of the map's sub-area / stores the sub-area limits (only stores) |
+| `FINDEXTRAMONSTER` | lists the maps of the extra monsters |
+| `MORPH <figura> [nome]` | changes the figure (-1 returns the own one); `FULLMORPH <figura>` does it on whoever types; `UNFULLMORPH [nome]` and `DEMORPHALL` return it |
+| `SIZE <percentual> [nome]`, `INV` | size; `INV` turns size 0 (invisible) on and off |
+| `TITRE <título> [nome]` | title shown next to the class |
+| `EMOTE <n> [nome]` | gives emoticon n (the list is sent again) |
+| `LSPELL <feitiço> [nome]` | the character learns the spell at level 1 |
+| `PETSRES <objeto>` | revives the object's pet (life 1) |
+| `SHOWMOUNT <nome>` | lists what the mount carries (here the mount carries no objects: only the header; the reference lists the objects of the mount's inventory, which does not exist here, T305) |
+| `ERASEMAP`, `ERASEALLMAP` | erase the objects on the map's floor / on all maps |
+| `ADDTRIGGER <mapa>,<célula>`, `DELTRIGGER <célula>` | step trigger that leads elsewhere / erases the cell's triggers |
+| `SAVETHAT` (`STRIGGER`), `APPLYTHAT`, `APTRIGGER` | saves the place; trigger from here to the saved place; from the saved place to here |
+| `RETURNTP` | returns whoever was taken by private message (`MPTOTP`) to the place they left from |
+| `ADDNPC <modelo>`, `DELNPC <número>` | places an NPC (copy of the table's model) on the cell of whoever types / removes the NPC from the map |
+| `ADDNPCITEM <npc> <objeto>`, `DELNPCITEM <npc> <objeto>` | adds and removes an object from the NPC's shop (price from the object table) |
+| `SHOWFIGHTPOS`, `ADDFIGHTPOS <time> [célula]`, `DELFIGHTPOS <time> [célula]`, `DELALLFIGHTPOS` | placement cells of the map (valid in the next fight) |
+| `ADDSF`, `RSF`, `MSF <de> <para>`, `SF <n>`, `ISSF <n>`, `SHOWSF`, `HAVESF` | placement schemes: create from the map, erase the map's one, swap one for another, give to the map, see if it fits, list, see the map's one |
+| `DALLSFBUG`, `APPLYALEASF` | removes the bad cells from maps with monsters / gives a scheme that fits to maps without cells |
+| `GETCASES` (`B1`), `A1`, `C1` | captures the cells that whoever types walks over (on and off); cell of the mounts' pen; object cells of the pen |
+| `FLOOD <nome> <n>` | only checks the words and refuses (the server never opens pages on the player's computer); the reference has no such command, so there is no behavior to port (T305) |
+| `MUTEIP <nome> <min>`, `UNMUTEIP <nome>` | silences / frees all the accounts that play from the character's address |
+| `BANIP <nome>`, `BANBYIP <ip>`, `UNBANIP <nome ou ip>` | bans the address (and the accounts online from it) / bans the given address / removes the ban |
 
-`MPTOTP`: uma mensagem privada para quem o ligou leva essa pessoa ao lugar do remetente (fora de luta); o lugar de origem
-fica guardado para o `RETURNTP`. Os ajustes de posicionamento, NPC, loja, grupos postos e gatilhos valem enquanto o servidor
-roda.
+`MPTOTP`: a private message to whoever pulled them in brings that person to the sender's place (outside a fight); the origin place
+stays stored for `RETURNTP`. The placement, NPC, shop, placed groups and trigger adjustments last while the server
+runs.
 
-Pendências do lote 3: resolvidas no lote 4 (§11), menos `GSMOBSUBAREA` e `ADDMOBSUBAREA`, que só guardam os números (o
-sorteio de grupos não os lê), e as células de cercado de `A1` e `C1`, que ainda não entram no cercado real.
+Pending items of batch 3: solved in batch 4 (§11), except `GSMOBSUBAREA` and `ADDMOBSUBAREA`, which only store the numbers (the
+group draw does not read them), and the pen cells of `A1` and `C1`, which do not yet enter the real pen.
 
-## 11. Lote 4 (T296, 18/12/2026): os últimos comandos e os efeitos reais
+## 11. Batch 4 (T296, 18/12/2026): the last commands and the real effects
 
-Com este lote o catálogo fecha em 158 de 158 comandos (módulo `session/console_lot4.rs`; um teste por comando).
+With this batch the catalog closes at 158 of 158 commands (module `session/console_lot4.rs`; one test per command).
 
-Administrador:
+Administrator:
 
-| Comando | O que faz |
+| Command | What it does |
 |---|---|
-| `GETAREA` | mostra a sub-área do mapa de quem digita, a área (tabela de subáreas) e a superárea (posições do arquivo de língua); o que o dado não traz fica em -1 (T305) |
-| `ITEMTYPE <tipos>` | lista os modelos de equipamento dos tipos dados, nível de 2 a 50, sem os tipos 23 e 18 |
-| `LINEM <monstro>,<nível>` | monta a linha de grupo `\|monstro,nível\|` |
+| `GETAREA` | shows the map sub-area of whoever types, the area (sub-area table) and the super-area (positions from the language file); what the data does not bring stays at -1 (T305) |
+| `ITEMTYPE <tipos>` | lists the equipment models of the given types, level 2 to 50, without types 23 and 18 |
+| `LINEM <monstro>,<nível>` | builds the group line `\|monstro,nível\|` |
 
-Jogador:
+Player:
 
-| Comando | O que faz |
+| Command | What it does |
 |---|---|
-| `.groupe` | junta num grupo os personagens em jogo do mesmo endereço de quem digita (`Parties::join`, sem convite) |
-| `.event` | entra no evento aberto (`Events`: aberto, cheio, mesma rede, já começou); o evento em si não tem jogos ainda (a referência tem dois e lê a tabela de um banco que o pacote não traz; fica marcado, T305) |
-| `.auction [mostrar\|preço]` | fila de venda do leiloeiro: até 3 por vendedor, preço de 10 a 1.000.000; a troca com o leiloeiro não está feita, o "aberto" é marcado por código |
-| `.master [nome]` | liga e desliga o modo mestre, ou passa a chefia a outro do grupo; avisa o grupo |
-| `.pass` | liga e desliga, para o seguidor, a opção de passar a vez |
-| `.interval <s>` | intervalo do seguidor, de 1 a 29 segundos (outros valores são recusados) |
+| `.groupe` | puts into a group the characters in play at the same address as whoever types (`Parties::join`, without an invitation) |
+| `.event` | enters the open event (`Events`: open, full, same network, already started); the event itself has no games yet (the reference has two and reads the table of a database that the package does not bring; marked, T305) |
+| `.auction [mostrar\|preço]` | the auctioneer's sale queue: up to 3 per seller, price from 10 to 1.000.000; the exchange with the auctioneer is not done, the "aberto" state is marked by code |
+| `.master [nome]` | turns master mode on and off, or passes the leadership to another group member; notifies the group |
+| `.pass` | turns on and off, for the follower, the option to pass the turn |
+| `.interval <s>` | the follower's interval, from 1 to 29 seconds (other values are refused) |
 
-Modo mestre: quem tem o modo ligado leva os seguidores do grupo ao mesmo mapa e célula a cada troca de mapa
-(`Order::Teleport`). Quando o mestre entra numa luta que já existe (`GA903`), cada seguidor que está no mesmo mapa e fora de luta recebe `Order::JoinFight` e entra na mesma luta depois dos segundos do seu `.interval` (T305). A saída do grupo, ou a mudança de chefe, apaga o mestre e as opções de quem sai. Substituto: `.pass` só guarda a opção.
+Master mode: whoever has the mode on takes the group's followers to the same map and cell on each map change
+(`Order::Teleport`). When the master enters a fight that already exists (`GA903`), each follower on the same map and outside a fight receives `Order::JoinFight` and enters the same fight after the seconds of its `.interval` (T305). Leaving the group, or changing the leader, erases the master and the options of whoever leaves. Substitute: `.pass` only stores the option.
 
-Efeitos reais (antes só guardavam o sinal), cada um com um teste:
+Real effects (before, they only stored the signal), each with a test:
 
-| Sinal | Efeito |
+| Signal | Effect |
 |---|---|
-| `FREEZE` | o personagem não anda fora de luta |
-| `NOAGRO` | o caminho não para em grupo de monstro que agride |
-| `BLOCKFIGHT` | sem encontro de monstros, sem entrar em luta, sem duelo (calado) |
-| `BLOCKMAP` | sem pegar objeto do chão |
-| `BLOCKTRADE` | sem troca, sem banco (recusa `E`) |
-| `SETMAX <n>` | a escolha de personagem é recusada quando já há n jogando, salvo quem tem grupo |
-| `WALKFAST` | o passo termina na hora (os outros ainda veem a animação) |
+| `FREEZE` | the character does not walk outside a fight |
+| `NOAGRO` | the path does not stop at an aggressive monster group |
+| `BLOCKFIGHT` | no monster encounters, no entering a fight, no duel (silent) |
+| `BLOCKMAP` | no picking up objects from the floor |
+| `BLOCKTRADE` | no trade, no bank (refuses `E`) |
+| `SETMAX <n>` | choosing a character is refused when n are already playing, except those in a group |
+| `WALKFAST` | the step ends right away (the others still see the animation) |

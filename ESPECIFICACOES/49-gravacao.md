@@ -1,289 +1,289 @@
-# 49 — Gravação do estado dos jogadores (banco embutido)
+# 49 — Saving the players' state (embedded database)
 
-Decisão do autor (27/11): o estado dos jogadores passa a viver num banco de dados embutido, escrito em Rust puro, sem
-dependência de C: o **redb**. Os dados do jogo (feitiços, monstros, mapas, receitas, zaaps do mundo… só leitura,
-produzidos pelo importador) continuam em arquivos de texto e não mudam de lugar.
+Author's decision (27/11): player state now lives in an embedded database, written in pure Rust, with no C dependency:
+**redb**. The game data (spells, monsters, maps, recipes, world zaaps… read only, produced by the importer) keep living in text files
+and do not change place.
 
-## 1. O que existe hoje
+## 1. What exists today
 
-| Estado | Onde fica hoje | Quem escreve | Quem lê |
+| State | Where it is today | Who writes it | Who reads it |
 |---|---|---|---|
-| contas do login (`conta:senha:apelido`) | texto lido no início | ninguém (só leitura) | login |
-| personagens (conta, nome, classe, sexo, nível, cores, lugar, experiência, kamas, vida, energia, ponto de salvamento) | `characters.txt`, reescrito inteiro por arquivo temporário | criar, apagar, andar, lutar, zaap, loja, banco, ofício | início do servidor |
-| ofícios do personagem (ofício, experiência) | sufixo `j…` da linha do personagem | quem salva personagens | início do servidor |
-| bolsa dos personagens | `inventarios.txt`, dono = nome do personagem | luta, loja, troca, banco, ofício, criação | início |
-| itens do banco da conta | mesmo arquivo, dono `@<conta>` | banco | início |
-| kamas do banco | `banco.txt` | banco | início |
-| zaaps conhecidos | só memória (perdidos ao desligar) | zaap | zaap |
+| login accounts (`conta:senha:apelido`) | text read at startup | nobody (read only) | login |
+| characters (account, name, class, sex, level, colors, place, experience, kamas, life, energy, save point) | `characters.txt`, rewritten whole through a temporary file | create, delete, walk, fight, zaap, shop, bank, craft | server startup |
+| character crafts (craft, experience) | `j…` suffix of the character's line | whoever saves characters | server startup |
+| character bags | `inventarios.txt`, owner = character name | fight, shop, trade, bank, craft, creation | startup |
+| account bank items | same file, owner `@<conta>` | bank | startup |
+| bank kamas | `banco.txt` | bank | startup |
+| known zaaps | memory only (lost on shutdown) | zaap | zaap |
 
-Os pontos de escrita estão em `characters.rs` (salvar lugares, criar, apagar), `inventories.rs`, `bank.rs` e nas sessões
-(`combat`, `movement`, `zaap`, `shop`, `bank`, `jobs`, `login`). Hoje uma ação grava até três arquivos em instantes
-diferentes; uma queda no meio deixa o estado pela metade.
+The write points are in `characters.rs` (saving places, creating, deleting), `inventories.rs`, `bank.rs` and in the sessions
+(`combat`, `movement`, `zaap`, `shop`, `bank`, `jobs`, `login`). Today one action writes up to three files at different moments;
+a crash in the middle leaves the state half-done.
 
-## 2. Arquivo único e transação única
+## 2. Single file and single transaction
 
-- Um arquivo (`--store FILE`, por padrão ao lado do arquivo de personagens, `estado.redb`) guarda todas as tabelas.
-- **Cada ação do jogador vira exatamente uma transação de escrita.** Ou todas as tabelas mudam, ou nenhuma. Não há
-  estado salvo pela metade, e a queda do processo entre duas gravações deixa o último estado confirmado.
-- O servidor continua guardando o estado vivo em memória (como antes); a transação grava a fotografia dele. A
-  leitura do banco acontece no início do servidor.
-- Sem arquivo (testes de unidade, personagens dados como texto) nada é gravado, como hoje.
+- One file (`--store FILE`, by default next to the characters file, `estado.redb`) stores all the tables.
+- **Each player action becomes exactly one write transaction.** Either all tables change, or none. There is no
+  half-saved state, and a process crash between two writes leaves the last confirmed state.
+- The server keeps the live state in memory (as before); the transaction writes a snapshot of it. The
+  database is read at server startup.
+- Without a file (unit tests, characters given as text), nothing is written, as today.
 
-## 3. Tabelas
+## 3. Tables
 
-Chaves e valores do redb. Os valores são bytes no formato da seção 4.
+redb keys and values. The values are bytes in the format of section 4.
 
-| Tabela | Chave | Valor |
+| Table | Key | Value |
 |---|---|---|
-| `meta` | texto | bytes (`formato` = versão do esquema, 1) |
-| `account` | nome da conta | senha, apelido |
-| `character` | número do personagem (u64, da ordem de criação; o servidor continua a numerar de 1 e a puxar os números ao apagar, como antes) | conta, nome, classe, sexo, nível, três cores, lugar (opcional), experiência (opcional), kamas, vida (opcional), energia, ponto de salvamento (opcional) |
-| `jobs` | número do personagem | lista de (ofício, experiência), na ordem em que o personagem os aprendeu |
-| `item` | ordem na lista (u64, de 0; guarda a ordem das bolsas) | dono, número do objeto, modelo, quantidade, posição (opcional), efeitos. O dono é o nome do personagem, ou `@<conta>` para o banco da conta |
-| `bank` | conta | kamas do banco (i64, sempre positivo; sem linha = zero) |
-| `zaaps` | número do personagem | lista de mapas dos zaaps conhecidos, na ordem em que foram aprendidos |
-| `friends` | conta | lista de contas amigas, na ordem em que entraram (spec 23 §4; sem linha = lista vazia) |
-| `enemies` | conta | lista de contas inimigas, no mesmo formato (spec 23 §4) |
+| `meta` | text | bytes (`formato` = schema version, 1) |
+| `account` | account name | password, nickname |
+| `character` | character number (u64, from creation order; the server keeps numbering from 1 and pulling numbers on deletion, as before) | account, name, class, sex, level, three colors, place (optional), experience (optional), kamas, life (optional), energy, save point (optional) |
+| `jobs` | character number | list of (craft, experience), in the order the character learned them |
+| `item` | order in the list (u64, from 0; keeps the order of the bags) | owner, object number, model, quantity, position (optional), effects. The owner is the character's name, or `@<conta>` for the account's bank |
+| `bank` | account | bank kamas (i64, always positive; no line = zero) |
+| `zaaps` | character number | list of maps of the known zaaps, in the order they were learned |
+| `friends` | account | list of friend accounts, in the order they were added (spec 23 §4; no line = empty list) |
+| `enemies` | account | list of enemy accounts, same format (spec 23 §4) |
 
-O número do personagem segue o comportamento atual (a posição na lista): apagar um personagem renumera os seguintes, e a
-gravação do mesmo ato reescreve `character`, `jobs`, `zaaps` já renumerados. Os itens ficam sob o **nome**, que não muda.
+The character number follows the current behavior (its position in the list): deleting a character renumbers the following ones, and the
+save of the same act rewrites `character`, `jobs`, `zaaps` already renumbered. The items stay under the **name**, which does not change.
 
-## 4. Formato dos valores (versionado)
+## 4. Value format (versioned)
 
-Sem biblioteca de serialização: um escritor e um leitor de poucas linhas, em `crates/store/src/codec.rs`.
+No serialization library: a writer and a reader of a few lines, in `crates/store/src/codec.rs`.
 
-- Primeiro byte: **versão do registro** (hoje 1). Um leitor recusa uma versão que não conhece, com mensagem clara.
-  Um campo novo vira versão 2; o leitor da versão 2 ainda lê a 1.
-- Inteiros sem sinal e com sinal: little-endian de largura fixa (u8, u16, u32, u64, i32, i64).
-- Texto: u32 com o tamanho em bytes, depois UTF-8.
-- Opcional: um byte 0 (ausente) ou 1 (presente) seguido do valor.
-- Lista: u32 com a quantidade, depois os elementos.
-- Bytes que sobram depois do último campo são erro (registro corrompido).
+- First byte: **record version** (today 1). A reader refuses a version it does not know, with a clear message.
+  A new field becomes version 2; the version 2 reader still reads 1.
+- Unsigned and signed integers: fixed-width little-endian (u8, u16, u32, u64, i32, i64).
+- Text: u32 with the size in bytes, then UTF-8.
+- Optional: a byte 0 (absent) or 1 (present) followed by the value.
+- List: u32 with the quantity, then the elements.
+- Bytes left over after the last field are an error (corrupted record).
 
-Registros: `account` = senha, apelido. `character` = conta, nome, classe u16, sexo u8, nível u32, cores 3×i32, lugar
-opt(u32 mapa, i32 casa), experiência opt(u64), kamas u64, vida opt(i64), energia i64, ponto de salvamento opt(u32, i32).
-A versão 4 do registro do personagem acrescenta, no fim, o livro de missões: lista de (missão u32, etapa u32, lista de
-objetivos feitos u32, concluída u8). Um registro sem esse fim (versão 3 ou anterior) lê livro vazio (spec 41 §26).
-A versão 8 do registro do personagem acrescenta, no fim, o alinhamento: lado u8, honra u32, desonra u32, asas u8 (spec 41 §28); um registro mais antigo lê neutro, sem honra e sem asas.
-`jobs` = lista(u32 ofício, u64 experiência). `item` = dono texto, objeto u32, modelo u32, quantidade u32, posição opt(u8), efeitos texto.
-A versão 2 do registro do item acrescenta o poço da forjamagia (i32) depois dos efeitos; a versão 1 lê poço 0 (spec 48 §8).
-`bank` = i64. `zaaps` = lista(u32).
+Records: `account` = password, nickname. `character` = account, name, class u16, sex u8, level u32, colors 3×i32, place
+opt(u32 map, i32 cell), experience opt(u64), kamas u64, life opt(i64), energy i64, save point opt(u32, i32).
+Version 4 of the character record appends, at the end, the quest book: list of (quest u32, step u32, list of
+objectives done u32, completed u8). A record without that end (version 3 or earlier) reads an empty book (spec 41 §26).
+Version 8 of the character record appends, at the end, the alignment: side u8, honor u32, dishonor u32, wings u8 (spec 41 §28); an older record reads neutral, without honor and without wings.
+`jobs` = list(u32 craft, u64 experience). `item` = owner text, object u32, model u32, quantity u32, position opt(u8), effects text.
+Version 2 of the item record appends the forge-magic well (i32) after the effects; version 1 reads well 0 (spec 48 §8).
+`bank` = i64. `zaaps` = list(u32).
 
-## 5. O módulo
+## 5. The module
 
-`crates/store` (crate `store`, depende só do `redb`; o `redb` 5.0.0 é a versão atual no crates.io). Não conhece os tipos do
-jogo: oferece registros simples.
+`crates/store` (crate `store`, depends only on `redb`; `redb` 5.0.0 is the current version on crates.io). It does not know the
+game's types: it offers simple records.
 
-- `Store::open(caminho)` cria o arquivo e as tabelas se faltam; `Store::in_memory()` para testes.
-- `Store::load()` lê tudo numa transação de leitura e devolve um `State` (contas, personagens, ofícios, itens, bancos,
+- `Store::open(caminho)` creates the file and the tables if missing; `Store::in_memory()` for tests.
+- `Store::load()` reads everything in one read transaction and returns a `State` (accounts, characters, crafts, items, banks,
   zaaps).
-- `Store::save_players(&Players)` apaga e reescreve as tabelas de jogadores (`character`, `jobs`, `item`, `bank`, `zaaps`)
-  **numa só transação**. As contas não são tocadas.
-- `Store::put_accounts(&[Account])` grava contas (uma transação).
-- Erros viram `String` com o caminho/ação, como o resto do projeto.
+- `Store::save_players(&Players)` deletes and rewrites the player tables (`character`, `jobs`, `item`, `bank`, `zaaps`)
+  **in a single transaction**. The accounts are not touched.
+- `Store::put_accounts(&[Account])` writes accounts (one transaction).
+- Errors become `String` with the path/action, like the rest of the project.
 
-Por que reescrever as tabelas inteiras e não só a linha que mudou: o servidor já mantém o estado todo em memória e
-já reescrevia o arquivo inteiro a cada ação; a fotografia numa transação mantém a atomicidade com a menor mudança de
-comportamento. Gravar só as linhas alteradas é uma otimização possível, sem mudar o formato (pendência P1).
+Why rewrite the whole tables and not just the line that changed: the server already keeps the whole state in memory and
+already rewrote the whole file on each action; a snapshot in one transaction keeps atomicity with the smallest change in
+behavior. Writing only the changed lines is a possible optimization, without changing the format (pending item P1).
 
-## 6. Mudança nos servidores
+## 6. Change to the servers
 
-- `game_server::persist::save(world)` junta personagens, ofícios, bolsas, banco e zaaps conhecidos numa fotografia e
-  chama `Store::save_players`. Todos os pontos de escrita das sessões passam a chamar só essa função (uma transação por
-  ação, em vez de até três arquivos).
-- Os zaaps conhecidos passam a ser lidos do banco no início e gravados a cada zaap aprendido (**persistem**).
-- Login: as contas vêm do banco (`--store`); `Accounts::parse` continua para testes.
-- Os arquivos de texto dos dados do jogo não mudam.
-- Argumentos: `server --store ARQUIVO` (login e jogo no mesmo processo, um arquivo só) substitui `--accounts` e
-  `--characters`; `game-server --store ARQUIVO` e `login-server --store ARQUIVO` idem. O redb trava o arquivo para um
-  processo só: o login e o jogo **separados** não podem abrir o mesmo arquivo ao mesmo tempo (o login usa um arquivo só
-  de contas, o jogo um de jogadores); `server` é o modo normal.
-- A criação de um personagem grava só a linha nova, e a exclusão renumera `character`, `jobs` e `zaaps` na mesma
-  transação (os zaaps conhecidos também são renumerados na memória, o que antes não acontecia).
-- Os textos antigos nas especificações 21, 40, 41 e 46 (arquivos `characters.txt`, `inventarios.txt`, `banco.txt`,
-  `--accounts`) descrevem o formato de importação; a gravação em uso é esta seção (pendência P5: atualizar esses textos).
+- `game_server::persist::save(world)` joins characters, crafts, bags, bank and known zaaps into a snapshot and
+  calls `Store::save_players`. All the session write points now call only this function (one transaction per
+  action, instead of up to three files).
+- The known zaaps are now read from the database at startup and written on each zaap learned (they **persist**).
+- Login: accounts come from the database (`--store`); `Accounts::parse` remains for tests.
+- The game data's text files do not change.
+- Arguments: `server --store ARQUIVO` (login and game in the same process, a single file) replaces `--accounts` and
+  `--characters`; `game-server --store ARQUIVO` and `login-server --store ARQUIVO` likewise. redb locks the file for one
+  process only: the login and the game **separated** cannot open the same file at the same time (the login uses a file
+  of accounts only, the game one of players); `server` is the normal mode.
+- Creating a character writes only the new line, and deletion renumbers `character`, `jobs` and `zaaps` in the same
+  transaction (the known zaaps are also renumbered in memory, which did not happen before).
+- The old texts in specifications 21, 40, 41 and 46 (files `characters.txt`, `inventarios.txt`, `banco.txt`,
+  `--accounts`) describe the import format; the write in use is this section (pending item P5: update those texts).
 
-## 7. Importação única dos textos antigos
+## 7. One-time import of the old texts
 
-`server --store ARQUIVO --import-text DIR` lê `DIR/accounts.txt`, `DIR/characters.txt` (obrigatórios) e
-`DIR/inventarios.txt`, `DIR/banco.txt` (opcionais; faltando, listas vazias) e grava tudo no banco numa só transação
-(`Store::import`); recusa um banco que já tem personagens (sem sobrescrever) e um texto com linha ruim (não grava nada).
-Depois de importar, o comando termina sem servir. O texto antigo não é apagado. Os zaaps conhecidos não existiam em texto: começam vazios.
+`server --store ARQUIVO --import-text DIR` reads `DIR/accounts.txt`, `DIR/characters.txt` (required) and
+`DIR/inventarios.txt`, `DIR/banco.txt` (optional; if missing, empty lists) and writes everything to the database in a single transaction
+(`Store::import`); refuses a database that already has characters (without overwriting) and a text with a bad line (writes nothing).
+After importing, the command ends without serving. The old text is not deleted. The known zaaps did not exist in text: they start empty.
 
-## 8. Testes
+## 8. Tests
 
-Armazenamento: ida e volta de cada registro; versão desconhecida recusada; bytes sobrando recusados; transação que falha
-no meio não deixa nada (abortada); reabrir o arquivo devolve o mesmo estado. Servidor: os testes que liam o texto dos
-personagens/inventários passam a ler o banco; zaaps conhecidos sobrevivem a reabrir o banco; importação do texto.
+Storage: round trip of each record; unknown version refused; leftover bytes refused; a transaction that fails in the middle leaves
+nothing (aborted); reopening the file returns the same state. Server: the tests that read the text of characters/inventories
+now read the database; known zaaps survive reopening the database; text import.
 
-## 9. Pendências
+## 9. Pending items
 
-- P1. Gravar só as linhas alteradas (hoje a fotografia inteira).
-- P2. Número estável do personagem (hoje a posição, que muda ao apagar), exigiria mudar o protocolo de apagar.
-- P3. Senhas das contas guardadas como o texto antigo as tinha (sem hash); troca de senha não existe.
-- P5. Atualizar os textos das especificações 21, 40, 41 e 46 que ainda falam dos arquivos de texto.
-- P6. O livro de ofícios do jogo não renumera ao apagar um personagem (comportamento que já existia nos arquivos); só os
-  registros do banco acompanham a renumeração.
-- P4. Cópia de segurança do arquivo e migração para a versão 2 do formato quando houver campos novos.
+- P1. Write only the changed lines (today the whole snapshot).
+- P2. Stable character number (today the position, which changes on deletion); it would require changing the deletion protocol.
+- P3. Account passwords stored as the old text had them (no hash); password change does not exist.
+- P5. Update the texts of specifications 21, 40, 41 and 46 that still talk about the text files.
+- P6. The game's craft book does not renumber when a character is deleted (behavior that already existed in the files); only the
+  database records follow the renumbering.
+- P4. Backup of the file and migration to version 2 of the format when there are new fields.
 
-## 10. Número permanente do personagem (P2, P6)
+## 10. Permanent character number (P2, P6)
 
-O jogo dá a cada personagem um número no momento da criação, tirado de um contador que só sobe; o número nunca é
-reaproveitado e nunca muda, mesmo que outros personagens sejam apagados. É esse número que o cliente recebe na lista de
-personagens e devolve ao escolher ou apagar. Esta seção **substitui** os trechos das seções 3, 6 e 9 que falavam em
-renumerar ao apagar.
+The game gives each character a number at the moment of creation, drawn from a counter that only goes up; the number is never
+reused and never changes, even when other characters are deleted. It is this number that the client receives in the list of
+characters and returns when choosing or deleting. This section **replaces** the parts of sections 3, 6 and 9 that spoke of
+renumbering on deletion.
 
-- A tabela `meta` ganha a chave `next_character` (u64): o próximo número a dar. Sobe junto, na mesma transação, de toda
-  gravação que cria ou escreve uma linha de personagem (nunca desce). Ao abrir, o servidor usa o maior entre esse valor e
-  (maior número existente + 1); assim o número de um personagem apagado, mesmo o último, não volta.
-- `Characters::create` usa o contador; `Characters::parse` (texto) continua numerando pelas linhas e começa o contador
-  depois da última.
-- Apagar um personagem numa só transação: some a linha de `character`, a de `jobs`, a de `zaaps` e os objetos da bolsa
-  dele (dono = nome do personagem; o jogo apaga os objetos do personagem junto). Nada é renumerado: nem personagens, nem
-  ofícios, nem zaaps, nem objetos. O banco da conta não é tocado. Na memória, o livro de ofícios, os zaaps conhecidos, a
-  bolsa e o lugar guardado do personagem apagado são esquecidos; os demais não se mexem (P6 resolvida).
-- O nome de um personagem apagado pode ser usado de novo, e o novo personagem começa com a bolsa vazia (antes herdava
-  objetos que ficavam órfãos).
-- Arquivos já gravados continuam válidos (as chaves de `character` já eram números); o contador é calculado do maior
-  número na primeira abertura.
-- Testes: o número do personagem criado depois de apagar o último é novo; apagar o primeiro não muda o número dos outros
-  (linha, ofícios, zaaps, lugar); os objetos do apagado somem e os dos outros ficam; o contador sobrevive a reabrir o
-  arquivo.
+- The `meta` table gains the key `next_character` (u64): the next number to give. It goes up together, in the same transaction, with every
+  write that creates or writes a character line (it never goes down). On opening, the server uses the larger of this value and
+  (highest existing number + 1); so the number of a deleted character, even the last one, does not come back.
+- `Characters::create` uses the counter; `Characters::parse` (text) keeps numbering by the lines and starts the counter
+  after the last one.
+- Deleting a character in a single transaction: the `character` line, the `jobs` line, the `zaaps` line and the objects in its bag
+  go away (owner = character name; the game deletes the character's objects along with it). Nothing is renumbered: neither characters, nor
+  crafts, nor zaaps, nor objects. The account's bank is not touched. In memory, the craft book, the known zaaps, the
+  bag and the saved place of the deleted character are forgotten; the others are not touched (P6 resolved).
+- The name of a deleted character can be used again, and the new character starts with an empty bag (before, it inherited
+  objects that were left orphaned).
+- Files already written remain valid (the `character` keys were already numbers); the counter is computed from the highest
+  number on the first opening.
+- Tests: the number of a character created after deleting the last one is new; deleting the first does not change the number of the others
+  (line, crafts, zaaps, place); the objects of the deleted one vanish and the others' stay; the counter survives reopening the
+  file.
 
-## 11. Gravar só o que mudou (P1)
+## 11. Write only what changed (P1)
 
-Cada ação continua sendo **uma** transação, mas ela agora só escreve as linhas que mudaram. Esta seção substitui o
-parágrafo "Por que reescrever as tabelas inteiras" da seção 5.
+Each action is still **one** transaction, but it now only writes the lines that changed. This section replaces the
+paragraph "Why rewrite the whole tables" in section 5.
 
-- `Store::save_players` recebe a fotografia do servidor como antes, e dentro da transação compara com o que o banco já
-  tem, tabela por tabela: linha igual (mesmos bytes) não é tocada; linha nova ou diferente é gravada; linha que sumiu da
-  fotografia é apagada. As tabelas não são mais apagadas e recriadas.
-- A comparação lê as tabelas na própria transação de escrita (o arquivo é de um processo só, então ninguém muda as linhas
-  no meio). O custo de ler é pequeno perto de reescrever; o ganho é que as páginas do arquivo de outros personagens não
-  são mexidas e a ação de um personagem não regrava a bolsa de ninguém.
-- A resposta é um resumo `Changes` (linhas gravadas e apagadas por tabela) para os testes e para o servidor registrar.
-- **Formato 2 da tabela `item`:** a chave passa a ser o **número do objeto** (único no mundo), e não a ordem na lista.
-  Com a ordem como chave, tirar um objeto do meio deslocava e regravava todos os seguintes, de todos os donos. Ao ler, os
-  objetos vêm em ordem crescente de número. A ordem dentro da bolsa, que antes era a da lista, passa a ser a do número;
-  isso só difere quando um objeto de número menor entrou depois de um maior (troca, por exemplo). É pendência P7 se o jogo
-  mostrar outra ordem.
-- Migração: ao abrir um arquivo de formato 1, a tabela `item` é relida na ordem antiga e regravada com a chave nova, na
-  mesma transação que troca `formato` para 2. Dois objetos com o mesmo número recusam a abertura (arquivo corrompido).
-- Testes: gravar de novo a mesma fotografia não muda nenhuma linha; mudar os kamas de um personagem muda exatamente uma
-  linha de `character` e nenhuma de `jobs`, `item`, `bank`, `zaaps`; tirar um objeto de um personagem não toca nos
-  objetos do outro; uma linha que sumiu é apagada; migração do formato 1 para o 2 preserva os objetos; a ação de um
-  personagem no servidor não mexe nas linhas do outro (resumo `Changes`).
+- `Store::save_players` receives the server's snapshot as before, and inside the transaction compares it with what the database already
+  has, table by table: an identical line (same bytes) is not touched; a new or different line is written; a line that vanished from the
+  snapshot is deleted. The tables are no longer deleted and recreated.
+- The comparison reads the tables in the write transaction itself (the file belongs to a single process, so nobody changes the lines
+  in the middle). The cost of reading is small next to rewriting; the gain is that the file pages of other characters are
+  not touched and one character's action does not rewrite anyone else's bag.
+- The reply is a `Changes` summary (lines written and deleted per table) for the tests and for the server to record.
+- **Format 2 of the `item` table:** the key becomes the **object number** (unique in the world), and not the order in the list.
+  With the order as the key, removing an object from the middle shifted and rewrote all the following ones, of all owners. When read, the
+  objects come in ascending number order. The order inside the bag, which used to be the list's, becomes that of the number;
+  this only differs when an object with a lower number entered after a higher one (a swap, for example). It is pending item P7 if the game
+  shows another order.
+- Migration: when opening a format 1 file, the `item` table is read again in the old order and rewritten with the new key, in the
+  same transaction that changes `formato` to 2. Two objects with the same number refuse the opening (corrupted file).
+- Tests: writing the same snapshot again changes no line; changing a character's kamas changes exactly one line of `character` and none
+  of `jobs`, `item`, `bank`, `zaaps`; removing an object from a character does not touch the other's objects; a line that vanished is
+  deleted; migrating format 1 to 2 preserves the objects; one character's action on the server does not touch the other's lines
+  (`Changes` summary).
 
-## 12. Senhas guardadas com hash (P3)
+## 12. Passwords stored hashed (P3)
 
-**O que o login exige.** O cliente manda a senha cifrada com a chave da conexão (`#1` e pares de símbolos), e a chave é a
-que o próprio servidor enviou. A cifra é reversível por quem tem a chave: o login decifra, obtém a senha em texto e
-compara. Portanto o servidor **precisa da senha em claro por um instante, só na memória, durante a conferência**, mas
-**não precisa guardá-la**: o que fica no arquivo pode ser só um hash. Não há restrição que obrigue a guardar a senha
-legível. (A cifra do cliente não protege nada no fio; o login só escuta em 127.0.0.1.)
+**What the login requires.** The client sends the password encrypted with the connection key (`#1` and pairs of symbols), and the key is
+the one the server itself sent. The cipher is reversible by whoever has the key: the login decrypts it, obtains the password in plain text and
+compares. So the server **needs the password in the clear for a moment, only in memory, during the check**, but
+**does not need to keep it**: what stays in the file can be just a hash. There is no restriction requiring the password to be stored
+readable. (The client's cipher protects nothing on the wire; the login only listens on 127.0.0.1.)
 
-**Escolha.** Argon2id, pela caixa `argon2` (RustCrypto, Rust puro, sem código C), com os parâmetros padrão da caixa
-(memória 19 MiB, 2 passadas, 1 faixa, os mínimos recomendados para senhas), sal aleatório de 16 bytes por senha. Motivos:
-é o algoritmo recomendado hoje para guardar senhas, custa memória (encarece o ataque com placa gráfica), os parâmetros e o
-sal ficam dentro da própria cadeia `$argon2id$v=19$m=...,t=...,p=...$sal$hash`, então dá para aumentar o custo no futuro
-sem mudar o formato, e a conferência já é em tempo constante na caixa. Uma função rápida (SHA-256) foi descartada: deixa
-adivinhar bilhões de senhas por segundo.
+**Choice.** Argon2id, via the `argon2` crate (RustCrypto, pure Rust, no C code), with the crate's default parameters
+(19 MiB memory, 2 passes, 1 lane, the recommended minimums for passwords), a random 16-byte salt per password. Reasons:
+it is the algorithm recommended today for storing passwords, it costs memory (making GPU attacks more expensive), the parameters and the
+salt stay inside the `$argon2id$v=19$m=...,t=...,p=...$sal$hash` chain itself, so the cost can be raised in the future
+without changing the format, and the check is already constant-time in the crate. A fast function (SHA-256) was discarded: it lets
+billions of passwords be guessed per second.
 
-- A caixa `store` passa a depender também de `argon2` (a seção 5 dizia só `redb`).
-- Módulo `store::password`: `hash(clear)` devolve a cadeia; `verify(clear, cadeia)` diz se confere (cadeia inválida
-  vira "não confere", nunca pânico).
-- Registro `account`: versão 2 (o campo de senha passa a se chamar `password_hash`). O leitor ainda entende a versão 1 (a
-  senha em texto antiga), mas o servidor nunca a entrega ao login: ao abrir um arquivo de formato 2, a migração para o
-  **formato 3** relê cada conta de versão 1, troca a senha pelo hash e regrava como versão 2, na mesma transação que
-  muda o `formato`. Depois disso o arquivo não tem mais nenhuma senha legível.
-- `Store::put_accounts` e `Store::import` recusam uma senha que não seja cadeia Argon2 (assim ninguém grava texto claro
-  sem querer). Quem tem texto claro chama `store::password::hash` antes.
-- Importação dos textos antigos (`--import-text`): o texto lido de `accounts.txt` é transformado em hash a caminho do
-  banco. O arquivo de texto não é alterado (continua legível no disco; apagá-lo depois de importar é por conta de quem
-  usa).
-- Login: a conta lida do banco traz o hash; a conferência decifra a senha do cliente e chama `verify`. As contas lidas de
-  texto (`Accounts::parse`, só para testes e para a importação) seguem comparando em claro; nunca vêm do banco.
-- Aceleração: nos testes de desenvolvimento a caixa `argon2` é compilada com otimização (`[profile.dev.package.argon2]`),
-  senão cada hash passaria de um segundo.
-- Testes: ida e volta de `hash`/`verify`; duas senhas iguais geram cadeias diferentes (sal); senha errada, cadeia
-  inválida e cadeia vazia não conferem; `put_accounts` recusa texto claro; migração do formato 2 hashifica as contas e o
-  login com a senha antiga ainda entra; importação grava hash; fluxo de login com conta do banco.
-- Pendências: P8. Troca de senha (não existe comando no jogo para isso). P9. Refazer o hash no login quando os parâmetros
-  mudarem. P10. A conferência de uma conta que não existe não gasta o tempo de um hash, o que deixa um atacante local
-  descobrir nomes de conta pelo tempo; irrelevante enquanto o login só escuta em 127.0.0.1.
+- The `store` crate now also depends on `argon2` (section 5 said only `redb`).
+- Module `store::password`: `hash(clear)` returns the chain; `verify(clear, cadeia)` says whether it matches (an invalid chain
+  becomes "does not match", never a panic).
+- `account` record: version 2 (the password field is now called `password_hash`). The reader still understands version 1 (the
+  old plain-text password), but the server never hands it to the login: when opening a format 2 file, the migration to
+  **format 3** rereads each version 1 account, swaps the password for the hash and rewrites it as version 2, in the same transaction that
+  changes `formato`. After that the file has no readable password left.
+- `Store::put_accounts` and `Store::import` refuse a password that is not an Argon2 chain (so nobody writes plain text by mistake).
+  Whoever has plain text calls `store::password::hash` first.
+- Import of the old texts (`--import-text`): the text read from `accounts.txt` is turned into a hash on the way to the
+  database. The text file is not changed (it stays readable on disk; deleting it after importing is up to whoever
+  uses it).
+- Login: the account read from the database carries the hash; the check decrypts the client's password and calls `verify`. Accounts read from
+  text (`Accounts::parse`, only for tests and the import) still compare in the clear; they never come from the database.
+- Speed-up: in the development tests the `argon2` crate is compiled with optimization (`[profile.dev.package.argon2]`),
+  otherwise each hash would take more than a second.
+- Tests: round trip of `hash`/`verify`; two equal passwords generate different chains (salt); wrong password, invalid chain
+  and empty chain do not match; `put_accounts` refuses plain text; migration of format 2 hashes the accounts and the
+  login with the old password still gets in; import writes a hash; login flow with an account from the database.
+- Pending items: P8. Password change (the game has no command for it). P9. Redo the hash at login when the parameters
+  change. P10. The check of an account that does not exist does not spend the time of a hash, which lets a local attacker
+  discover account names by timing; irrelevant while the login only listens on 127.0.0.1.
 
-## 13. Casamento, cercado, presentes e objetos comidos (T281, formato 11)
+## 13. Marriage, paddocks, gifts and eaten objects (T281, format 11)
 
-O formato do arquivo passa de 10 para 11 (arquivos mais antigos abrem: as tabelas novas nascem vazias). Quatro tabelas novas,
-cada uma com versão própria de registro (1), escrita só das linhas que mudaram (`sync_numbers`/`sync_texts`) e lida em
-`Store::load` para o `persist::load`:
+The file format goes from 10 to 11 (older files open: the new tables are born empty). Four new tables,
+each with its own record version (1), written only for the lines that changed (`sync_numbers`/`sync_texts`) and read in
+`Store::load` for `persist::load`:
 
-| Tabela | Chave | Valor |
+| Table | Key | Value |
 |---|---|---|
-| `marriages` | número do personagem | o cônjuge; uma linha por casado, então um par ocupa duas (spec 41 §35). As respostas do casamento em andamento não são gravadas: reiniciar cancela a cerimônia. O fim do casamento (`Marriages::end`) grava a remoção das duas linhas |
-| `paddock_states` | mapa do cercado | dono (opcional), guilda (opcional), preço pedido (opcional), objetos de criação (célula, modelo, quem pôs, durabilidade, máximo) (spec 52 §7.1). Cercado intocado não tem linha; a tabela do cercado (`cercados.txt`) é dado e as montarias postas ficam em `mounts` (versão 4) |
-| `gifts` | conta | lista de (modelo, quantidade, perfeito) na ordem em que entraram; conta sem presente não tem linha (spec 41 §3c) |
-| `eaten` | número guardado no efeito 969 do hospedeiro | modelo e efeitos do objeto comido pelo mimibiote (spec 48 §12b); o contador de números recomeça depois do maior número gravado |
+| `marriages` | character number | the spouse; one line per married character, so a pair takes two (spec 41 §35). The replies of a marriage in progress are not written: restarting cancels the ceremony. The end of a marriage (`Marriages::end`) writes the removal of both lines |
+| `paddock_states` | paddock map | owner (optional), guild (optional), asking price (optional), creation objects (cell, model, who put it, durability, maximum) (spec 52 §7.1). An untouched paddock has no line; the paddock table (`cercados.txt`) is data and the mounts placed stay in `mounts` (version 4) |
+| `gifts` | account | list of (model, quantity, perfect) in the order they came in; an account without a gift has no line (spec 41 §3c) |
+| `eaten` | number stored in effect 969 of the host | model and effects of the object eaten by the mimibiote (spec 48 §12b); the number counter restarts after the highest number written |
 
-Quem grava: `persist::save_marriages` (depois do casamento), `save_paddocks` (comprar, pôr à venda, tirar objeto; e o relógio
-dos cercados, que gasta a durabilidade, por `save_paddocks_of`), `save_gifts` (depois de `AG`) e `save_eaten` (depois de
-`AEi1` e `AEi0`). Testes: um de ida e volta por tabela no `store` (grava, repete sem escrever, muda, remove, registro
-estragado recusado) e um de reinício por estado no servidor (`persist::testing::reload` lê o que o arquivo guardou).
-Pendências: as da seção 14.
+Who writes: `persist::save_marriages` (after the marriage), `save_paddocks` (buying, putting up for sale, removing an object; and the clock
+of the paddocks, which spends durability, through `save_paddocks_of`), `save_gifts` (after `AG`) and `save_eaten` (after
+`AEi1` and `AEi0`). Tests: one round trip per table in `store` (writes, repeats without writing, changes, removes, corrupted record
+refused) and one restart-per-state test on the server (`persist::testing::reload` reads what the file stored).
+Pending items: those of section 14.
 
-## 14. Apelido, pergunta secreta, canais, atalhos, opções de ofício, oficina pública e preço médio (T282, formato 12)
+## 14. Nickname, secret question, channels, shortcuts, craft options, public workshop and average price (T282, format 12)
 
-O formato passa de 11 para 12 (arquivos mais antigos abrem: as tabelas novas nascem vazias). O registro da conta passa à versão 3, que termina com a pergunta secreta (registros da versão 2 leem a pergunta vazia). Cinco tabelas novas, cada uma com versão própria de registro (1), escrita só das linhas que mudaram e lida em `Store::load`:
+The format goes from 11 to 12 (older files open: the new tables are born empty). The account record goes to version 3, which ends with the secret question (version 2 records read the question as empty). Five new tables, each with its own record version (1), written only for the lines that changed and read in `Store::load`:
 
-| Tabela | Chave | Valor |
+| Table | Key | Value |
 |---|---|---|
-| `channels` | número do personagem | os canais de chat ligados, na ordem em que foram ligados (`cC+`, `cC-`; spec 41 §4f); personagem que nunca mexeu fica com os canais de partida e sem linha |
-| `shortcuts` | número do personagem | os lugares da barra: lugar, modelo e efeitos (`OrA`, `OrM`, `OrR`; spec 41 §33); barra vazia não tem linha |
-| `job_options` | número do personagem | por número de ofício, opções (bits 1, 2 e 4) e lugares públicos (`JO`, spec 45 §15); ofício sem opção não entra |
-| `workshops` | número do personagem | só a chave: a oficina pública está aberta (`EW+`/`EW-`) |
-| `market_sales` | modelo do objeto | unidades vendidas e kamas pagos, de onde sai o preço médio de `EHP` (spec 41 §32) |
+| `channels` | character number | the chat channels turned on, in the order they were turned on (`cC+`, `cC-`; spec 41 §4f); a character who never touched them has the starting channels and no line |
+| `shortcuts` | character number | the bar's places: place, model and effects (`OrA`, `OrM`, `OrR`; spec 41 §33); an empty bar has no line |
+| `job_options` | character number | by craft number, options (bits 1, 2 and 4) and public places (`JO`, spec 45 §15); a craft without an option does not enter |
+| `workshops` | character number | just the key: the public workshop is open (`EW+`/`EW-`) |
+| `market_sales` | object model | units sold and kamas paid, from which the average price of `EHP` comes (spec 41 §32) |
 
-Login: `Accounts::attach(store)` liga o login à gravação. `Accounts::set_nickname` (resposta ao `AlEr`) grava o apelido da conta na hora (`Store::set_account_nickname`, uma transação que lê e reescreve o registro, sem mexer no hash) e `Accounts::set_question` grava a pergunta (`Store::set_account_question`); `from_store` lê as duas ao iniciar. O jogo não tem pacote que mude a pergunta, então só a API a escreve.
+Login: `Accounts::attach(store)` links the login to the recording. `Accounts::set_nickname` (reply to `AlEr`) writes the account's nickname right away (`Store::set_account_nickname`, a transaction that reads and rewrites the record, without touching the hash) and `Accounts::set_question` writes the question (`Store::set_account_question`); `from_store` reads both on startup. The game has no package that changes the question, so only the API writes it.
 
-Jogo: `persist::save_channels`, `save_shortcuts`, `save_job_options`, `save_workshops` e `save_sales` escrevem depois da ação (`cC±`, `Or*`, `JO`, `EW±`, compra no mercado). Ao iniciar, `persist::load` entrega as linhas e `main` as aplica: `Chat::with_rows`, `Shortcuts::with_rows`, `Merchants::with_public`, `Markets::with_sale_rows` e, depois de `restore_jobs`, `JobBook::restore_options` (a opção volta ao ofício pelo número dele, não pelo lugar; ofício que o personagem não sabe mais é ignorado).
+Game: `persist::save_channels`, `save_shortcuts`, `save_job_options`, `save_workshops` and `save_sales` write after the action (`cC±`, `Or*`, `JO`, `EW±`, market purchase). On startup, `persist::load` delivers the rows and `main` applies them: `Chat::with_rows`, `Shortcuts::with_rows`, `Merchants::with_public`, `Markets::with_sale_rows` and, after `restore_jobs`, `JobBook::restore_options` (the option returns to the craft by its number, not by its place; a craft the character no longer knows is ignored).
 
-Conjuntos personalizados: o servidor não os guarda (o Retro 1.39 não tem pacote para eles; ficam no cliente, `CustomSet*`).
+Custom sets: the server does not store them (Retro 1.39 has no package for them; they stay in the client, `CustomSet*`).
 
-Testes: uma volta de ida e volta por tabela no `store` (grava, repete sem escrever, muda, remove, registro estragado recusado), apelido e pergunta no `store`, e um teste de reinício por estado: login (apelido por `AlEr` e pergunta, relidos por um login novo), canais (`cC-*`), atalhos (`OrA`, `OrM`, `OrR`), opções de ofício (`JO`), oficina pública (`EW+`/`EW-`) e preço médio (`EHB`).
+Tests: one round trip per table in `store` (writes, repeats without writing, changes, removes, corrupted record refused), nickname and question in `store`, and a restart-per-state test: login (nickname via `AlEr` and question, reread by a new login), channels (`cC-*`), shortcuts (`OrA`, `OrM`, `OrR`), craft options (`JO`), public workshop (`EW+`/`EW-`) and average price (`EHB`).
 
-Lista exata do que sobra de P1 a P4 e P6 (seção 9): P1, P2, P3 e P6 estão feitas (seções 10 a 12); sobram P4 (cópia de segurança do arquivo), P5 (atualizar os textos antigos das specs 21, 40, 41 e 46), P8 (troca de senha), P9 (novo hash quando os parâmetros mudarem) e P10 (tempo da conta que não existe).
+Exact list of what remains of P1 to P4 and P6 (section 9): P1, P2, P3 and P6 are done (sections 10 to 12); P4 (file backup), P5 (update the old texts of specs 21, 40, 41 and 46), P8 (password change), P9 (new hash when the parameters change) and P10 (time of the nonexistent account) remain.
 
-## 15. Prismas e lados da conquista (T284, formato 13)
+## 15. Prisms and sides of the conquest (T284, format 13)
 
-O formato passa de 12 para 13 (arquivos mais antigos abrem: as tabelas novas nascem vazias). Duas tabelas, cada uma com versão
-própria de registro (1), escritas só das linhas que mudaram:
+The format goes from 12 to 13 (older files open: the new tables are born empty). Two tables, each with its own
+record version (1), written only for the lines that changed:
 
-| Tabela | Chave | Valor |
+| Table | Key | Value |
 |---|---|---|
-| `prisms` | valor absoluto do número do prisma (os números são negativos, `-105`, `-108`, ...) | lado, nível, mapa, célula, honra de quem o pôs, subárea, área que tomou (-1 se a área já tinha lado) e o segundo do relógio em que foi posto |
-| `conquest_sides` | número da subárea, ou da área com 1 na metade alta | o lado que a tem (0 ninguém); uma linha por subárea da tabela e por área já tocada, para o lado de partida do dump não voltar depois de um prisma cair |
+| `prisms` | absolute value of the prism number (the numbers are negative, `-105`, `-108`, ...) | side, level, map, cell, honor of whoever placed it, sub-area, area taken (-1 if the area already had a side) and the second of the clock when it was placed |
+| `conquest_sides` | sub-area number, or of the area with 1 in the high half | the side that holds it (0 nobody); one line per sub-area in the table and per area already touched, so the dump's starting side does not come back after a prism falls |
 
-Jogo: `persist::save_conquest` escreve as duas depois de pôr um prisma (e depois de tirá-lo). Ao iniciar, `main` lê `subareas.txt`
-(spec 46 §32), cria a `Conquest` e aplica as linhas por cima (`Conquest::with_rows`: primeiro os lados, depois os prismas; prisma
-de subárea que a tabela não conhece fica de fora). O estado do prisma (novo por uma hora, normal depois) sai do segundo gravado;
-"em luta" não é gravado (a luta não sobrevive a um reinício).
+Game: `persist::save_conquest` writes both after placing a prism (and after removing it). On startup, `main` reads `subareas.txt`
+(spec 46 §32), creates the `Conquest` and applies the lines on top (`Conquest::with_rows`: first the sides, then the prisms; a prism
+of a sub-area that the table does not know is left out). The prism's state (new for one hour, normal afterwards) comes from the stored second;
+"in fight" is not stored (the fight does not survive a restart).
 
-Testes: ida e volta por tabela no `store` (grava, repete sem escrever, muda, remove, registro estragado recusado) e um teste de
-reinício no servidor (`session/prism.rs`: o objeto põe o prisma, a gravação é relida e a `Conquest` volta igual).
+Tests: round trip per table in `store` (writes, repeats without writing, changes, removes, corrupted record refused) and a
+restart test on the server (`session/prism.rs`: the object places the prism, the recording is reread and the `Conquest` comes back the same).
 
-## 16. Resposta secreta e pontos da conta (T294, formato 14)
+## 16. Secret answer and account points (T294, format 14)
 
-O formato passa de 13 para 14 (arquivos mais antigos abrem). O registro da conta (`account`) passa à versão 4 e termina com a
-resposta à pergunta secreta (texto) e os pontos da conta (número); a versão 3 lê-se com resposta vazia e zero ponto.
+The format goes from 13 to 14 (older files open). The account record (`account`) goes to version 4 and ends with the
+answer to the secret question (text) and the account points (number); version 3 is read with an empty answer and zero points.
 
-- A resposta é pedida ao apagar personagem de nível 20 ou mais (`AD<id>|<resposta>`, spec 41 §3); conta com resposta vazia recusa. Quem
-  grava é `Store::set_account_answer` (a referência a tem na conta; aqui nenhum pacote a muda, ela vem do banco ou de `Accounts::set_answer`
-  quando o login ganhar o comando).
-- Os pontos são a moeda `-2` das lojas (`lojas.txt`, spec 41 §4t): `Characters::spend_points` lê e grava na mesma volta
-  (`Store::account_secrets`, `Store::set_account_points`) e só tira quando há o bastante. Nenhum comando soma pontos ainda.
-- Testes: ida e volta no `store` (resposta e pontos gravados, lidos sozinhos, conta que não existe) e, no jogo, apagar com a resposta
-  certa, errada e sem resposta guardada, e a compra por pontos (cobra, recusa e não tira nada quando faltam).
+- The answer is asked when deleting a character of level 20 or more (`AD<id>|<resposta>`, spec 41 §3); an account with an empty answer refuses. Whoever
+  writes it is `Store::set_account_answer` (the reference has it on the account; here no package changes it, it comes from the database or from `Accounts::set_answer`
+  when the login gets the command).
+- The points are the shops' currency `-2` (`lojas.txt`, spec 41 §4t): `Characters::spend_points` reads and writes in the same turn
+  (`Store::account_secrets`, `Store::set_account_points`) and only deducts when there is enough. No command adds points yet.
+- Tests: round trip in `store` (answer and points written, read on their own, account that does not exist) and, in the game, deleting with the
+  right, wrong and no stored answer, and buying with points (charges, refuses and takes nothing when they are missing).
 
-## 17. Último aparecimento do bando (T297, formato 15)
+## 17. Last appearance of the bandit gang (T297, format 15)
 
-O formato passa de 14 para 15 (arquivos mais antigos abrem). A hora (milissegundos desde 1970) do último aparecimento do bando fica na tabela `meta`, na chave `bandit_last` (um `i64`; ausente: nunca apareceu aqui). `Store::put_bandit_last` grava só se mudou; `State::bandit_last` lê. O servidor grava quando o bando aparece (`respawn_tick`) e, ao ligar, `Bandits::restore` fica com a hora mais tarde entre a do arquivo e a da tabela do catálogo, para a espera de 6 a 18 horas não ser sorteada de novo a cada reinício. Teste: `store` (gravar uma vez e ler) e `bandits.rs` (restaurar).
+The format goes from 14 to 15 (older files open). The time (milliseconds since 1970) of the bandit gang's last appearance is kept in the `meta` table, under the key `bandit_last` (an `i64`; absent: it never appeared here). `Store::put_bandit_last` writes only if it changed; `State::bandit_last` reads it. The server writes when the gang appears (`respawn_tick`) and, on startup, `Bandits::restore` keeps the later of the file's time and the catalog table's time, so the 6 to 18 hour wait is not drawn again on each restart. Test: `store` (write once and read) and `bandits.rs` (restore).

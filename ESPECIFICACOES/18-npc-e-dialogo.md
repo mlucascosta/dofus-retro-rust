@@ -1,157 +1,157 @@
-# 18 — NPC, diálogo e loja (C20, primeiras partes)
+# 18 — NPC, dialogue and shop (C20, first parts)
 
-Como o jogador conversa com um NPC. Escrito a partir do comportamento do servidor real e da tela do programa
-original. Mensagens em `retro-protocol` (`client`, `server`), estado em `retro_game::state` (`dialog`), balão e textos
-em `retro_game::dialog`.
+How the player talks to an NPC. Written from the behavior of the real server and the screen of the
+original program. Messages in `retro-protocol` (`client`, `server`), state in `retro_game::state` (`dialog`), balloon and texts
+in `retro_game::dialog`.
 
-## 1. Quem é o NPC
+## 1. Who the NPC is
 
-O NPC chega na lista de atores do mapa (`GM`, tipo −4, `11-mensagens-de-mapa.md`) com o seu número de ator (negativo),
-a célula, a figura e, no lugar do nome, o **número do NPC**. O nome está no idioma `npc` (`N.d.<número>.n`), junto com
-as ações que ele oferece (`N.d.<número>.a`, nomes em `N.a`).
+The NPC arrives in the map's actor list (`GM`, type −4, `11-mensagens-de-mapa.md`) with its actor number (negative),
+the cell, the figure and, in place of the name, the **NPC number**. The name is in the `npc` language (`N.d.<número>.n`), together with
+the actions it offers (`N.d.<número>.a`, names in `N.a`).
 
-## 2. Conversa
+## 2. Conversation
 
-| Mensagem | Sentido | O que diz |
+| Message | Direction | What it says |
 |---|---|---|
-| `DC<ator>` | cliente | começar a falar com o NPC desse número de ator |
-| `DCK<ator>` | servidor | o diálogo começou |
-| `DCE` | servidor | o diálogo não começou |
-| `DQ<pergunta>[;<valor>,...]\|<resposta>;...` | servidor | a fala do NPC e as respostas oferecidas |
-| `DR<pergunta>\|<resposta>` | cliente | a resposta escolhida |
-| `DV` | cliente | sair do diálogo |
-| `DV` | servidor | o diálogo acabou |
+| `DC<ator>` | client | start talking to the NPC with this actor number |
+| `DCK<ator>` | server | the dialogue started |
+| `DCE` | server | the dialogue did not start |
+| `DQ<pergunta>[;<valor>,...]\|<resposta>;...` | server | the NPC's speech and the answers offered |
+| `DR<pergunta>\|<resposta>` | client | the chosen answer |
+| `DV` | client | leave the dialogue |
+| `DV` | server | the dialogue ended |
 
-- A fala e as respostas vêm só como números; os textos estão no idioma `dialog` (`D.q` as falas, `D.a` as respostas).
-- Os valores depois de `;` entram na fala: `#1` é o primeiro, `#2` o segundo (o nome do personagem, quantidades).
-- Uma `DQ` sem respostas é uma fala final: o jogador só pode sair.
-- O servidor só aceita a resposta de uma das respostas que ofereceu para a pergunta que está na tela; qualquer outra
-  coisa encerra o diálogo.
-- Trocar de mapa encerra o diálogo.
+- The speech and the answers come only as numbers; the texts are in the `dialog` language (`D.q` the speeches, `D.a` the answers).
+- The values after `;` go into the speech: `#1` is the first, `#2` the second (the character's name, quantities).
+- A `DQ` without answers is a final speech: the player can only leave.
+- The server only accepts the answer if it is one of the answers it offered for the question on screen; anything else
+  ends the dialogue.
+- Changing map ends the dialogue.
 
-## 3. Na tela
+## 3. On screen
 
-- Fora de luta, clicar na célula de um NPC que só fala pede a conversa (o personagem não anda). Se o NPC oferece mais
-  ações (idioma `npc`: 1 comprar/vender, 2 trocar, 3 falar, 5 vender, 6 comprar...), abre um menu ao lado dele com uma
-  linha por ação; clicar numa ação feita pede ao servidor, clicar em qualquer outro lugar fecha o menu.
-- O balão fica à esquerda, no lugar do molde de diálogo do programa (`UI_NpcDialog`), e cresce para baixo com o
-  texto: nome do NPC, a fala, e uma linha por resposta. Clicar numa resposta manda `DR`; o "x" manda `DV`. Com o balão
-  aberto, nenhum clique vai para o mapa nem para a barra.
-- As caixas de clique são as do último quadro desenhado: o jogador clica no que vê.
+- Outside a fight, clicking the cell of an NPC that only talks asks for the conversation (the character does not move). If the NPC offers more
+  actions (`npc` language: 1 buy/sell, 2 trade, 3 talk, 5 sell, 6 buy...), a menu opens beside it with one
+  line per action; clicking an implemented action asks the server, clicking anywhere else closes the menu.
+- The balloon sits on the left, in the place of the program's dialogue template (`UI_NpcDialog`), and grows downward with the
+  text: NPC name, the speech, and one line per answer. Clicking an answer sends `DR`; the "x" sends `DV`. With the balloon
+  open, no click goes to the map or to the bar.
+- The click boxes are those of the last drawn frame: the player clicks what they see.
 
-## 4. Loja de NPC
+## 4. NPC shop
 
-| Mensagem | Sentido | O que diz |
+| Message | Direction | What it says |
 |---|---|---|
-| `ER0\|<ator>` | cliente | abrir a loja do NPC desse número de ator (tipo de troca 0) |
-| `ECK0\|<ator>` | servidor | a loja abriu |
-| `ERE<motivo>` | servidor | não abriu |
-| `EL<oferta>\|...` | servidor | o que o NPC vende |
-| `EB<modelo>\|<quantidade>` | cliente | comprar |
-| `EBK` / `EBE` | servidor | comprou / não comprou |
-| `ES<item>\|<quantidade>` | cliente | vender um item da bolsa |
-| `ESK` / `ESE` | servidor | vendeu / não vendeu |
-| `EV` | cliente e servidor | sair da loja / a loja fechou |
+| `ER0\|<ator>` | client | open the NPC's shop for this actor number (exchange type 0) |
+| `ECK0\|<ator>` | server | the shop opened |
+| `ERE<motivo>` | server | did not open |
+| `EL<oferta>\|...` | server | what the NPC sells |
+| `EB<modelo>\|<quantidade>` | client | buy |
+| `EBK` / `EBE` | server | bought / did not buy |
+| `ES<item>\|<quantidade>` | client | sell an item from the bag |
+| `ESK` / `ESE` | server | sold / did not sell |
+| `EV` | client and server | leave the shop / the shop closed |
 
-- Uma oferta é `modelo;efeitos;moeda;preço;;`: o modelo do item, os efeitos com que ele vem, o item que serve de moeda
-  (vazio = kamas) e o preço de um.
-- Comprar: o servidor confere o dinheiro e a carga; aceito, manda o item (`OAKO` ou `OQ`), a ficha nova (`As`) e `EBK`.
-- Vender: o servidor paga uma fração do preço do modelo (um décimo no servidor real), manda `OR` ou `OQ`,
-  `As`, `Ow` e `ESK`. O preço de venda não vem na mensagem.
-- `EL` também é usada por outras trocas (banco, baú, montaria) com listas de outro formato; só uma lista feita de
-  ofertas é lida como loja.
-- Na tela: a loja abre quando o servidor manda `ECK0` e fecha no `EV`. Por enquanto é o painel de reserva: primeiro as
-  ofertas ("nome: preço", coluna "Comprar"), depois a bolsa (coluna "Vender"), uma unidade por clique; o "x" manda `EV`.
+- An offer is `modelo;efeitos;moeda;preço;;`: the item model, the effects it comes with, the item that serves as currency
+  (empty = kamas) and the price of one.
+- Buying: the server checks the money and the load; if accepted, it sends the item (`OAKO` or `OQ`), the new sheet (`As`) and `EBK`.
+- Selling: the server pays a fraction of the model's price (a tenth on the real server), sends `OR` or `OQ`,
+  `As`, `Ow` and `ESK`. The sale price does not come in the message.
+- `EL` is also used by other exchanges (bank, chest, mount) with lists in another format; only a list made of
+  offers is read as a shop.
+- On screen: the shop opens when the server sends `ECK0` and closes on `EV`. For now it is the reserve panel: first the
+  offers ("nome: preço", column "Comprar"), then the bag (column "Vender"), one unit per click; the "x" sends `EV`.
 
-## 4b. A loja pelo molde do pacote
+## 4b. The shop through the package template
 
-Com o pacote real a loja é desenhada pelo molde `UI_NpcShop` (o painel de reserva fica para pacote sem o molde):
+With the real package the shop is drawn by the `UI_NpcShop` template (the reserve panel stays for a package without the template):
 
-- À esquerda o que o NPC vende, à direita a bolsa. Cada lado é um visor de lista de itens; a lista em si o original
-  cria na hora, dentro da caixa do visor, então aqui as linhas são desenhadas nessa caixa: ícone, nome e, à direita,
-  o preço (loja) ou a quantidade (bolsa). Linha de 20 pontos.
-- Um clique numa linha escolhe o item (a linha fica destacada). Só um item fica escolhido, de um lado ou do outro.
-- No meio, o visor do item escolhido: nome, nível, tipo, figura, descrição e, para item da loja, o preço. Sem item
-  escolhido o visor não aparece.
-- Item da loja escolhido: aparece "Comprar" com a seta para a bolsa. Item da bolsa escolhido: aparece "Vender" com a
-  seta para a loja. Cada clique no botão compra ou vende uma unidade.
-- Embaixo da bolsa, os kamas do personagem. O botão de fechar avisa o servidor (`EV`).
+- On the left what the NPC sells, on the right the bag. Each side is an item list viewer; the list itself the original
+  creates on the spot, inside the viewer's box, so here the rows are drawn in that box: icon, name and, on the right,
+  the price (shop) or the quantity (bag). Row of 20 points.
+- Clicking a row chooses the item (the row is highlighted). Only one item is chosen, on one side or the other.
+- In the middle, the viewer of the chosen item: name, level, type, figure, description and, for a shop item, the price. With no item
+  chosen the viewer does not appear.
+- Shop item chosen: "Comprar" appears with the arrow to the bag. Bag item chosen: "Vender" appears with the
+  arrow to the shop. Each click on the button buys or sells one unit.
+- Below the bag, the character's kamas. The close button notifies the server (`EV`).
 
-A conferir e a fazer nesta janela: quantidade a comprar ou vender de uma vez, filtros por tipo (desenhados, sem
-efeito), efeitos e condições do item no visor, retrato do NPC, barra de carga, preço de venda.
+To check and to do in this window: quantity to buy or sell at once, filters by type (drawn, without
+effect), the item's effects and conditions in the viewer, NPC portrait, load bar, sale price.
 
-## 5. A conferir e a fazer
+## 5. To check and to do
 
-- O balão é desenhado por código próprio com as cores do estilo do molde; o original monta a fala e as respostas num
-  componente à parte e redimensiona a janela. A quebra de linha aqui é por número de caracteres, lá por largura.
-- A ilustração grande do NPC ao lado do balão (das ilustrações, ainda não convertidas).
-- Ações do menu ainda não feitas (trocar, mascotes, montaria) aparecem apagadas.
-- Missões, trocas entre jogadores, banco e ofícios: próximas partes do C20.
-- Provado contra o servidor falso (diálogo de duas falas; loja com duas ofertas, compra, recusa, venda); contra o
-  servidor real, não.
+- The balloon is drawn by its own code with the colors of the template's style; the original assembles the speech and the answers in a
+  separate component and resizes the window. Line breaking here is by number of characters, there by width.
+- The NPC's large illustration beside the balloon (from the illustrations, not yet converted).
+- Menu actions not yet done (exchange, pets, mount) appear grayed out.
+- Quests, player-to-player trades, bank and professions: next parts of C20.
+- Proven against the fake server (dialogue with two speeches; shop with two offers, purchase, refusal, sale); against the
+  real server, not.
 
-## 6. Ações das respostas (volta dlg)
+## 6. Answer actions (dlg round)
 
-Cada resposta do diálogo pode fazer uma ação do jogo além de mostrar outra pergunta. Tabela de formato em `46-formato-de-dados.md` §6.17.
+Each answer of the dialogue can perform a game action besides showing another question. Format table in `46-formato-de-dados.md` §6.17.
 
-| Ação | O que o jogo faz | Estado |
+| Action | What the game does | Status |
 |---|---|---|
-| `P<pergunta>` | mostra a pergunta seguinte | feita |
-| `F`, `X` | fecha o diálogo (`X` é ação complexa ainda não feita) | feita |
-| `J<ofício>[,<sucesso>[,<falha>]]` | aprende o ofício (§16 de `45-coleta.md`) | feita |
-| `G<item>,<quantidade>` | dá (quantidade acima de zero) ou tira (abaixo de zero) itens da bolsa | feita |
-| `K<quantia>` | soma kamas (negativo tira); sem kamas suficientes, recusa | feita |
-| `T<mapa>,<célula>` | troca de mapa, como uma saída (§7) | feita |
-| `M<missão>` | começa a missão na primeira etapa e manda `Im054;<missão>` (spec 41 §26) | feita |
-| `A<missão>` | passa para a etapa seguinte quando os objetivos da atual estão feitos (spec 41 §26) | feita |
+| `P<pergunta>` | shows the next question | done |
+| `F`, `X` | closes the dialogue (`X` is a complex action not yet done) | done |
+| `J<ofício>[,<sucesso>[,<falha>]]` | learns the profession (§16 of `45-coleta.md`) | done |
+| `G<item>,<quantidade>` | gives (quantity above zero) or takes (below zero) items from the bag | done |
+| `K<quantia>` | adds kamas (negative takes); without enough kamas, refuses | done |
+| `T<mapa>,<célula>` | map change, like an exit (§7) | done |
+| `M<missão>` | starts the quest at the first stage and sends `Im054;<missão>` (spec 41 §26) | done |
+| `A<missão>` | moves to the next stage when the current stage's objectives are done (spec 41 §26) | done |
 
-Regras comuns, em palavras nossas:
+Common rules, in our own words:
 
-- Uma ação só roda se a resposta estiver na pergunta que está na tela (regra já existente).
-- Quando a ação termina sem mostrar outra pergunta, o diálogo fecha (`DV`).
-- Ação que mexe na bolsa ou nos kamas manda o que o jogo manda para isso: `Im` com o texto da mudança, `Ow` (peso e
-  pods) quando a bolsa muda, a ficha (`STATS`) quando os kamas mudam.
-- Quantidade zero não é uma linha válida da tabela.
+- An action only runs if the answer is in the question on screen (existing rule).
+- When the action ends without showing another question, the dialogue closes (`DV`).
+- An action that touches the bag or the kamas sends what the game sends for it: `Im` with the text of the change, `Ow` (weight and
+  pods) when the bag changes, the sheet (`STATS`) when the kamas change.
+- A zero quantity is not a valid line of the table.
 
-### 6.1 Pendências desta volta
+### 6.1 Pending items from this round
 
-- **Teleporte**: feito na volta tp (§7).
-- **Banco e loja abertos por resposta**: não há ação para eles na tabela; o gerador deve escrever `X` para essas respostas.
-- **Tirar item sem ter a quantidade**: o jogo, pelo que se observa, tira o que houver e manda a mensagem com a quantidade
-  pedida. Seguimos isso; confirmar no jogo oficial.
-- **Ações de outros tipos** (sorte, montaria, combate, morfose e as outras): não lidas; a tabela recusa a linha
-  com o número, como já acontece com o que não entende.
+- **Teleport**: done in the tp round (§7).
+- **Bank and shop opened by answer**: there is no action for them in the table; the generator must write `X` for these answers.
+- **Taking an item you do not have in the quantity**: the game, as far as observed, takes what there is and sends the message with the
+  requested quantity. We follow this; confirm in the official game.
+- **Actions of other types** (luck, mount, combat, morph and the others): not read; the table refuses the line
+  with the number, as already happens with what it does not understand.
 
-## 7. Teleporte pela resposta (volta tp)
+## 7. Teleport by answer (tp round)
 
-Fecha a pendência de teleporte de §6.1. A ação `T<mapa>,<célula>` leva o personagem a outro mapa. Regras do jogo, em
-palavras nossas.
+Closes the teleport pending item of §6.1. The action `T<mapa>,<célula>` takes the character to another map. Game rules, in
+our own words.
 
-### 7.1 O que acontece
+### 7.1 What happens
 
-1. O diálogo termina primeiro: sai `DV`, como em toda resposta que não mostra outra pergunta.
-2. O personagem muda de mapa como numa saída do mapa: quem fica no mapa de origem é avisado da saída (`GM|-`), e o personagem recebe o mapa de destino
-   (`GDM`, com a data e a chave do mapa). O cliente pede o conteúdo (`GI`), que o põe na célula da resposta.
-3. A célula da resposta fica como lugar do personagem, na memória e no arquivo, como a célula de chegada de uma saída.
+1. The dialogue ends first: `DV` goes out, as in every answer that does not show another question.
+2. The character changes map as on a map exit: whoever stays on the origin map is notified of the exit (`GM|-`), and the character receives the destination map
+   (`GDM`, with the map's date and key). The client asks for the content (`GI`), which places it at the answer's cell.
+3. The answer's cell becomes the character's place, in memory and in the file, as the arrival cell of an exit.
 
-### 7.2 Quando não muda de mapa
+### 7.2 When it does not change map
 
-- O personagem está em luta: o jogo não troca de mapa no meio dela.
-- O mapa não existe no nosso dado de mapas.
-- A célula não existe no mapa: quando o servidor tem a grade do mapa, a célula precisa estar nela; sem a grade, só
-  uma célula de número zero ou mais é aceita.
+- The character is in a fight: the game does not change map in the middle of it.
+- The map does not exist in our map data.
+- The cell does not exist on the map: when the server has the map's grid, the cell must be on it; without the grid, only
+  a cell of number zero or more is accepted.
 
-Em qualquer caso o diálogo termina (`DV`) e o personagem fica onde estava.
+In any case the dialogue ends (`DV`) and the character stays where it was.
 
-### 7.3 Pendências desta volta
+### 7.3 Pending items from this round
 
-- **Pacote de ação do teleporte**: a referência manda um pacote de fim de ação (`GA2`) ao teleportar. O servidor não tem
-  esse pacote, e a saída por caminhada também não o manda. Não portado. Se o cliente precisa dele, confirmar no jogo
-  oficial.
-- **Ordem do `DV` e do mapa**: o `DV` sai antes do `GDM`. A referência não deixa a ordem clara neste ponto; escolhemos
-  a que fecha o diálogo antes de carregar o mapa. Confirmar no jogo oficial.
-- **Prisão**: a referência recusa a troca a quem está preso, salvo a partir de uma célula especial. O servidor não tem
-  estado de prisão; a checagem fica de fora.
-- **Teleporte com a grade ausente**: sem a grade do mapa, qualquer célula de número zero ou mais é aceita. O jogo
-  recusa a célula que o mapa não tem; a conferência fica para quando a grade estiver em todos os mapas.
-- **Comunidade**: não consultada nesta volta para o teleporte; a regra segue a referência.
+- **Teleport action packet**: the reference sends an end-of-action packet (`GA2`) when teleporting. The server does not have
+  this packet, and the walking exit does not send it either. Not ported. If the client needs it, confirm in the
+  official game.
+- **Order of `DV` and the map**: the `DV` goes out before the `GDM`. The reference does not make the order clear at this point; we chose
+  the one that closes the dialogue before loading the map. Confirm in the official game.
+- **Prison**: the reference refuses the change to whoever is imprisoned, except from a special cell. The server has no
+  prison state; the check is left out.
+- **Teleport with the grid absent**: without the map's grid, any cell of number zero or more is accepted. The game
+  refuses the cell that the map does not have; the check waits until the grid is on all maps.
+- **Community**: not consulted in this round for the teleport; the rule follows the reference.

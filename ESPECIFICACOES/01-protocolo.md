@@ -1,91 +1,91 @@
-# 01 — Protocolo de rede (login e jogo)
+# 01 — Network protocol (login and game)
 
-Especificação em palavras próprias, montada por observação do tráfego (cliente falso em Python do autor,
-sonda de movimento) e por leitura dirigida do servidor emulador. Nenhum trecho de código foi copiado.
-Implementação: `crates/retro-protocol`.
+Specification in our own words, put together by observing the traffic (the author's fake Python client,
+movement probe) and by directed reading of the emulator server. No code excerpt was copied.
+Implementation: `crates/retro-protocol`.
 
-## 1. Transporte
+## 1. Transport
 
-- TCP, texto. Login na porta 450, jogo na 5555 (as do canteiro).
-- **Servidor → cliente:** cada pacote é um texto UTF-8 terminado pelo byte zero.
-- **Cliente → servidor:** cada pacote termina com o byte zero e contém uma ou mais linhas, cada uma terminada
-  por `\n`. Cada linha é uma mensagem. O cliente original manda conta e senha juntas, em duas linhas do mesmo pacote.
-- O leitor precisa aceitar pacote partido em qualquer byte (inclusive no meio de um caractere de vários bytes) e
-  vários pacotes num só `read`. Texto que não é UTF-8 válido não derruba a conexão.
-- O identificador da mensagem não tem tamanho fixo (`HC`, `AlK`, `GDM`). O mesmo par de letras tem sentido diferente
-  em cada direção (`AL` do cliente pede a lista; `ALK` do servidor é a lista).
+- TCP, text. Login on port 450, game on 5555 (the ones of the construction site).
+- **Server → client:** each packet is a UTF-8 text terminated by the zero byte.
+- **Client → server:** each packet ends with the zero byte and contains one or more lines, each one terminated
+  by `\n`. Each line is a message. The original client sends account and password together, in two lines of the same packet.
+- The reader must accept a packet split at any byte (including in the middle of a multi-byte character) and
+  several packets in one `read`. Text that is not valid UTF-8 does not drop the connection.
+- The message identifier has no fixed size (`HC`, `AlK`, `GDM`). The same pair of letters has a different meaning
+  in each direction (`AL` from the client asks for the list; `ALK` from the server is the list).
 
-## 2. Alfabeto
+## 2. Alphabet
 
-64 símbolos, nesta ordem: `a`–`z` (0–25), `A`–`Z` (26–51), `0`–`9` (52–61), `-` (62), `_` (63).
-Usado na cifra da senha, nos códigos de célula e direção e no texto das células dos mapas.
+64 symbols, in this order: `a`–`z` (0–25), `A`–`Z` (26–51), `0`–`9` (52–61), `-` (62), `_` (63).
+Used in the password cipher, in the cell and direction codes and in the text of map cells.
 
-## 3. Cifra da senha
+## 3. Password cipher
 
-O login manda `HC` + chave (32 símbolos no emulador). Para o caractere da senha na posição *i*, com código *c*, e o
-caractere da chave na mesma posição, com código *k*, saem dois símbolos: o de índice `(c div 16 + k) mod 64` e o de
-índice `(c mod 16 + k) mod 64`. O resultado leva o prefixo `#1`. A chave precisa ter pelo menos o tamanho da senha.
+The login sends `HC` + key (32 symbols in the emulator). For the password character at position *i*, with code *c*, and the key
+character at the same position, with code *k*, two symbols come out: the one at index `(c div 16 + k) mod 64` and the one at index
+`(c mod 16 + k) mod 64`. The result takes the prefix `#1`. The key must be at least as long as the password.
 
-## 4. Sequência de entrada
+## 4. Entry sequence
 
-Setas: `→` cliente manda, `←` servidor manda. Entre colchetes, mensagens que podem vir no meio e devem ser toleradas.
+Arrows: `→` the client sends, `←` the server sends. In square brackets, messages that may come in the middle and must be tolerated.
 
-| # | Onde | Mensagem | Significado |
+| # | Where | Message | Meaning |
 |---|---|---|---|
-| 1 | login | ← `HC<chave>` | chave da senha |
-| 2 | login | → `1.39.8` | versão (linha sem prefixo) |
-| 3 | login | → `<conta>` e `#1<senha cifrada>` | duas linhas sem prefixo, num pacote |
-| 4 | login | → `Af` | pede a fila |
-| 5 | login | ← [`Af<pos>|...`, `Ad<apelido>`, `Ac<comunidade>`, `AH<servidores>`] `AlK<0|1>` [`AQ<pergunta>`] | conta aceita; 1 = moderador |
-| 5' | login | ← `AlE<motivo>[detalhe]` | recusa: `f` dados errados, `v` versão, `b` banida, `d` já conectada, `k` banimento com prazo, `r` falta apelido |
-| 6 | login | → `Ax` ; ← `AxK<assinatura>|<servidor>,<personagens>|...` | servidores onde a conta tem personagem |
-| 7 | login | → `AX<servidor>` ; ← `AYK<host>:<porta>;<bilhete>` | onde fica o jogo e o bilhete |
-| 7' | login | ← `AXE<motivo>` | `d` indisponível (logo depois de ligar o jogo leva segundos para se anunciar: tentar de novo), `f` cheio, `r` sem permissão |
-| 8 | jogo | ← `HG` | cumprimento ao conectar |
-| 9 | jogo | → `AT<bilhete>` ; ← `ATK<x>` ou `ATE` | entrada pelo bilhete |
-| 10 | jogo | → `AV` ; ← `AV<n>` | versão regional |
-| 11 | jogo | → `AL` ; ← `ALK<assinatura>|<n>|<personagem>|...` | lista |
-| 12 | jogo | → `AA<nome>|<classe>|<sexo>|<cor1>|<cor2>|<cor3>` ; ← `AAK` e de novo `ALK...`, ou `AAE<motivo>` | criação; motivo `a` nome existe, `f` conta cheia, `F` falha |
-| 13 | jogo | → `AS<id>` ; ← `ASK|...` ou `ASE` | escolha |
-| 14 | jogo | → `GC1` ; ← `GCK|1|<nome>` ... `GDM|<mapa>|<data>|<chave>` | cria o jogo e manda entrar no mapa |
-| 15 | jogo | → `GI` ; ← [`GM|...`, `GDF|...`, ...] `GDK` | conteúdo do mapa; `GDK` fecha |
+| 1 | login | ← `HC<chave>` | password key |
+| 2 | login | → `1.39.8` | version (line without prefix) |
+| 3 | login | → `<conta>` and `#1<senha cifrada>` | two lines without prefix, in one packet |
+| 4 | login | → `Af` | asks for the queue |
+| 5 | login | ← [`Af<pos>|...`, `Ad<apelido>`, `Ac<comunidade>`, `AH<servidores>`] `AlK<0|1>` [`AQ<pergunta>`] | account accepted; 1 = moderator |
+| 5' | login | ← `AlE<motivo>[detalhe]` | refusal: `f` wrong data, `v` version, `b` banned, `d` already connected, `k` ban with a deadline, `r` missing nickname |
+| 6 | login | → `Ax` ; ← `AxK<assinatura>|<servidor>,<personagens>|...` | servers where the account has a character |
+| 7 | login | → `AX<servidor>` ; ← `AYK<host>:<porta>;<bilhete>` | where the game is and the ticket |
+| 7' | login | ← `AXE<motivo>` | `d` unavailable (right after the game starts it takes seconds to announce itself: try again), `f` full, `r` no permission |
+| 8 | game | ← `HG` | greeting on connecting |
+| 9 | game | → `AT<bilhete>` ; ← `ATK<x>` or `ATE` | entry by the ticket |
+| 10 | game | → `AV` ; ← `AV<n>` | regional version |
+| 11 | game | → `AL` ; ← `ALK<assinatura>|<n>|<personagem>|...` | list |
+| 12 | game | → `AA<nome>|<classe>|<sexo>|<cor1>|<cor2>|<cor3>` ; ← `AAK` and again `ALK...`, or `AAE<motivo>` | creation; reason `a` name exists, `f` account full, `F` failure |
+| 13 | game | → `AS<id>` ; ← `ASK|...` or `ASE` | choice |
+| 14 | game | → `GC1` ; ← `GCK|1|<nome>` ... `GDM|<mapa>|<data>|<chave>` | creates the game and sends entry to the map |
+| 15 | game | → `GI` ; ← [`GM|...`, `GDF|...`, ...] `GDK` | map content; `GDK` closes |
 
-Entre o passo 7 e o 8 o cliente original espera um pouco: o login avisa o jogo da conta por outro canal.
+Between step 7 and 8 the original client waits a little: the login tells the game about the account through another channel.
 
-## 5. Formatos
+## 5. Formats
 
-- **Lista de personagens (`ALK`)**: `ALK<assinatura em ms>|<quantidade>` e, para cada personagem,
-  `|id;nome;nível;figura;cor1;cor2;cor3;equipamento;vendedor;servidor;morto[;mortes]`. Cores em **hexadecimal**
-  minúsculo, `-1` = nenhuma. Equipamento é uma lista separada por vírgulas (aparência).
-- **Criação (`AA`)**: cores em **decimal**, `-1` = nenhuma. Sexo 0 ou 1. O servidor do Dofus aceita classe 1 a 12
-  (o canteiro do autor estendeu até 20).
-- **Escolhido (`ASK`)**: `ASK|id|nome|nível|classe|sexo|figura|cor1|cor2|cor3|inventário` (cores em hexadecimal;
-  classe -1 quando transformado; inventário é uma lista separada por `;`).
-- **Estados dos servidores (`AH`)**: itens `id;estado;completude;pode_entrar` separados por `|`.
-- **Mapa (`GDM`)**: número do mapa, carimbo de data (parte do nome do arquivo do mapa no cliente) e chave de
-  decifração do arquivo (ver `03-mapa.md`).
+- **Character list (`ALK`)**: `ALK<assinatura em ms>|<quantidade>` and, for each character,
+  `|id;nome;nível;figura;cor1;cor2;cor3;equipamento;vendedor;servidor;morto[;mortes]`. Colors in **hexadecimal**
+  lowercase, `-1` = none. Equipment is a list separated by commas (appearance).
+- **Creation (`AA`)**: colors in **decimal**, `-1` = none. Sex 0 or 1. The Dofus server accepts class 1 to 12
+  (the author's construction site extended it to 20).
+- **Chosen (`ASK`)**: `ASK|id|nome|nível|classe|sexo|figura|cor1|cor2|cor3|inventário` (colors in hexadecimal;
+  class -1 when transformed; inventory is a list separated by `;`).
+- **Server states (`AH`)**: items `id;estado;completude;pode_entrar` separated by `|`.
+- **Map (`GDM`)**: map number, timestamp (part of the map file name in the client) and the file's decryption key
+  (see `03-mapa.md`).
 
-## 6. Movimento
+## 6. Movement
 
-- Célula em dois símbolos: `alfabeto[célula div 64]` + `alfabeto[célula mod 64]`.
-- Direção num símbolo, `a` a `h` (0 a 7).
-- Caminho: passos de três símbolos (direção + célula).
-- → `GA001<caminho>`: pede para andar (ação 1, movimento). O caminho pode ter um só passo (direção e destino).
-- ← `GA<n>;1;<ator>;<caminho>`: o servidor confirma a todos do mapa; `<n>` é o número da ação (0 na primeira);
-  o primeiro passo do caminho é a célula de partida (`a` + célula atual).
-- ← `GA;0`: pedido recusado (célula inválida, personagem ocupado...).
-- → `GKK<n>`: o cliente avisa que a animação terminou; só então o servidor move de fato o personagem e,
-  se a célula tiver ação (troca de mapa), manda `GDM|...` do mapa novo; o cliente responde `GI` de novo.
-- → `GKE<n>|<célula>`: o movimento foi interrompido na célula.
-- Outros `GA` (luta: `GAS`, `GAF`, tipos 2, 300, 900...) ficam como texto cru até serem especificados.
+- Cell in two symbols: `alfabeto[célula div 64]` + `alfabeto[célula mod 64]`.
+- Direction in one symbol, `a` to `h` (0 to 7).
+- Path: three-symbol steps (direction + cell).
+- → `GA001<caminho>`: asks to walk (action 1, movement). The path may have a single step (direction and destination).
+- ← `GA<n>;1;<ator>;<caminho>`: the server confirms to everyone on the map; `<n>` is the action number (0 in the first);
+  the first step of the path is the starting cell (`a` + current cell).
+- ← `GA;0`: request refused (invalid cell, character busy...).
+- → `GKK<n>`: the client tells that the animation has ended; only then does the server actually move the character and,
+  if the cell has an action (map change), sends `GDM|...` for the new map; the client replies `GI` again.
+- → `GKE<n>|<célula>`: the movement was interrupted at the cell.
+- Other `GA` (fight: `GAS`, `GAF`, types 2, 300, 900...) stay as raw text until specified.
 
-## 7. Mensagens desconhecidas
+## 7. Unknown messages
 
-Toda mensagem que não está aqui é guardada inteira, como texto, e não interrompe a conversa. Mensagem com prefixo
-conhecido e conteúdo fora do formato é erro de leitura, que quem lê pode transformar em texto cru.
+Every message that is not here is kept whole, as text, and does not interrupt the conversation. A message with a known prefix
+and content outside the format is a read error, which whoever reads it may turn into raw text.
 
-## 8. O que falta especificar (ordem sugerida)
+## 8. What remains to be specified (suggested order)
 
-Conteúdo de `GM` (atores no mapa), `GDF` (estados de objetos), `As` (atributos), `Ow`, `SL` (feitiços), `BN`/`Im`
-(informações), chat (`cM`/`BM`), luta inteira (`GJ`, `GP`, `Gt`, `GTS`/`GTF`, `GA` de feitiço), trocas (`E...`),
-diálogo (`D...`). Ver `PORTE.md`.
+Content of `GM` (actors on the map), `GDF` (object states), `As` (attributes), `Ow`, `SL` (spells), `BN`/`Im`
+(information), chat (`cM`/`BM`), entire fight (`GJ`, `GP`, `Gt`, `GTS`/`GTF`, `GA` of spell), trades (`E...`),
+dialog (`D...`). See `PORTE.md`.

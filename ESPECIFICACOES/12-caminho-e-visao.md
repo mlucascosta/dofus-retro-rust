@@ -1,64 +1,64 @@
-# 12 — Grade, caminho, linha de visão e zonas (C11, C12)
+# 12 — Grid, path, line of sight and zones (C11, C12)
 
-Implementação: `retro_game::grid`, `retro_game::pathfinding`, `retro_game::sight`. Escrito a partir do comportamento do
-servidor real, medido com um rig de teste que
-roda as regras isoladas; nada de código copiado.
+Implementation: `retro_game::grid`, `retro_game::pathfinding`, `retro_game::sight`. Written from the behavior of the
+real server, measured with a test rig that
+runs the rules in isolation; no code copied.
 
-## Grade
+## Grid
 
-Números de célula como em `03-mapa.md` (linhas alternadas de `w` e `w − 1`). Todas as contas usam inteiros com sinal
-e divisão que corta para zero (vale também para números negativos, que aparecem nas regras de visão e zona).
+Cell numbers as in `03-mapa.md` (alternating rows of `w` and `w − 1`). All calculations use signed integers
+and division that truncates toward zero (also true for negative numbers, which appear in the sight and zone rules).
 
-- Coordenadas: `y = c ÷ (2w − 1) − ((c mod (2w − 1)) mod w)`; `x = (c − (w − 1)·y) ÷ w`.
-- Distância: `|Δx| + |Δy|`.
-- Vizinho na direção `d`: 0 `+1`, 1 `+w`, 2 `+(2w − 1)`, 3 `+(w − 1)`, 4 `−1`, 5 `−w`, 6 `−(2w − 1)`, 7 `−(w − 1)`.
-  Em luta, as direções pares (retas da tela) não valem. Se o vizinho cai na **borda**, não há vizinho (−1).
-- Borda: com `y' = (c mod t) mod w − c ÷ t` (`t = 2w − 1`) e `x' = (c + y'·(w − 1)) ÷ w`, a célula é borda quando
-  `x' − y' = 0`, `x' + y' = 2(w − 1)`, `x' − y' = 2(h − 1)` ou `x' + y' = 0`.
-- Anda: ativa e movimento > 0 fora de luta; movimento ≥ 2 em luta. (O servidor também consulta objetos interativos
-  da célula, que dependem de tabelas do servidor; o cliente não as tem, e o rig roda sem elas.)
+- Coordinates: `y = c ÷ (2w − 1) − ((c mod (2w − 1)) mod w)`; `x = (c − (w − 1)·y) ÷ w`.
+- Distance: `|Δx| + |Δy|`.
+- Neighbor in direction `d`: 0 `+1`, 1 `+w`, 2 `+(2w − 1)`, 3 `+(w − 1)`, 4 `−1`, 5 `−w`, 6 `−(2w − 1)`, 7 `−(w − 1)`.
+  In fights, the even directions (the screen's straight lines) do not apply. If the neighbor falls on the **edge**, there is no neighbor (−1).
+- Edge: with `y' = (c mod t) mod w − c ÷ t` (`t = 2w − 1`) and `x' = (c + y'·(w − 1)) ÷ w`, the cell is an edge when
+  `x' − y' = 0`, `x' + y' = 2(w − 1)`, `x' − y' = 2(h − 1)` or `x' + y' = 0`.
+- Walkable: active and movement > 0 outside fights; movement ≥ 2 in fights. (The server also consults the interactive objects
+  of the cell, which depend on server tables; the client does not have them, and the rig runs without them.)
 
-## Busca de caminho (cliente)
+## Path search (client)
 
-A* nas 8 direções (4 em luta), só por células que andam e não ocupadas; custo do passo = comprimento dele na tela
-(53 nas horizontais, 27 nas verticais, ~29,7 nas diagonais); estimativa = distância na tela até o destino. Empates: o
-que entrou antes na fila. O original pode escolher outro caminho do mesmo comprimento; o servidor aceita qualquer
-caminho válido. **A conferir com o cliente aberto**: custo de cada direção (hoje, a distância na tela).
+A* in 8 directions (4 in fights), only through walkable and unoccupied cells; step cost = its length on screen
+(53 for horizontals, 27 for verticals, ~29.7 for diagonals); estimate = on-screen distance to the target. Ties: the
+one that entered the queue first. The original may choose another path of the same length; the server accepts any
+valid path. **To check with the client open**: the cost of each direction (today, the on-screen distance).
 
-Compressão para o protocolo: um passo por trecho reto, com a direção e a célula do fim do trecho; trecho com mais de
-64 células é partido.
+Compression for the protocol: one step per straight stretch, with the direction and the cell at the end of the stretch; a stretch of more than
+64 cells is split.
 
-## Conferência de um caminho (servidor, fora de luta)
+## Checking a path (server, outside fights)
 
-Destino que não anda → recusa. Para cada trecho (direção `d`, célula `T`), a partir da célula atual, até 64 vezes:
-o próximo vizinho em `d`; se é `T`, o trecho vale se `T` anda (senão para na anterior, sem contar o último passo); se
-não é `T`: número fora do mapa → segue; célula com ação de fim de movimento → para nela; célula que não anda → para
-na anterior (contando o passo). Sem chegar a `T` em 64 passos → caminho inválido (o servidor responde com um
-movimento sem sair do lugar). Parar com 0 passos = recusa.
+A destination that is not walkable → refused. For each stretch (direction `d`, cell `T`), from the current cell, up to 64 times:
+the next neighbor in `d`; if it is `T`, the stretch counts if `T` is walkable (otherwise it stops at the previous one, not counting the last step); if
+it is not `T`: number off the map → continue; cell with an end-of-movement action → stop on it; cell that is not walkable → stop at
+the previous one (counting the step). Without reaching `T` in 64 steps → invalid path (the server answers with a
+movement that does not leave the spot). Stopping with 0 steps = refused.
 
-## Linha de visão (regra do servidor)
+## Line of sight (server rule)
 
-Lista as células "do meio": enquanto a distância entre as duas pontas for maior que 2 (até 300 voltas), anda as duas
-pontas uma para a outra, na direção de luta do eixo com maior diferença (`x`: direções 1/5; `y`: 3/7); empate de
-eixos na primeira volta = diagonal perfeita (anda reta da primeira até a segunda, sem regra de luta, até 100
-passos); empate depois = troca de eixo. Cada ponta nova entra na lista. Se a distância final é 2, entra a célula do
-meio. Há visão se nenhuma célula da lista (dentro do mapa) tem o bit de visão desligado.
+Lists the "middle" cells: while the distance between the two ends is greater than 2 (up to 300 turns), moves both ends toward each other,
+in the fight direction of the axis with the larger difference (`x`: directions 1/5; `y`: 3/7); an axis tie on the first turn = perfect diagonal (goes straight from the first to the second, with no fight rule, up to 100
+steps); a tie later = axis switch. Each new end enters the list.
+If the final distance is 2, the middle cell enters.
+There is sight if no cell in the list (within the map) has its sight bit turned off.
 
-## Zonas
+## Zones
 
-`<letra><tamanho>` (tamanho no alfabeto de 64): `C` círculo (expande `tamanho` vezes pelas 4 direções de luta), `X`
-cruz (`tamanho` passos em cada direção de luta), `L` linha (`tamanho` passos depois do alvo, na direção de luta em
-que o alvo está em reta a partir de quem lança; sem reta, só o alvo); `P` e as não implementadas no servidor (`T`,
-`O`, `D`, `R`) = só o alvo. Só entram células dentro do mapa, sem repetir.
+`<letra><tamanho>` (size in the 64-symbol alphabet): `C` circle (expands `tamanho` times in the 4 fight directions), `X`
+cross (`tamanho` steps in each fight direction), `L` line (`tamanho` steps past the target, in the fight direction in which the target is in a straight line from the caster;
+with no straight line, only the target); `P` and those not implemented on the server (`T`,
+`O`, `D`, `R`) = only the target. Only cells inside the map enter, without repeats.
 
-## Conferido (19/11/2026, nuvem)
+## Checked (19/11/2026, cloud)
 
-rig contra o servidor real, em 150 mapas reais (um a cada ~60 scripts de mapa do servidor),
-sorteio fixo: **2.480 caminhos da busca aceitos com o mesmo número de passos e o mesmo caminho devolvido; 1.483
-caminhos sorteados (retos, muitos errados) com a mesma conferência; 2.550 linhas de visão; 1.200 zonas; 2.550
-distâncias — 0 diferenças.** Teste: `retro-game/tests/real_server.rs` (atrás de `DOFUS_RETRO_SERVER_DATA` e
-`DOFUS_RETRO_RIG`); os casos do repositório são sintéticos (`tests/caminho_sintetico.rs`).
+rig against the real server, on 150 real maps (one per ~60 server map scripts),
+fixed draw: **2.480 search paths accepted with the same number of steps and the same path returned; 1.483
+random paths (straight ones, many wrong) with the same check; 2.550 lines of sight; 1.200 zones; 2.550
+distances — 0 differences.** Test: `retro-game/tests/real_server.rs` (behind `DOFUS_RETRO_SERVER_DATA` and
+`DOFUS_RETRO_RIG`); the repository's cases are synthetic (`tests/caminho_sintetico.rs`).
 
-Fora do medido: ações de fim de movimento (dependem dos scripts do servidor; o cliente não as conhece e o servidor
-corta o caminho nelas), monstros agressivos, objetos interativos e as regras de luta (tacle, armadilhas, células
-ocupadas), que são da fase de luta.
+Outside what was measured: end-of-movement actions (they depend on the server's scripts; the client does not know them and the server
+cuts the path at them), aggressive monsters, interactive objects and the fight rules (tackle, traps, occupied cells),
+which belong to the fight phase.

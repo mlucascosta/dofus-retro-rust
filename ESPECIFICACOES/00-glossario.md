@@ -1,26 +1,26 @@
-# 00 — Glossário: termos das especificações ↔ nomes no código
+# 00 — Glossary: specification terms ↔ code names
 
-Regra do autor (19/11/2026): textos de jogador e documentos em português do Brasil; o código Rust (crates, módulos,
-arquivos, tipos, funções, campos, variáveis, constantes, features, testes, opções de linha de comando e comentários)
-em inglês, no padrão do ecossistema. As especificações continuam em português e citam os nomes do código em inglês.
-Esta tabela liga os dois. Os nomes dos formatos e as chaves dos arquivos do pacote de dados (`folha-2`, `sons-1`,
-`quadros`, `casas_de_cor`...) **não** mudaram: são contrato com os conversores (ver `PORTE.md`).
+Author's rule (19/11/2026): player-facing texts and documents in Brazilian Portuguese; the Rust code (crates, modules,
+files, types, functions, fields, variables, constants, features, tests, command-line options and comments) in English,
+following the ecosystem standard. The specifications remain in Portuguese and cite the code names in English.
+This table links the two. The names of the formats and the keys of the data pack files (`folha-2`, `sons-1`,
+`quadros`, `casas_de_cor`...) **did not** change: they are a contract with the converters (see `PORTE.md`).
 
-## Crates e binários
+## Crates and binaries
 
-| Antes (português) | Agora (código) | O que é |
+| Before (Portuguese) | Now (code) | What it is |
 |---|---|---|
-| `retro-protocolo` | `retro-protocol` | protocolo de rede |
-| `retro-dados` | `retro-data` | leitores de arquivos e formatos de destino |
-| `retro-jogo` | `retro-game` | núcleo sem janela |
-| `cliente-sem-tela` | `headless-client` | cliente sem tela (binário de prova) e servidor falso |
-| `cliente` | `client` | o jogo com janela |
-| `conversor` (binário `retro-conversor`) | `converter` (binário `retro-converter`) | conversores de SWF |
-| feature `janela` / `som` | feature `window` / `sound` | janela leve e áudio do `client` |
+| `retro-protocolo` | `retro-protocol` | network protocol |
+| `retro-dados` | `retro-data` | readers for files and target formats |
+| `retro-jogo` | `retro-game` | core without a window |
+| `cliente-sem-tela` | `headless-client` | headless client (proof binary) and fake server |
+| `cliente` | `client` | the game with a window |
+| `conversor` (binário `retro-conversor`) | `converter` (binário `retro-converter`) | SWF converters |
+| feature `janela` / `som` | feature `window` / `sound` | lightweight window and audio of the `client` |
 
-## Termos
+## Terms
 
-| Termo nas especificações | Nome no código |
+| Term in the specifications | Name in the code |
 |---|---|
 | ação (de jogo) | action (`GameAction`) |
 | alfabeto (64 símbolos) | alphabet (`ALPHABET`) |
@@ -116,9 +116,9 @@ Esta tabela liga os dois. Os nomes dos formatos e as chaves dos arquivos do paco
 | apelido | nickname (`Screen::Nickname`, `ChooseNickname`) |
 | reserva (interface própria) | reserve |
 
-## Opções de linha de comando
+## Command-line options
 
-| Antes | Agora |
+| Before | Now |
 |---|---|
 | `--conta`, `--senha` | `--account`, `--password` |
 | `--servidor`, `--nome`, `--classe`, `--sexo`, `--versao` | `--server`, `--name`, `--breed`, `--gender`, `--version` |
@@ -126,10 +126,10 @@ Esta tabela liga os dois. Os nomes dos formatos e as chaves dos arquivos do paco
 | `--pacote` | `--pack` |
 | `--sintetico` | `--synthetic` |
 | `--sem-janela`, `--captura` | `--headless`, `--capture` |
-| (novo) | `--shot`, `--map`, `--cell`, `--sprite`, `--fight`, `--time` (quadros sem servidor; desde 19/11 também `tela-entrada.png` e `tela-personagens.png` pela interface do pacote) |
+| (new) | `--shot`, `--map`, `--cell`, `--sprite`, `--fight`, `--time` (frames without a server; since 19/11 also `tela-entrada.png` and `tela-personagens.png` through the data pack's interface) |
 | `--andar`, `--tempo-por-celula` | `--walk`, `--time-per-cell` |
 | `--tempo`, `--espera`, `--host-do-login` | `--timeout`, `--wait`, `--use-login-host` |
-| `retro-conversor idioma, mapas, importar-mapas, documentos, indice, completude` | `retro-converter lang, maps, import-maps, docs, index, completeness` (os nomes antigos ainda funcionam) |
+| `retro-conversor idioma, mapas, importar-mapas, documentos, indice, completude` | `retro-converter lang, maps, import-maps, docs, index, completeness` (the old names still work) |
 
-Variáveis de ambiente: `DOFUS_RETRO_DADOS`, `DOFUS_RETRO_SERVER_DATA`, `DOFUS_RETRO_RIG`,
+Environment variables: `DOFUS_RETRO_DADOS`, `DOFUS_RETRO_SERVER_DATA`, `DOFUS_RETRO_RIG`,
 `DOFUS_RETRO_CAPTURA`, `DOFUS_RETRO_CLIENTE`, `DOFUS_RETRO_IDIOMA`, `DOFUS_RETRO_QUADROS`.

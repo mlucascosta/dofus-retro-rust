@@ -1,18 +1,18 @@
-# 07 — Sons: arquivos, índice e regra de música por mapa
+# 07 — Sounds: files, index and music-per-map rule
 
-Leitor: `retro_data::sound` (`SoundIndex`, `mp3_frame`, `mp3_duration`, `map_track`).
-Conversor: perfil `sons` dos conversores (sem desenhista externo).
+Reader: `retro_data::sound` (`SoundIndex`, `mp3_frame`, `mp3_duration`, `map_track`).
+Converter: `sons` profile of the converters (no external designer).
 
-## Origem
+## Origin
 
-- `audio/musics.swf`: 42 sons; `audio/effects.swf`: 905 sons. Todos MP3 (músicas estéreo 44,1 kHz; efeitos quase todos
-  mono, 11 a 44 kHz), cada um com nome exportado (músicas: o próprio nome do arquivo, como `x.mp3`; efeitos: nomes
-  de arquivo ou nomes de monstro e ação, sem extensão).
-- Cada som tem, no arquivo, o número de amostras e a taxa: a duração sai daí, sem decodificar.
-- O bloco de som traz 2 bytes de atraso inicial antes do MP3; o conversor os tira e grava o MP3 como veio, sem
-  recodificar. Formato PCM (se aparecer) vira WAV; nenhum som do 1.39.8 é PCM.
+- `audio/musics.swf`: 42 sounds; `audio/effects.swf`: 905 sounds. All MP3 (music stereo 44.1 kHz; effects almost all
+  mono, 11 to 44 kHz), each with an exported name (music: the file name itself, such as `x.mp3`; effects: file names
+  or monster and action names, without extension).
+- Each sound has, in the file, the sample count and the rate: the duration comes from there, without decoding.
+- The sound block carries 2 bytes of initial delay before the MP3; the converter strips them and writes the MP3 as it
+  came, without re-encoding. PCM format (if it appears) becomes WAV; no sound in 1.39.8 is PCM.
 
-## Destino
+## Destination
 
 ```
 sons/musicas/<nome exportado>.mp3
@@ -22,51 +22,51 @@ sons/sons.json
 
 `sons.json` (`formato: sons-1`):
 
-| Campo | Conteúdo |
+| Field | Content |
 |---|---|
-| `sons` | lista: `id`, `tipo` (`musica` ou `efeito_sonoro`), `numero` (no idioma `audio`, ou nulo), `nome`, `arquivo` (caminho no pacote, ou nulo se o idioma cita um som que não existe), `laco`, `volume` (0–100), `deslocamento`, `indicador_s` (campo `s` do idioma, sem significado conferido), `duracao_ms`, `taxa`, `canais` |
-| `nomes` | nome em minúsculas → id: as constantes legíveis do idioma (`AUMC`, `AUEC`), o nome de arquivo do idioma (com e sem extensão) e o nome exportado |
-| `ambientes` | `numero`, `fundo` (ids dos sons em laço), `esporadicos` (ids sorteados), `intervalo_min_s`, `intervalo_max_s` |
-| `nomes_de_ambiente` | constantes legíveis de ambiente (`AUAC`) → número |
+| `sons` | list: `id`, `tipo` (`musica` or `efeito_sonoro`), `numero` (in the `audio` language, or null), `nome`, `arquivo` (path in the pack, or null if the language cites a sound that does not exist), `laco`, `volume` (0–100), `deslocamento`, `indicador_s` (`s` field of the language, meaning not verified), `duracao_ms`, `taxa`, `canais` |
+| `nomes` | lowercase name → id: the readable constants of the language (`AUMC`, `AUEC`), the language's file name (with and without extension) and the exported name |
+| `ambientes` | `numero`, `fundo` (ids of the looping sounds), `esporadicos` (ids drawn at random), `intervalo_min_s`, `intervalo_max_s` |
+| `nomes_de_ambiente` | readable ambience constants (`AUAC`) → number |
 
-Ids: `musica/<n>` e `efeito_sonoro/<n>` pelo número do idioma; os sons que só têm nome (pedidos pelo código das
-figuras e dos feitiços) ficam `efeito_sonoro/nome/<nome>`. O nome do idioma e o exportado casam sem diferença de
-caixa (3 efeitos só casam assim).
+Ids: `musica/<n>` and `efeito_sonoro/<n>` by the language number; the sounds that have only a name (requested by the
+code of figures and spells) are `efeito_sonoro/nome/<nome>`. The language name and the exported one match without
+case difference (3 effects match only this way).
 
-## Ligação com o idioma `audio`
+## Link with the `audio` language
 
-`AUM` (músicas) e `AUE` (efeitos) são listas indexadas pelo número, com `f` (arquivo), `l` (laço), `v` (volume),
-`o` (deslocamento), `s`. Conferido no 1.39.8: as 42 músicas e os 766 efeitos numerados casam com um som exportado; 139
-efeitos exportados não têm número (são pedidos pelo nome).
+`AUM` (music) and `AUE` (effects) are lists indexed by number, with `f` (file), `l` (loop), `v` (volume),
+`o` (offset), `s`. Checked in 1.39.8: the 42 musics and the 766 numbered effects match an exported sound; 139
+exported effects have no number (they are requested by name).
 
-## Sons pedidos pelo código
+## Sounds requested by the code
 
-As figuras, feitiços, itens e cinemáticas pedem sons pelo nome ao objeto de som do programa (evento `som` da folha,
-`05-figura.md`). Dos 876 nomes distintos pedidos pelo código: 429 casam com uma constante `AUEC`, 176 com um nome
-exportado, e o resto não casa com nada (o programa não toca nada; dedução). O conversor das folhas grava o id quando
-acha e nulo quando não.
+The figures, spells, items and cutscenes request sounds by name from the program's sound object (`som` event of the
+sheet, `05-figura.md`). Of the 876 distinct names requested by the code: 429 match an `AUEC` constant, 176 match an
+exported name, and the rest match nothing (the program plays nothing; deduction). The sheet converter writes the id
+when it finds one and null when it does not.
 
-## Que música e que ambiente tocam (regra)
+## Which music and which ambience play (rule)
 
-Regra do jogo:
+Game rule:
 
-1. Ao terminar de carregar um mapa: se `ambianceId` do mapa > 0, começa o ambiente com esse número (`AUA`); se
-   `musicId` > 0, começa a música com esse número, em laço. Mapa com 0 não troca o que já está tocando.
+1. When a map finishes loading: if the map's `ambianceId` > 0, the ambience with that number (`AUA`) starts; if
+   `musicId` > 0, the music with that number starts, looping. A map with 0 does not change what is already playing.
    (`retro_data::sound::map_track`.)
-2. Ao fim de uma luta, volta a música do mapa (`musicId`).
-3. Música de luta: o programa lê números de `AUMC` por nome (`FIGHT_<região>`); **qual nome usa em cada luta: regra ainda não
-   confirmada** (precisa do programa). Hipótese: pela superárea/área do mapa.
+2. At the end of a fight, the map's music (`musicId`) returns.
+3. Fight music: the program reads numbers from `AUMC` by name (`FIGHT_<região>`); **which name each fight uses: rule
+   not yet confirmed** (needs the program). Hypothesis: by the map's super-area/area.
 
-Medido nos 9.460 mapas: 8.162 têm `musicId` > 0 (8.158 desses existem em `AUM`); 7.691 têm `ambianceId` > 0 (todos
-existem em `AUA`). A lista de músicas da subárea (`MA.sa[...].m`, idioma `maps`) tem sempre uma música; ela coincide
-com o `musicId` do mapa em só 2.054 dos 8.162 mapas com música. **Para que serve a lista da subárea: regra ainda não confirmada**
-(o carregamento do mapa usa só o `musicId`; precisa do programa).
+Measured on the 9,460 maps: 8,162 have `musicId` > 0 (8,158 of those exist in `AUM`); 7,691 have `ambianceId` > 0
+(all exist in `AUA`). The subarea's music list (`MA.sa[...].m`, `maps` language) always has one music; it coincides
+with the map's `musicId` in only 2,054 of the 8,162 maps with music. **What the subarea list is for: rule not yet
+confirmed** (map loading uses only `musicId`; needs the program).
 
-Ambiente: toca os sons de `fundo` em laço e, a cada intervalo sorteado entre `intervalo_min_s` e `intervalo_max_s`,
-um dos `esporadicos` (dedução pelos nomes dos campos; a confirmar com o programa).
+Ambience: plays the `fundo` sounds in a loop and, at each interval drawn between `intervalo_min_s` and
+`intervalo_max_s`, one of the `esporadicos` (deduction from the field names; to be confirmed with the program).
 
-## Conferência nos arquivos reais
+## Check on the real files
 
-947 sons extraídos em 0,8 s (98,9 MB). Amostra de 60 aberta por um decodificador externo: 60 decodificam; em 54 a
-duração bate (±80 ms) com a do arquivo; nos 6 restantes (todos efeitos só com nome) o decodificador estima 0,2 s a
-mais (estimativa por taxa média; a duração do arquivo é a de referência).
+947 sounds extracted in 0.8 s (98.9 MB). Sample of 60 opened by an external decoder: 60 decode; in 54 the duration
+matches (±80 ms) the file's; in the remaining 6 (all effects with only a name) the decoder estimates 0.2 s more
+(estimate by average rate; the file's duration is the reference).

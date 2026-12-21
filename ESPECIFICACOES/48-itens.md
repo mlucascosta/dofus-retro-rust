@@ -1,269 +1,269 @@
-# 48. Itens: modelo, vestir, condições e conjuntos
+# 48. Items: model, equipping, conditions and sets
 
-Este documento descreve o que é um item para o servidor, as regras para vesti-lo, a linguagem das condições de
-equipamento e os bônus dos conjuntos (panóplias). A lista do protocolo (`OM`, `Od`, `Ow`, `As`) está na spec 17 §3; aqui
-estão as regras. Tudo é regra do jogo; o que o jogo decide por sorteio não aparece, porque vestir não sorteia nada.
+This document describes what an item is for the server, the rules for equipping it, the language of the equipment conditions and the
+set bonuses (panoplies). The protocol list (`OM`, `Od`, `Ow`, `As`) is in spec 17 §3; here are the
+rules. Everything is a game rule; what the game decides by lot does not appear, because equipping draws nothing.
 
-## 1. O que é um item
+## 1. What an item is
 
-**Modelo** (a ficha do item no jogo): número, tipo, nível, peso (pods), preço de venda do NPC, texto de efeitos base,
-número do conjunto (ou nenhum), texto de condições (ou vazio) e, para armas, a informação de duas mãos. O nome não está
-no servidor: pertence ao pacote de dados do cliente.
+**Model** (the item's sheet in the game): number, type, level, weight (pods), NPC sale price, base effects text,
+set number (or none), conditions text (or empty) and, for weapons, the two-handed information. The name is not
+on the server: it belongs to the client's data pack.
 
-**Objeto** (a peça que um personagem carrega): número próprio, modelo, quantidade, posição (`-1` na bolsa, ou o número da
-posição onde está vestido) e texto de efeitos com os valores já sorteados. Os valores sorteados ficam no objeto; o modelo
-só guarda o intervalo. O servidor soma ao personagem o texto de efeitos do objeto, não o do modelo.
+**Object** (the piece a character carries): own number, model, quantity, position (`-1` in the bag, or the number of the
+position where it is worn) and effects text with the values already drawn. The drawn values stay on the object; the model
+only keeps the range. The server adds to the character the object's effects text, not the model's.
 
-**Efeitos que dão característica** (id em hexadecimal no texto, em decimal aqui): vida 110, PA 111, crítico 115,
-alcance 117, força 118, agilidade 119, sorte 123, sabedoria 124, vitalidade 125, inteligência 126, PM 128, iniciativa
-174, prospecção 176. Cada entrada do texto é `id#a#b#c#dado`; o valor é o quarto campo quando não é zero, senão o
-segundo. Outros efeitos (dano, armas, dados de arma, textos) não mudam a ficha.
+**Effects that give a characteristic** (id in hexadecimal in the text, in decimal here): life 110, AP 111, critical 115,
+range 117, strength 118, agility 119, luck 123, wisdom 124, vitality 125, intelligence 126, MP 128, initiative
+174, prospecting 176. Each entry of the text is `id#a#b#c#dado`; the value is the fourth field when it is not zero, otherwise the
+second. Other effects (damage, weapons, weapon data, texts) do not change the sheet.
 
-**Posições**: 0 amuleto, 1 arma, 2 e 4 anéis, 3 cinto, 5 botas, 6 chapéu, 7 capa, 8 mascote, 9 a 14 dofus, 15 escudo,
-16 montaria. As posições 35 a 48 são a barra de itens (consumíveis); o que está nelas não soma característica.
-Cada tipo de item aceita certas posições (arma e ferramenta: 1; anel: 2 ou 4; dofus: 9 a 14; e assim por diante).
+**Positions**: 0 amulet, 1 weapon, 2 and 4 rings, 3 belt, 5 boots, 6 hat, 7 cloak, 8 pet, 9 to 14 dofus, 15 shield,
+16 mount. Positions 35 to 48 are the item bar (consumables); what is in them does not add characteristics.
+Each item type accepts certain positions (weapon and tool: 1; ring: 2 or 4; dofus: 9 to 14; and so on).
 
-## 2. Regras de vestir (`OM<objeto>|<posição>`)
+## 2. Equipping rules (`OM<objeto>|<posição>`)
 
-Ordem em que o jogo confere; a primeira que falha encerra:
+Order in which the game checks; the first one that fails ends it:
 
-1. O objeto precisa ser do personagem e o personagem não pode estar numa troca; em luta, só enquanto a luta não começou
-   (a fase de posicionamento ainda permite).
-2. A posição precisa ser uma das que o tipo aceita (ou `-1`, tirar). Se não, nada acontece.
-3. **Condições**: o texto de condições do modelo precisa valer para o personagem (§3). Se não vale, o jogo avisa com a
-   mensagem `Im119|44;<modelo>` e não muda nada. O jogo confere isto também ao tirar (posição `-1`); como o texto de
-   condições de um item que o personagem já veste pode ter deixado de valer, tirar um item assim é recusado do mesmo
-   modo. (Pendência 2.)
-4. **Duas mãos**: com escudo vestido, não se veste arma de duas mãos; com arma de duas mãos vestida, não se veste escudo.
-   Nos dois casos o jogo tira a peça já vestida que atrapalha, avisa com `Im119|44` e não veste a nova.
-5. **Nível**: o nível do modelo não pode passar o do personagem; se passa, o jogo responde `OAEL`.
-6. **Um de cada**: um item de conjunto, ou um dofus, não pode ser vestido se já há um objeto do mesmo modelo vestido
-   (em qualquer posição). O jogo ignora o pedido em silêncio.
-7. Se havia objeto na posição, ele volta à bolsa (o servidor manda o `OM` dele com posição vazia) e o novo é vestido.
-   Depois, o servidor manda `As` e `Ow`.
+1. The object must belong to the character and the character must not be in a trade; in a fight, only while the fight has not started
+   (the placement phase still allows it).
+2. The position must be one the type accepts (or `-1`, to remove). If not, nothing happens.
+3. **Conditions**: the model's conditions text must be true for the character (§3). If it is not, the game warns with the
+   message `Im119|44;<modelo>` and changes nothing. The game also checks this when removing (position `-1`); as the conditions text of an
+   item the character already wears may have stopped being true, removing such an item is refused in the same
+   way. (Pending item 2.)
+4. **Two hands**: with a shield worn, a two-handed weapon is not equipped; with a two-handed weapon worn, a shield is not equipped.
+   In both cases the game removes the already-worn piece that gets in the way, warns with `Im119|44` and does not equip the new one.
+5. **Level**: the model's level cannot exceed the character's; if it does, the game answers `OAEL`.
+6. **One of each**: a set item, or a dofus, cannot be equipped if an object of the same model is already worn
+   (in any position). The game silently ignores the request.
+7. If there was an object in the position, it goes back to the bag (the server sends its `OM` with an empty position) and the new one is equipped.
+   Then the server sends `As` and `Ow`.
 
-Estado: as regras 1 a 7 estão no servidor. A regra 1: a colocação da luta ainda permite vestir e tirar; a luta já
-começada e a troca aberta não mudam nada. Antes o servidor respondia com o `OM` da posição de antes quando recusava
-(posição errada ou nível); o jogo não responde assim, então agora a posição errada não tem resposta e o nível responde
-`OAEL`. O arquivo de regras fica ao lado da tabela de itens (`itens-regras.txt`), sem ele nenhum modelo tem conjunto,
-duas mãos ou condição.
+State: rules 1 to 7 are in the server. Rule 1: the fight's placement still allows equipping and removing; a fight already started
+and an open trade change nothing. Before, the server answered with the `OM` of the previous position when it refused
+(wrong position or level); the game does not answer like that, so now the wrong position gets no answer and the level answers
+`OAEL`. The rules file sits next to the item table (`itens-regras.txt`); without it no model has a set,
+two hands or a condition.
 
-## 3. Linguagem das condições
+## 3. Condition language
 
-O texto é uma expressão, sem espaços que importem (quebras de linha no fim são ignoradas). O jogo troca `&` por "e",
-`|` por "ou", `=` e `~` por "igual", `!` por "diferente", e deixa `<` e `>` como estão; parênteses agrupam. A precedência
-é a comum: comparação, depois "e", depois "ou". O resultado precisa ser verdadeiro/falso; texto que não lê deixa a
-condição como não satisfeita.
+The text is an expression, with no spaces that matter (line breaks at the end are ignored). The game replaces `&` with "e" (and),
+`|` with "ou" (or), `=` and `~` with "igual" (equal), `!` with "diferente" (different), and leaves `<` and `>` as they are; parentheses group. The precedence
+is the usual one: comparison, then "e", then "ou". The result must be true/false; text that does not parse leaves the
+condition as not satisfied.
 
-Atalhos que valem para o texto inteiro, conferidos nesta ordem pela presença das letras: `BI` (o item não é
-equipável): nunca vale; `Sc` (o item só funciona por script): sempre vale; `Pg` (dons de alinhamento): nunca vale.
+Shortcuts that apply to the whole text, checked in this order by the presence of the letters: `BI` (the item is not equippable):
+never true; `Sc` (the item only works by script): always true; `Pg` (alignment gifts): never true.
 
-Variáveis que um item usa (as que esta rodada conhece):
+Variables an item uses (the ones this iteration knows):
 
-| Letras | Valor |
+| Letters | Value |
 |---|---|
-| `PL` | nível do personagem |
+| `PL` | character's level |
 | `PK` | kamas |
-| `PG` | classe (1 a 12) |
-| `PS` | sexo (0 ou 1) |
-| `PZ` | assinatura (sempre 1) |
-| `Ps`, `Pa`, `PP` | alinhamento, nível de alinhamento, grau (o servidor não guarda: 0) |
-| `CS CV CW CC CA CI` | característica total (base + itens): força, vitalidade, sabedoria, sorte, agilidade, inteligência |
-| `Cs Cv Cw Cc Ca Ci` | característica de base (o servidor não guarda a base: 0) |
-| `PO` | `PO=<modelo>`: o personagem tem o modelo na bolsa ou vestido; `PO!<modelo>`: não tem |
-| `Pj` | `Pj=<ofício>`: o personagem tem o ofício |
-| `JL` | `JL<ofício>` comparado com `<` ou `>`: nível do ofício no personagem; 0 quando não conhece |
-| `Qa`, `QE`, `QT` | `==<missão>` ou `!=<missão>`; estado da missão (nunca teve, em andamento, concluída), tabela exata na spec 41 §26 |
+| `PG` | class (1 to 12) |
+| `PS` | gender (0 or 1) |
+| `PZ` | signature (always 1) |
+| `Ps`, `Pa`, `PP` | alignment, alignment level, grade (the server does not keep it: 0) |
+| `CS CV CW CC CA CI` | total characteristic (base + items): strength, vitality, wisdom, luck, agility, intelligence |
+| `Cs Cv Cw Cc Ca Ci` | base characteristic (the server does not keep the base: 0) |
+| `PO` | `PO=<modelo>`: the character has the model in the bag or worn; `PO!<modelo>`: does not have it |
+| `Pj` | `Pj=<ofício>`: the character has the trade |
+| `JL` | `JL<ofício>` compared with `<` or `>`: the trade's level on the character; 0 when it does not know it |
+| `Qa`, `QE`, `QT` | `==<missão>` or `!=<missão>`; quest state (never had it, in progress, completed), exact table in spec 41 §26 |
 
-Uma variável que o servidor não conhece deixa a condição não satisfeita. Pendências: `PB` (subárea), `SI` (mapa), `PJ`,
-`PN`, `JOB`, `RA`, `RO`, `PX`, `PR`, `PW`, `CM`, `MA`, `Mph`, `Ti`, `Ce` (precisam de estado que o
-servidor ainda não tem). `PO` com `&` ou `|` seguem a mesma regra de comparação: tem = o número igual a si mesmo.
+A variable the server does not know leaves the condition as not satisfied. Pending items: `PB` (subarea), `SI` (map), `PJ`,
+`PN`, `JOB`, `RA`, `RO`, `PX`, `PR`, `PW`, `CM`, `MA`, `Mph`, `Ti`, `Ce` (they need state the
+server does not have yet). `PO` with `&` or `|` follows the same comparison rule: has = the number equal to itself.
 
-## 4. Conjuntos (panóplias)
+## 4. Sets (panoplies)
 
-Um conjunto tem número, lista de modelos e uma lista de bônus. O bônus é um texto `grupo;grupo;...` em que cada grupo é
-`efeito:valor,efeito:valor` (efeito em decimal, o mesmo id da §1). O primeiro grupo vale para 2 peças vestidas, o segundo
-para 3, e assim por diante; com 1 peça o bônus é vazio; mais peças que grupos dá bônus vazio. O jogo conta as peças do
-conjunto vestidas e soma o bônus uma vez por conjunto, junto com as características dos objetos: entra na ficha (`As`),
-nos pods (força) e nas lutas. Posições 35 a 48 não contam para a característica, mas contam na contagem de peças.
-O servidor lê `conjuntos.txt` ao lado da tabela de itens; a conta é feita ao montar a ficha, então vale em todo lugar
-que a ficha e as lutas usam. A informação `OS` (janela do conjunto) está na §7.
+A set has a number, a list of models and a list of bonuses. The bonus is a text `grupo;grupo;...` where each group is
+`efeito:valor,efeito:valor` (effect in decimal, the same id as in §1). The first group applies for 2 worn pieces, the second
+for 3, and so on; with 1 piece the bonus is empty; more pieces than groups gives an empty bonus. The game counts the set's
+pieces worn and adds the bonus once per set, together with the objects' characteristics: it enters the sheet (`As`),
+the pods (strength) and the fights. Positions 35 to 48 do not count for the characteristic, but they count in the piece count.
+The server reads `conjuntos.txt` next to the item table; the count is made when assembling the sheet, so it applies everywhere
+that the sheet and the fights use. The `OS` information (the set window) is in §7.
 
-## 5. Dados
+## 5. Data
 
-`itens-regras.txt` (uma linha por modelo que tenha conjunto, duas mãos ou condição): `modelo:conjunto:duasmaos:condições`,
-conjunto `0` quando não há, duas mãos `0` ou `1`, condições como no jogo, sem quebras de linha (o último campo pode ter `:`).
-`conjuntos.txt` (uma linha por conjunto): `conjunto:modelo,modelo:bônus`. O importador escreve os dois (`--only items`); o
-repositório guarda só o formato.
+`itens-regras.txt` (one line per model that has a set, two hands or a condition): `modelo:conjunto:duasmaos:condições`,
+set `0` when there is none, two hands `0` or `1`, conditions as in the game, without line breaks (the last field can have `:`).
+`conjuntos.txt` (one line per set): `conjunto:modelo,modelo:bônus`. The importer writes both (`--only items`); the
+repository only keeps the format.
 
-## 6. Pendências
+## 6. Pending items
 
-1. Condições que precisam de estado que ainda não existe (§3).
-2. Se tirar item cuja condição deixou de valer deve ser recusado: o jogo faz, mas é efeito colateral; ficou como no jogo.
-3. O texto do conjunto na lista de objetos (a janela `OS` está na §7).
-4. Itens de classe (conjuntos 81 a 92: bônus em feitiço) e dos obvijevans, mascotes e montarias: fora desta rodada.
-5. Forjamagia (rúnicas): na §8; pendências ao fim dela.
-6. Divergência com a comunidade: não foi encontrada fonte para conferir a ordem das regras da §2.
+1. Conditions that need state that does not exist yet (§3).
+2. Whether removing an item whose condition has stopped being true should be refused: the game does it, but it is a side effect; it stays as in the game.
+3. The set text in the object list (the `OS` window is in §7).
+4. Class items (sets 81 to 92: spell bonus) and those of the obvijevans, pets and mounts: outside this iteration.
+5. Forgemagic (runes): in §8; pending items at its end.
+6. Divergence with the community: no source was found to check the order of the rules of §2.
 
-## 7. Janela do conjunto (`OS`)
+## 7. Set window (`OS`)
 
-O jogo manda `OS` ao cliente para cada conjunto cujas peças mudam. Forma: `OS+<conjunto>|<modelos vestidos>|<bônus>`
-quando há ao menos uma peça vestida, ou `OS-<conjunto>` quando não sobrou nenhuma. Os modelos vestidos são os do
-conjunto, na ordem em que o conjunto os lista, separados por `;`, só os que o personagem tem vestidos (uma posição que
-não seja a bolsa). O bônus é o do número de peças vestidas (§4), cada efeito escrito `efeito#valor#0#0` com efeito e
-valor em hexadecimal, separados por vírgula; com uma só peça (ou mais peças que grupos) o bônus fica vazio (o pacote
-termina em `|`). Valor negativo sai em complemento de dois de 32 bits (`fffffffd` para -3). Efeitos repetidos no mesmo
-grupo se somam.
+The game sends `OS` to the client for each set whose pieces change. Form: `OS+<conjunto>|<modelos vestidos>|<bônus>`
+when there is at least one worn piece, or `OS-<conjunto>` when none is left. The worn models are those of the
+set, in the order the set lists them, separated by `;`, only the ones the character has worn (a position
+other than the bag). The bonus is that of the number of worn pieces (§4), each effect written `efeito#valor#0#0` with effect and
+value in hexadecimal, separated by a comma; with only one piece (or more pieces than groups) the bonus is empty (the packet
+ends in `|`). A negative value comes out in 32-bit two's complement (`fffffffd` for -3). Repeated effects in the same
+group add up.
 
-Quando é mandado:
-- Ao pôr ou tirar um objeto de um conjunto (`OM`): depois do `OM` e da ficha, `OS` do conjunto do objeto movido. Se o
-  objeto pôs outro para fora da posição, o `OS` do conjunto do que saiu vem logo depois do `OM` dele (antes do `OM` do
-  novo). Objeto sem conjunto não gera `OS`.
-- Ao entrar no jogo (mapa): um `OS+` para cada conjunto que tenha ao menos uma peça vestida, em ordem de número, depois
-  da ficha e dos pods e antes das informações de ofício. Conjunto sem peça vestida não gera nada.
+When it is sent:
+- When putting an object of a set on or taking it off (`OM`): after the `OM` and the sheet, the `OS` of the set of the moved object. If the
+  object put another out of the position, the `OS` of the set of the one that came out comes right after its `OM` (before the `OM` of the
+  new one). An object without a set generates no `OS`.
+- On entering the game (map): an `OS+` for each set that has at least one worn piece, in number order, after
+  the sheet and the pods and before the trade information. A set with no worn piece generates nothing.
 
-Pendências desta seção: a ordem dos efeitos dentro do bônus (o jogo usa um mapa sem ordem garantida; escrevemos em ordem
-crescente de efeito).
+Pending items of this section: the order of the effects within the bonus (the game uses a map with no guaranteed order; we write in
+increasing effect order).
 
-## 8. Forjamagia (oficina mágica, runas)
+## 8. Forgemagic (magic workshop, runes)
 
-**Dados.** `runas.txt` ao lado da tabela de itens (o importador escreve com `--only items`, a partir da tabela de runas):
-uma linha por modelo de runa, `modelo:peso:bônus`. O peso é decimal (a runa mais leve de cada característica vale como
-peso de uma unidade dessa característica); o bônus é quanto a runa soma. A característica da runa é o primeiro efeito do
-texto de efeitos do modelo da runa (hexadecimal); a 112 vale como 121 (dano). "A runa base" de uma característica é a de
-menor peso entre as que a têm.
+**Data.** `runas.txt` next to the item table (the importer writes it with `--only items`, from the rune table):
+one line per rune model, `modelo:peso:bônus`. The weight is decimal (the lightest rune of each characteristic is worth
+the weight of one unit of that characteristic); the bonus is how much the rune adds. The rune's characteristic is the first effect of the
+effects text of the rune's model (hexadecimal); 112 counts as 121 (damage). "The base rune" of a characteristic is the one with the
+lowest weight among those that have it.
 
-**Oficinas mágicas** (pelo número da perícia): 1, 113, 115 a 120 e 163 a 169. O ofício aceita só tipos de objeto
-próprios: oficio 62 tipos 10 e 11; 63 tipos 1 e 9; 64 tipos 16, 17 e 81 (mochila); 43 tipo 5; 44 tipo 6; 45 tipo 7; 46 tipo
-8; 47 tipo 19; 48 tipo 2; 49 tipo 3; 50 tipo 4. Na janela o jogo procura um objeto do tipo do ofício, uma runa (tipo 78),
-uma poção (tipo 26) e a runa de assinatura (modelo 7508); sem objeto, ou sem runa nem poção, a janela é fechada. Objeto
-que traz qualquer característica negativa (ids 101, 116, 127, 145, 152 a 157, 159, 162, 163, 168, 169, 171, 175, 177,
-179, 215 a 219, 245 a 249, 255 a 259) não pode ser forjado agora. A poção não faz nada.
+**Magic workshops** (by the skill number): 1, 113, 115 to 120 and 163 to 169. The trade accepts only its own item types:
+trade 62 types 10 and 11; 63 types 1 and 9; 64 types 16, 17 and 81 (backpack); 43 type 5; 44 type 6; 45 type 7; 46 type
+8; 47 type 19; 48 type 2; 49 type 3; 50 type 4. In the window the game looks for an object of the trade's type, a rune (type 78),
+a potion (type 26) and the signature rune (model 7508); without an object, or without a rune nor a potion, the window is closed. Object
+that carries any negative characteristic (ids 101, 116, 127, 145, 152 to 157, 159, 162, 163, 168, 169, 171, 175, 177,
+179, 215 to 219, 245 to 249, 255 to 259) cannot be forged now. The potion does nothing.
 
-**Contas** (valores em `f32`, os cortes em byte do jogo valem: um resultado de `ceil` vira inteiro e depois byte com
-volta; negativo vira 0). Para a runa de peso `P` e bônus `B` (a runa "r" do jogo):
-- Efeito original: a linha do modelo do objeto com a característica da runa (`id#a#b#c#XdY+Z`, mínimo `X+Z`, máximo `X*Y+Z`).
-  Sem ela é o caso exótico (mínimo 0, máximo 1). Atual `j`: o valor do objeto nessa característica, 0 se não tem.
+**Calculations** (values in `f32`, the game's byte cuts apply: a result of `ceil` becomes an integer and then a byte with
+wrap-around; negative becomes 0). For the rune of weight `P` and bonus `B` (the game's rune "r"):
+- Original effect: the object's model line with the rune's characteristic (`id#a#b#c#XdY+Z`, minimum `X+Z`, maximum `X*Y+Z`).
+  Without it, it is the exotic case (minimum 0, maximum 1). Current `j`: the object's value in that characteristic, 0 if it has none.
 - `PWRrune = P/B`; `PWRatual = j*PWRrune`; `PWRmax = máx*PWRrune`.
-- `PWRGmin`/`PWRGmax`: soma, sobre os efeitos originais que têm runa base, de peso-da-runa-base vezes o mínimo/máximo.
-  `PWRGatual`: soma, sobre as características atuais do objeto (menos 985, 987 e 988) que têm runa base, de peso-base vezes
-  o valor. `PWRexotico`: soma, sobre as atuais que não existem no original, do mesmo (peso 1 se não há runa base).
-- `EstadoJet = 0` se máx-mín <= 0, senão `(((j+B)-mín)*100)/(máx-mín)` em divisão inteira; mínimo 60.
-  `EstadoObjeto = 0` se `PWRGmax-PWRGmin <= 0`, senão `ceil((PWRGatual-PWRGmin)*100/(PWRGmax-PWRGmin))`; mínimo 15.
-  Fator do jogo para `j/máx` é divisão inteira de `short` (só vale 1 quando `j >= máx`). Quando o efeito
-  original da característica da runa tem máximo 0, essa divisão estoura e a forja para: o objeto não muda.
-- Três casos: exótico (sem efeito original), "acima do máximo" (`PWRatual+P > PWRmax` e `< 101`) e normal. Cada um tem
-  fatores (jet/objeto 47/50, 40/54 se `P<50` no exótico, 60/54 no acima do máximo; nível 5), ajustes de `EstadoJet`
-  (150, 300, 200 conforme `j/máx` e `P<=3`) e cortes (sucesso crítico mínimo 15 no normal; 25/25/50 e 1/22/77 no acima
-  do máximo; 1/0/99 para `P>50` no exótico; 0/0/100 se `PWRexotico >= 101`). Em todos, `PWRatual+P > PWRmax` e `>= 101`
-  dá 0/0/100. Os números exatos estão no código `forgemagic::chances`, com um teste para cada ramo.
-- Sorteio: uma lista com `crítico` vezes 0, `neutro` vezes 1 e `falha` vezes 2, um elemento ao acaso.
+- `PWRGmin`/`PWRGmax`: sum, over the original effects that have a base rune, of the base rune's weight times the minimum/maximum.
+  `PWRGatual`: sum, over the object's current characteristics (minus 985, 987 and 988) that have a base rune, of base weight times
+  the value. `PWRexotico`: sum, over the current ones that do not exist in the original, of the same (weight 1 if there is no base rune).
+- `EstadoJet = 0` if max−min <= 0, otherwise `(((j+B)-mín)*100)/(máx-mín)` in integer division; minimum 60.
+  `EstadoObjeto = 0` if `PWRGmax-PWRGmin <= 0`, otherwise `ceil((PWRGatual-PWRGmin)*100/(PWRGmax-PWRGmin))`; minimum 15.
+  The game's factor for `j/máx` is an integer division of `short` (it is only 1 when `j >= máx`). When the original effect
+  of the rune's characteristic has maximum 0, this division overflows and the forging stops: the object does not change.
+- Three cases: exotic (no original effect), "above the maximum" (`PWRatual+P > PWRmax` and `< 101`) and normal. Each has
+  factors (jet/object 47/50, 40/54 if `P<50` in the exotic, 60/54 in the above-the-maximum; level 5), adjustments of `EstadoJet`
+  (150, 300, 200 according to `j/máx` and `P<=3`) and cuts (minimum critical success 15 in the normal; 25/25/50 and 1/22/77 in the above
+  the maximum; 1/0/99 for `P>50` in the exotic; 0/0/100 if `PWRexotico >= 101`). In all, `PWRatual+P > PWRmax` and `>= 101`
+  gives 0/0/100. The exact numbers are in the code `forgemagic::chances`, with a test for each branch.
+- Roll: a list with `crítico` times 0, `neutro` times 1 and `falha` times 2, one element at random.
 
-**Resultados.** Sucesso crítico (0): sai da janela 1 runa; o objeto ganha `B` na característica (cria-a se não tinha); XP
-`xpfm(nível do objeto, floor(P))` vezes a taxa de ofício; o poço não muda; o objeto novo tem número novo. Neutro (1):
-XP igual; se o objeto só tem essa característica (ou nenhuma) "cancela" (nada perde nem ganha), senão perde pontos de
-outras características (laço abaixo) e ganha `B`; mensagem `Im0194`. Falha (2): perde pontos pelo mesmo laço, sem ganhar
-nem XP; mensagem `Im0117`.
-- Poço: `puit` do objeto; `perda = P`; se `puit > 0`: `puit = round(puit - perda)`; se `puit < 0`: `perda = -puit`, `puit = 0`;
-  se `puit > 0` ainda: `puit = round(puit - perda)` de novo (o jogo subtrai duas vezes). Atenção: quando o poço cobre
-  o peso, `perda` continua sendo `P` (o poço não a reduz). Nos resultados 1 (sem cancelar) e 2 o poço do objeto novo é
-  `-ceil(perda que sobrou do laço)` cortado em 0, o que apaga o valor calculado acima; só no neutro cancelado e no crítico
-  o poço novo é o calculado (crítico: o antigo). O jogo guarda o poço no objeto. O servidor grava o mesmo número no
-  registro do item, versão 2, como i32 depois dos efeitos (spec 49). Um registro da versão 1 entra com poço 0. Poço 0
-  ou menor não fica na lista.
-- Laço de perda: enquanto `perda > 0` e a lista não vazia, escolhe ao acaso uma característica da lista (a "alta" se
-  houver: não existem no original ou passam do máximo; senão a "baixa"; só as que têm runa, sem a da própria runa no
-  neutro) e, com a runa base dela (`PWRJet = peso*bônus`): no neutro sorteia 1 a 100 contra `quebra = round(10 + P*k/PWRJet)`
-  (k = 20 se `P>50`, 50 se `10<=P<=50`, 100 abaixo), e se passar a característica sai da lista até o fim; na falha (e
-  no neutro, quando não passou) perde `sorteio(1, ceil(perda/PWRJet))`, `perda -= (PWRGjet - peso*novoValor)`, e se o
-  valor foi abaixo de 0 `perda += -velho*peso`. Valor <= 0 some do objeto.
-- O objeto trabalhado sai. O resultado (texto novo, quantidade 1) volta à janela com a runa que sobrou. Se a bolsa já tem
-  um objeto não vestido do mesmo modelo e do mesmo texto de efeitos, a quantidade soma nele, o número é o desse objeto
-  e o poço dele não muda. Sem esse objeto, entra um novo, com número novo, e o poço calculado fica nele.
+**Results.** Critical success (0): 1 rune comes out of the window; the object gains `B` in the characteristic (creates it if it did not have it); XP
+`xpfm(nível do objeto, floor(P))` times the trade rate; the well does not change; the new object has a new number. Neutral (1):
+same XP; if the object only has this characteristic (or none) it "cancels" (it neither loses nor gains), otherwise it loses points of
+other characteristics (loop below) and gains `B`; message `Im0194`. Failure (2): loses points by the same loop, without gaining
+nor XP; message `Im0117`.
+- Well: `puit` of the object; `perda = P`; if `puit > 0`: `puit = round(puit - perda)`; if `puit < 0`: `perda = -puit`, `puit = 0`;
+  if `puit > 0` still: `puit = round(puit - perda)` again (the game subtracts twice). Attention: when the well covers
+  the weight, `perda` remains `P` (the well does not reduce it). In results 1 (without cancelling) and 2 the new object's well is
+  `-ceil(perda que sobrou do laço)` cut at 0, which erases the value calculated above; only in the cancelled neutral and in the critical
+  the new well is the calculated one (critical: the old one). The game keeps the well on the object. The server writes the same number in the
+  item record, version 2, as i32 after the effects (spec 49). A record of version 1 enters with well 0. Well 0
+  or less is not kept in the list.
+- Loss loop: while `perda > 0` and the list is not empty, pick at random one characteristic from the list (the "high" one if
+  there is one: they do not exist in the original or go over the maximum; otherwise the "low" one; only those that have a rune, without the one of the rune itself
+  in the neutral) and, with its base rune (`PWRJet = peso*bônus`): in the neutral it draws 1 to 100 against `quebra = round(10 + P*k/PWRJet)`
+  (k = 20 if `P>50`, 50 if `10<=P<=50`, 100 below), and if it passes, the characteristic leaves the list until the end; in the failure (and
+  in the neutral, when it did not pass) it loses `sorteio(1, ceil(perda/PWRJet))`, `perda -= (PWRGjet - peso*novoValor)`, and if the
+  value went below 0, `perda += -velho*peso`. A value <= 0 disappears from the object.
+- The worked object leaves. The result (new text, quantity 1) returns to the window with the rune that was left. If the bag already has an
+  unworn object of the same model and the same effects text, the quantity adds to it, the number is that object's
+  and its well does not change. Without that object, a new one enters, with a new number, and the calculated well stays on it.
 
-**Mensagens** (conferidas no jogo): sucesso `EmKO+<novo>|1|<modelo>|<efeitos>`, `IO<personagem>|+<modelo>`, `EcK;<modelo>`,
-`EMKO+<novo>|1`, e `EMKO+<runa>|<resto>` se sobrou; neutro e falha: `Im0194`/`Im0117`, `EmKO+...`, `IO...|-<modelo>`,
-`EMKO-<velho>|1`, `EMKO+<novo>|1`, `EMKO+<runa>|<resto>` ou `EMKO-<runa>`.
-O resultado neutro ganha o mesmo XP do crítico e não manda pacote de ofício (`JX`, `JN`, `JS`, `JO`); o crítico manda.
+**Messages** (checked in the game): success `EmKO+<novo>|1|<modelo>|<efeitos>`, `IO<personagem>|+<modelo>`, `EcK;<modelo>`,
+`EMKO+<novo>|1`, and `EMKO+<runa>|<resto>` if something was left; neutral and failure: `Im0194`/`Im0117`, `EmKO+...`, `IO...|-<modelo>`,
+`EMKO-<velho>|1`, `EMKO+<novo>|1`, `EMKO+<runa>|<resto>` or `EMKO-<runa>`.
+The neutral result gains the same XP as the critical and does not send a trade packet (`JX`, `JN`, `JS`, `JO`); the critical sends it.
 
-**Oficinas na lista do ofício** (`JS`): perícia 1 do ofício 43; 113 do 44; 116 do 45; 117 do 46; 115 do 47; 118 do 48;
-119 do 49; 120 do 50; 163 e 164 do 62; 169 e 168 do 63; 165, 166 e 167 do 64; cada uma com 3 lugares e o nível do
-ofício como chance (`3;0;0;nível`). O servidor abre a janela da oficina mágica com a perícia e o ofício conhecido, e o
-`EK` (com a espera de meio segundo da §18 do spec 45) faz a conta desta seção.
+**Workshops in the trade list** (`JS`): skill 1 of trade 43; 113 of 44; 116 of 45; 117 of 46; 115 of 47; 118 of 48;
+119 of 49; 120 of 50; 163 and 164 of 62; 169 and 168 of 63; 165, 166 and 167 of 64; each one with 3 places and the trade's level
+as the chance (`3;0;0;nível`). The server opens the magic workshop window with the skill and the known trade, and the
+`EK` (with the half-second wait of §18 of spec 45) makes this section's calculation.
 
-**Pendências da §8:** no crítico o jogo não manda `EMKO-` do objeto velho; assinatura (7508) e poção; as contas de `getEffect` com esquiva e sabedoria; a ordem dos efeitos no texto novo; o texto de aviso de "fraqueza".
+**§8 pending items:** in the critical the game does not send `EMKO-` for the old object; signature (7508) and potion; the `getEffect` calculations with dodge and wisdom; the order of the effects in the new text; the warning text "fraqueza".
 
-Divergência com a comunidade (§8): as descrições públicas da forjamagia falam de chance por peso total e estado do objeto em
-tabelas próprias; não achei fonte que reproduza as contas acima. Seguimos o jogo de referência; conferir em jogo depois.
+Divergence with the community (§8): the public descriptions of forgemagic speak of chance by total weight and object state in
+their own tables; no source was found that reproduces the calculations above. We follow the reference game; check in the game later.
 
-## 9. Objeto novo: sorteio dos valores (jet)
+## 9. New object: drawing the values (jet)
 
-Quando o jogo cria um objeto a partir do modelo (queda de combate, ofício, compra em loja de NPC, entrega de missão ou
-de NPC, comando de administração), ele não copia o texto de efeitos do modelo: cada entrada do texto do modelo
-(`id#mín#máx#c#dado`, separadas por vírgula, id, mín e máx em hexadecimal) é lida e vira valor no objeto novo. Uma
-criação faz um sorteio só; a pilha inteira (quantidade) divide os mesmos valores.
+When the game creates an object from the model (combat drop, trade, purchase from an NPC shop, mission or NPC delivery,
+administration command), it does not copy the model's effects text: each entry of the model's text
+(`id#mín#máx#c#dado`, separated by commas, id, mín and máx in hexadecimal) is read and becomes a value on the new object. One
+creation draws only once; the whole stack (quantity) shares the same values.
 
-**O que sorteia.** Toda entrada cujo id não seja efeito de arma. Efeitos de arma (ids 91 a 101 e 108: dano, roubo de
-vida, cura) não sorteiam como característica: ficam no objeto como efeito, com mín, máx e dado do modelo, no formato
-`id#mín#máx#0#dado`. Os ids 110, 139, 605 e 614 fazem as duas coisas: ficam como
-efeito (do mesmo jeito) e também sorteiam um valor. Dentro do sorteio, o id 112 conta como 121 (dano).
+**What it draws.** Every entry whose id is not a weapon effect. Weapon effects (ids 91 to 101 and 108: damage, life steal,
+heal) are not drawn as characteristic: they stay on the object as an effect, with min, max and the model's dice, in the format
+`id#mín#máx#0#dado`. Ids 110, 139, 605 and 614 do both things: they stay as
+effect (in the same way) and also draw a value. Within the draw, id 112 counts as 121 (damage).
 
-**O sorteio.** O quinto campo é o dado `NdF+S`: soma `N` sorteios uniformes de 1 a `F`, mais `S`. Caso especial: `F = 0` e
-`S = 0` sorteia uniforme de 0 a `N`; `0d0+S` dá exatamente `S`. Se o campo falta ou não tem a forma `NdF+S`, o valor é 1
-quando o texto é curto demais (campo ausente) e -1 quando um número não lê (e então o valor é descartado).
-**Opção perfeito** (comando de administração com `MAX`): em vez de sortear, o valor é o máximo da
-entrada (terceiro campo); se o máximo é 0, é o mínimo (segundo campo); se não lê, volta ao sorteio. O sorteio é sempre
-sobre as mesmas escolhas, com os mesmos pesos do dado; a semente é do servidor.
+**The draw.** The fifth field is the dice `NdF+S`: it adds `N` uniform draws from 1 to `F`, plus `S`. Special case: `F = 0` and
+`S = 0` draws uniformly from 0 to `N`; `0d0+S` gives exactly `S`. If the field is missing or does not have the form `NdF+S`, the value is 1
+when the text is too short (missing field) and -1 when a number does not read (and then the value is discarded).
+**Perfect option** (administration command with `MAX`): instead of drawing, the value is the maximum of the
+entry (third field); if the maximum is 0, it is the minimum (second field); if it does not read, it goes back to the draw. The draw is always
+over the same choices, with the same weights of the dice; the seed is the server's.
 
-**Juntar valores.** O valor entra no mapa de características do objeto somando com o que já houver do mesmo id. Valor
-que fica menor ou igual a 0 não entra (se o id ainda não existia) ou apaga o id (se a soma dá 0 ou menos). Por isso
-características negativas sorteadas num id novo somem.
+**Joining values.** The value enters the object's characteristic map adding to what there already is for the same id. A value
+that ends up less than or equal to 0 does not enter (if the id did not exist yet) or erases the id (if the sum gives 0 or less). That is why
+negative characteristics drawn for a new id disappear.
 
-**Texto do objeto novo** (como o jogo grava): primeiro os efeitos (de arma, e 110/139/605/614) como
-`id#mín#máx#0#dado`; depois cada característica sorteada como `id#valor#0#0#0d0+valor` (id e valor em hexadecimal, valor
-decimal no dado; para o id 615 é `id#0#0#valor`), na ordem em que o mapa do jogo as percorre (por balde: id módulo o
-tamanho da tabela, 16 e dobra quando passa de 75% cheia, empate na ordem de entrada). Armas (tipos 1 a 8) com a entrada
-812 guardam também o texto `32c#valor#0#0#0#valor` do valor mínimo (resistência).
-Um modelo sem efeitos dá texto vazio.
+**New object's text** (as the game writes it): first the effects (weapon ones, and 110/139/605/614) as
+`id#mín#máx#0#dado`; then each drawn characteristic as `id#valor#0#0#0d0+valor` (id and value in hexadecimal, value in
+decimal in the dice; for id 615 it is `id#0#0#valor`), in the order the game's map walks them (by bucket: id modulo the
+table size, 16 and doubled when it goes over 75% full, ties in insertion order). Weapons (types 1 to 8) with entry
+812 also keep the text `32c#valor#0#0#0#valor` of the minimum value (resistance).
+A model without effects gives an empty text.
 
-**Empilhar.** O objeto novo entra na bolsa e se junta a um objeto da bolsa (não vestido) com o mesmo modelo e o mesmo
-texto de efeitos; senão fica como objeto novo. O jogo compara as características sorteadas, o que dá o mesmo resultado.
+**Stacking.** The new object enters the bag and joins an object in the bag (not worn) with the same model and the same
+effects text; otherwise it stays as a new object. The game compares the drawn characteristics, which gives the same result.
 
-**Fora desta rodada (pendências).** Os tipos que o jogo trata à parte ficam com o texto base do modelo, sem sorteio:
-mascote (18), certificado de montaria (97), certificado de chanil (77), pedra da alma (83 e 85), objeto de criação (93),
-objeto vivo (113), armas de encarnação, certificados IA 110 a 121 e itens de quest do tipo 24; o "mimibiote". Os feitiços
-dos itens de classe (conjuntos 81 a 92) também ficam com o texto do modelo, sem sorteio, inclusive na opção perfeito.
-Mascotes e montarias serão criados por outra função. Armas de encarnação, certificados IA 110 a 121 e o mimibiote não têm
-número nesta spec.
-Divergência com a comunidade: as páginas públicas falam em "jet entre mín e máx" para cada característica; o jogo faz o
-sorteio do dado, que quase sempre dá o mesmo intervalo, mas com a soma de dados quando `N > 1`. Seguimos o jogo.
+**Out of this iteration (pending items).** The types that the game treats separately keep the model's base text, without a draw:
+mascot (18), mount certificate (97), kennel certificate (77), soul stone (83 and 85), creation object (93),
+living object (113), incarnation weapons, IA certificates 110 to 121 and quest items of type 24; the "mimibiote". The spells
+of class items (sets 81 to 92) also keep the model's text, without a draw, including in the perfect option.
+Mascots and mounts will be created by another function. Incarnation weapons, IA certificates 110 to 121 and the mimibiote do not have a
+number in this spec.
+Divergence with the community: the public pages speak of "jet between min and max" for each characteristic; the game draws the
+die, which almost always gives the same range, but with the sum of dice when `N > 1`. We follow the game.
 
-## 10. A função única de criação e quem a chama
+## 10. The single creation function and who calls it
 
-Existe uma função só (`items::roll_effects`, pura, e `Inventories::create`, que guarda o objeto) e todo caminho de criação a usa: queda de combate, resultado do ofício, compra em NPC, entrega por diálogo
-(NPC/missão) e o comando `ITEM`. Os valores `jp`/`MAX` do comando viram a opção perfeito. As outras criações (colheita
-de recursos, que vêm sem efeitos) continuam sem sorteio porque o modelo não tem entradas. A semente de cada criação é o
-relógio do servidor misturado com o próximo número de objeto.
-- Mudou em relação à §1: o objeto agora nasce com os valores sorteados, não mais com o texto do modelo; a soma ao
-  personagem continua lendo o texto do objeto.
-- Mudou no empilhar: o objeto com efeitos também se junta ao igual (antes cada unidade era um objeto).
+There is one function only (`items::roll_effects`, pure, and `Inventories::create`, which stores the object) and every creation path uses it: combat drop, trade result, purchase from NPC, delivery by dialog
+(NPC/mission) and the `ITEM` command. The `jp`/`MAX` values of the command become the perfect option. The other creations (resource
+gathering, which come without effects) still have no draw because the model has no entries. The seed of each creation is the
+server clock mixed with the next object number.
+- Changed relative to §1: the object now is born with the drawn values, no longer with the model's text; the addition to the
+  character still reads the object's text.
+- Changed in stacking: the object with effects also joins the equal one (before, each unit was an object).
 
-## 11. Pendências da criação
+## 11. Pending items of the creation
 
-1. Os tipos especiais da §9 ainda sem número: armas de encarnação, certificados IA 110 a 121 e o mimibiote. Os conjuntos 81 a 92 ficam com o texto do modelo.
-2. O texto de resistência (812) só vale para armas. A luta perdida gasta um e, em zero, a arma some (spec 41 §15).
-3. Ordem exata do mapa do jogo para muitos efeitos com ids altos: seguimos a regra de baldes da §9.
-4. Valores sorteados negativos viram nada (como o jogo); aviso de erro em dado mal formado não existe aqui.
+1. The special types of §9 still without a number: incarnation weapons, IA certificates 110 to 121 and the mimibiote. Sets 81 to 92 keep the model's text.
+2. The resistance text (812) only applies to weapons. The lost fight spends one and, at zero, the weapon disappears (spec 41 §15).
+3. Exact order of the game's map for many effects with high ids: we follow the bucket rule of §9.
+4. Negative drawn values become nothing (as the game does); there is no error notice for a malformed die here.
 
-## 12. Certificado datado e arma de encarnação (T270)
+## 12. Dated certificate and incarnation weapon (T270)
 
-- **Certificado de duplo de classe (modelos 10289 a 10300 e 6653, tipo 24).** O objeto novo não tem característica nenhuma, só o texto
-  de data da criação: `325#<ano>#<mês*100+dia>#<hora*100+minuto>`, tudo em hexadecimal, com o mês contado de 0, no relógio do
-  servidor em UTC (`item_roll::new_effects`). O resto do tipo 24 segue com o texto do modelo.
-- **Arma de encarnação (modelos 9544 a 9548, 10125 a 10127 e 10133).** É sorteada como uma arma comum, e o texto do nível
-  da encarnação, `3c2#3c2#0#1` (nível 1), entra depois dos efeitos que ficam (arma e a resistência) e antes das
-  características sorteadas. A referência também guarda um segundo contador (1000, sem texto): não tem texto, não entra.
-- **Quem chama:** `Inventories::create`, a função única de criação (§10), passa o modelo e o relógio.
-- **Segue de fora:** pedra da alma. O certificado de montaria ganho na luta ganhou a montaria própria na T294 (spec 52 §5.2); a tabela de ações de objeto roda em `OU` desde a T286 (spec 46 §33).
-- **Testes:** data do certificado (ano, mês de 0, dia, hora), só o tipo 24, e a ordem do texto da arma de encarnação.
+- **Class double certificate (models 10289 to 10300 and 6653, type 24).** The new object has no characteristic at all, only the creation date text:
+  `325#<ano>#<mês*100+dia>#<hora*100+minuto>`, all in hexadecimal, with the month counted from 0, on the server clock in
+  UTC (`item_roll::new_effects`). The rest of type 24 keeps the model's text.
+- **Incarnation weapon (models 9544 to 9548, 10125 to 10127 and 10133).** It is drawn as a common weapon, and the incarnation level text,
+  `3c2#3c2#0#1` (level 1), enters after the effects that stay (weapon and resistance) and before the
+  drawn characteristics. The reference also keeps a second counter (1000, without text): it has no text, it does not enter.
+- **Who calls it:** `Inventories::create`, the single creation function (§10), passes the model and the clock.
+- **Stays out:** soul stone. The mount certificate won in combat received its own mount in T294 (spec 52 §5.2); the object actions table runs in `OU` since T286 (spec 46 §33).
+- **Tests:** certificate date (year, month from 0, day, hour), only type 24, and the order of the incarnation weapon text.
 

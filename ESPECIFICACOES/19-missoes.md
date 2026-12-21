@@ -1,61 +1,61 @@
-# 19 — Missões (C20, terceira parte)
+# 19 — Quests (C20, third part)
 
-O livro de missões do personagem. Escrito a partir do comportamento do servidor real e do idioma `quests`.
-Mensagens em `retro-protocol` (`inventory`: `QuestEntry`, `QuestStatus`), estado em `retro_game::state` (`quests`,
-`quest_status`), painel em `retro_game::character`.
+The character's quest book. Written from the behaviour of the real server and from the `quests` language file.
+Messages in `retro-protocol` (`inventory`: `QuestEntry`, `QuestStatus`), state in `retro_game::state` (`quests`,
+`quest_status`), panel in `retro_game::character`.
 
-## 1. Mensagens
+## 1. Messages
 
-| Mensagem | Sentido | O que diz |
+| Message | Direction | What it says |
 |---|---|---|
-| `QL` | cliente | pede a lista de missões |
-| `QL+<missão>;<concluída>;<ordem>;<conta>;<repetível>\|...` | servidor | as missões do personagem |
-| `QS<missão>` | cliente | pede a situação de uma missão |
-| `QS<missão>;<conta>;<repetível>\|<etapa>\|<objetivo>,<feito>;...\|<anterior>\|<próxima>[\|<fala>]` | servidor | a etapa em que o personagem está, os objetivos dela e quais já foram feitos |
+| `QL` | client | asks for the list of quests |
+| `QL+<missão>;<concluída>;<ordem>;<conta>;<repetível>\|...` | server | the character's quests |
+| `QS<missão>` | client | asks for the status of a quest |
+| `QS<missão>;<conta>;<repetível>\|<etapa>\|<objetivo>,<feito>;...\|<anterior>\|<próxima>[\|<fala>]` | server | the step the character is on, its objectives and which ones have already been done |
 
-- `concluída` e `feito` são 0 ou 1. `ordem` serve para ordenar a lista e pode vir vazia. `conta` diz que a missão é da
-  conta e não do personagem; `repetível`, que pode ser refeita.
-- `anterior` e `próxima` são as etapas vizinhas (vazias quando não há); `fala` é a pergunta do diálogo ligada à etapa.
-- O servidor só responde `QS` para missão que o personagem tem.
+- `concluída` and `feito` are 0 or 1. `ordem` is used to sort the list and may come empty. `conta` says the quest belongs to the
+  account and not the character; `repetível`, that it can be redone.
+- `anterior` and `próxima` are the neighbouring steps (empty when there is none); `fala` is the dialog question linked to the step.
+- The server only answers `QS` for a quest the character has.
 
-## 2. Textos (idioma `quests`, `Q`)
+## 2. Texts (language `quests`, `Q`)
 
-- `q`: nome de cada missão.
-- `s`: etapas, com nome (`n`), descrição (`d`) e recompensas (`r`: experiência, kamas, itens, emotes, ofícios,
-  feitiços; não lidas ainda).
-- `o`: objetivos, com o tipo (`t`) e os valores (`p`).
-- `t`: o texto de cada tipo de objetivo, com `#1`, `#2`... no lugar dos valores (tipo 1: "Falar com #1").
+- `q`: name of each quest.
+- `s`: steps, with name (`n`), description (`d`) and rewards (`r`: experience, kamas, items, emotes, trades,
+  spells; not read yet).
+- `o`: objectives, with the type (`t`) and the values (`p`).
+- `t`: the text of each objective type, with `#1`, `#2`... in place of the values (type 1: "Falar com #1").
 
-Os valores de um objetivo são números de NPC, item, monstro ou mapa, conforme o tipo. Aqui, o tipo 1 troca o primeiro
-valor pelo nome do NPC; os outros tipos mostram os valores como vieram. **A fazer**: cada tipo com os seus nomes.
+The values of an objective are numbers of an NPC, item, monster or map, depending on the type. Here, type 1 replaces the first
+value with the NPC's name; the other types show the values as they came. **To do**: each type with its names.
 
-O idioma não diz quais objetivos pertencem a qual etapa: quem diz é o servidor, na `QS`.
+The language does not say which objectives belong to which step: the server says so, in the `QS`.
 
-## 3. Na tela
+## 3. On screen
 
-A janela de missões abre pelo botão da barra e pede a lista a cada abertura. Por enquanto é o painel de reserva: uma
-linha por missão (as concluídas marcadas); clicar numa missão pede a situação dela e, quando chega, aparecem embaixo
-da lista o nome da etapa, a descrição quebrada em linhas e os objetivos, cada um marcado como feito ou por fazer.
+The quest window opens from the bar button and asks for the list on each opening. For now it is the reserve panel: one
+line per quest (the completed ones marked); clicking a quest asks for its status and, when it arrives, the step's name, the description broken into lines and the objectives appear below
+the list, each one marked as done or to do.
 
 
-## Livro de missões pelo molde do pacote
+## Quest book through the package's template
 
-Com o pacote real o livro é desenhado pelo molde `UI_Quests` (o painel de reserva fica para pacote sem o molde):
+With the real package the book is drawn by the template `UI_Quests` (the reserve panel stays for a package without the template):
 
-- À direita, a lista das missões, uma linha cada pelo molde de linha `UI_QuestsQuestItem`: a marca de "em andamento"
-  ou o visto de "concluída", e o nome. Embaixo, quantas missões há ("6 missões").
-- Um clique numa linha escolhe a missão (a linha ganha moldura) e pede ao servidor onde o personagem está nela
+- On the right, the list of quests, one line each through the line template `UI_QuestsQuestItem`: the "in progress" mark
+  or the check of "concluída", and the name. Below, how many quests there are ("6 missões").
+- A click on a line chooses the quest (the line gets a frame) and asks the server where the character is in it
   (`QS<missão>`).
-- À esquerda, quando há missão escolhida e o servidor já respondeu: o nome dela no título, a etapa, a descrição e os
-  objetivos, com "[x]" nos cumpridos. Sem missão escolhida o painel da esquerda não aparece.
-- Os textos fixos do pacote trazem marcas do idioma (`{~ps}` para plural, `{~fa}` para feminino, `{~1...}` que
-  dependem de um número). Nos rótulos fixos elas são resolvidas para uma coisa só (singular, masculino) e a primeira
-  letra vai em maiúscula: "missão{~ps}" vira "Missão".
-- Há missão com nome vazio no próprio idioma (a 6); a linha sai sem nome, como no dado.
+- On the left, when a quest is chosen and the server has already answered: its name in the title, the step, the description and the
+  objectives, with "[x]" on the completed ones. Without a chosen quest the left panel does not appear.
+- The package's fixed texts carry language markers (`{~ps}` for plural, `{~fa}` for feminine, `{~1...}` that
+  depend on a number). In fixed labels they are resolved to just one thing (singular, masculine) and the first
+  letter is capitalised: "missão{~ps}" becomes "Missão".
+- There is a quest with an empty name in the language itself (the 6th); the line comes out without a name, as in the data.
 
-## 4. A conferir e a fazer
+## 4. To check and to do
 
-- (feito) A janela pelo molde `UI_Quests` (lista de missões, lista de etapas, objetivos, recompensas, botão de localizar).
-- Recompensas da etapa e nomes de itens, monstros e mapas nos objetivos.
-- Avisos de missão nova, etapa concluída e missão concluída (mensagens de informação `Im`).
-- Provado contra o servidor falso (duas missões, uma etapa com dois objetivos); contra o servidor real, não.
+- (done) The window through the `UI_Quests` template (quest list, step list, objectives, rewards, locate button).
+- Step rewards and names of items, monsters and maps in the objectives.
+- Notices of a new quest, completed step and completed quest (information messages `Im`).
+- Proven against the fake server (two quests, one step with two objectives); against the real server, not.

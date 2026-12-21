@@ -1,44 +1,44 @@
-# 22 — Ofícios (C20, sexta parte)
+# 22 — Professions (C20, sixth part)
 
-Os ofícios do personagem: quais tem, em que nível, e o que cada um sabe fazer. Escrito a partir do comportamento do
-servidor real e dos idiomas `jobs`, `skills` e `crafts`. Mensagens em `retro-protocol` (`inventory`:
-`JobSkills`, `JobSkill`, `JobProgress`), estado em `retro_game::state` (`jobs`), painel em `retro_game::character`.
+The character's professions: which ones it has, at what level, and what each one knows how to do. Written from the
+behavior of the real server and of the `jobs`, `skills` and `crafts` languages. Messages in `retro-protocol`
+(`inventory`: `JobSkills`, `JobSkill`, `JobProgress`), state in `retro_game::state` (`jobs`), panel in `retro_game::character`.
 
-## 1. Mensagens
+## 1. Messages
 
-O servidor manda os ofícios junto com a ficha, ao entrar no jogo, e de novo quando algo muda.
+The server sends the professions together with the sheet, on entering the game, and again when something changes.
 
-| Mensagem | O que diz |
+| Message | What it says |
 |---|---|
-| `JS\|<ofício>;<habilidade>~a~b~c~d,...\|...` | as habilidades de cada ofício |
-| `JX\|<ofício>;<nível>;<piso>;<experiência>;<teto>;\|...` | nível e experiência de cada ofício |
-| `JN<ofício>\|<nível>` | o ofício subiu para esse nível |
-| `JO<posição>\|<opções>\|...` | opções do ateliê público (não lida ainda) |
-| `JR<ofício>` | o ofício foi esquecido (não lida ainda) |
+| `JS\|<ofício>;<habilidade>~a~b~c~d,...\|...` | the skills of each profession |
+| `JX\|<ofício>;<nível>;<piso>;<experiência>;<teto>;\|...` | level and experience of each profession |
+| `JN<ofício>\|<nível>` | the profession went up to this level |
+| `JO<posição>\|<opções>\|...` | options of the public workshop (not read yet) |
+| `JR<ofício>` | the profession was forgotten (not read yet) |
 
-Os quatro números de uma habilidade:
+The four numbers of a skill:
 
-- **Colheita**: `a` e `b` são o mínimo e o máximo que ela dá; `d`, o tempo que leva, em milissegundos.
-- **Criação**: `a` é o número de espaços de ingrediente; `b` é 0; `d`, a chance de sucesso em porcentagem.
+- **Gathering**: `a` and `b` are the minimum and maximum it yields; `d`, the time it takes, in milliseconds.
+- **Crafting**: `a` is the number of ingredient slots; `b` is 0; `d`, the success chance as a percentage.
 
-`piso` e `teto` são a experiência em que o nível começa e em que o próximo começa.
+`piso` and `teto` are the experience at which the level starts and at which the next one starts.
 
-## 2. Textos
+## 2. Texts
 
-- `jobs` (`J`): nome de cada ofício (`n`) e o gráfico do seu ícone (`g`).
-- `skills` (`SK`): cada habilidade com a sua descrição (`d`), o ofício (`j`) e o objeto do mapa em que é usada (`io`).
-- `crafts` (`CR`): as receitas, por item criado: lista de ingredientes e quantidades. **Não lida ainda.**
+- `jobs` (`J`): name of each profession (`n`) and the graphic of its icon (`g`).
+- `skills` (`SK`): each skill with its description (`d`), the profession (`j`) and the map object it is used on (`io`).
+- `crafts` (`CR`): the recipes, per crafted item: list of ingredients and quantities. **Not read yet.**
 
-## 3. Na tela
+## 3. On screen
 
-O painel de ofícios abre pelo título "Meus ofícios" da janela de atributos. Painel de reserva: cada ofício com nível e
-experiência dentro do nível, e embaixo as habilidades, cada uma com o que dá e em quanto tempo, ou quantos espaços
-tem e a chance.
+The professions panel opens from the title "Meus ofícios" of the attributes window. Reserve panel: each profession with
+level and experience within the level, and below it the skills, each with what it yields and how long it takes, or how many
+slots it has and the chance.
 
-## 4. A conferir e a fazer
+## 4. To check and to do
 
-- Usar a habilidade num objeto do mapa (colher), com a espera e o resultado.
-- A tela de criação com os espaços de ingrediente e a receita (`crafts`), e as trocas de ateliê.
-- Os ofícios nos espaços da janela de atributos, com os ícones, e o painel do ofício pelo molde.
-- Esquecer ofício (`JR`), opções de ateliê (`JO`), livro de artesãos.
-- Provado contra o servidor falso (um ofício com duas habilidades); contra o servidor real, não.
+- Use the skill on a map object (gathering), with the wait and the result.
+- The crafting screen with the ingredient slots and the recipe (`crafts`), and the workshop swaps.
+- The professions in the attributes window's slots, with the icons, and the profession panel from the template.
+- Forget profession (`JR`), workshop options (`JO`), artisans' book.
+- Proven against the fake server (a profession with two skills); against the real server, not.

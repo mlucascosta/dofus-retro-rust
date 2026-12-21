@@ -1,76 +1,76 @@
-# 23 — Amigos e inimigos (mundo e social, primeira parte)
+# 23 — Friends and enemies (world and social, first part)
 
-As duas listas da conta. Escrito a partir do comportamento do servidor real. Mensagens em `retro-protocol`
-(`inventory::FriendEntry`), estado em `retro_game::state` (`friends`, `enemies`), painel em `retro_game::character`
+The two lists of the account. Written from the behaviour of the real server. Messages in `retro-protocol`
+(`inventory::FriendEntry`), state in `retro_game::state` (`friends`, `enemies`), panel in `retro_game::character`
 (`friend_rows`).
 
-## 1. Mensagens
+## 1. Messages
 
-As duas listas usam as mesmas mensagens, com `F` para amigos e `i` para inimigos.
+The two lists use the same messages, with `F` for friends and `i` for enemies.
 
-| Mensagem | Sentido | O que diz |
+| Message | Direction | What it says |
 |---|---|---|
-| `FL` / `iL` | cliente | pede a lista |
-| `FL\|<entrada>\|...` / `iL\|...` | servidor | a lista (vazia: só as duas letras) |
-| `FA%<nome>` / `iA%<nome>` | cliente | adiciona o jogador com esse nome de personagem |
-| `FA*<apelido>` | cliente | adiciona pela conta (apelido) |
-| `FAK<entrada>` / `iAK<entrada>` | servidor | adicionado |
-| `FAE<motivo>` / `iAE<motivo>` | servidor | não adicionado: `f` não encontrado, `a` já está na lista, `y` é você mesmo |
-| `FD*<apelido>` / `iD*<apelido>` | cliente | tira da lista |
-| `FDK` / `iDK` | servidor | tirado |
+| `FL` / `iL` | client | asks for the list |
+| `FL\|<entrada>\|...` / `iL\|...` | server | the list (empty: just the two letters) |
+| `FA%<nome>` / `iA%<nome>` | client | adds the player with this character name |
+| `FA*<apelido>` | client | adds by account (nickname) |
+| `FAK<entrada>` / `iAK<entrada>` | server | added |
+| `FAE<motivo>` / `iAE<motivo>` | server | not added: `f` not found, `a` already on the list, `y` is yourself |
+| `FD*<apelido>` / `iD*<apelido>` | client | removes from the list |
+| `FDK` / `iDK` | server | removed |
 
-Uma entrada é o apelido da conta e, quando um personagem dela está conectado,
-`;?;<nome>;<nível>;<alinhamento>;<classe>;<sexo>;<figura>`. O nível só vem para quem é amigo dos dois lados; senão vem
-`?` e o alinhamento −1. Conta sem ninguém conectado: só o apelido.
+An entry is the account's nickname and, when one of its characters is connected,
+`;?;<nome>;<nível>;<alinhamento>;<classe>;<sexo>;<figura>`. The level only comes for someone who is a friend on both sides; otherwise it comes
+`?` and the alignment −1. An account with nobody connected: just the nickname.
 
-- As listas são da conta, não do personagem.
-- A resposta de tirar não diz quem saiu: o cliente guarda o apelido que pediu.
-- `FO+` / `FO-` liga ou desliga o aviso de amigo que conecta.
+- The lists belong to the account, not to the character.
+- The removal answer does not say who left: the client keeps the nickname it asked for.
+- `FO+` / `FO-` turns the friend-connects notice on or off.
 
-## 2. Na tela
+## 2. On screen
 
-- A janela de amigos abre pelo botão da barra e pede as duas listas a cada abertura. Painel de reserva: "Amigos" e,
-  embaixo, cada um com o personagem conectado e o nível, ou "desconectado"; depois "Inimigos", do mesmo jeito; cada
-  linha tem "remover".
-- Adicionar: pelo menu de outro jogador no mapa ("adicionar aos amigos", "adicionar aos inimigos"). Uma recusa vira
-  aviso na tela.
+- The friends window opens from the bar button and asks for both lists on each opening. Reserve panel: "Amigos" and,
+  below, each one with the connected character and the level, or "desconectado"; then "Inimigos", the same way; each
+  line has "remover".
+- Adding: from the menu of another player on the map ("adicionar aos amigos", "adicionar aos inimigos"). A refusal becomes
+  a notice on the screen.
 
 
-## Amigos pelo molde do pacote
+## Friends through the package's template
 
-Com o pacote real a lista é desenhada pelo molde `UI_Friends` (o painel de reserva fica para pacote sem o molde):
+With the real package the list is drawn by the template `UI_Friends` (the reserve panel stays for a package without the template):
 
-- Duas abas, "Amigos" e "Inimigos"; a aba mostrada sai apertada, com o rótulo no estilo de apertada. A faixa escura
-  diz qual lista é ("Sua lista de amigos"), e o idioma dá os textos de adicionar e de lista vazia.
-- O campo do alto recebe o teclado depois de um clique nele (o que se digita não vai para o chat); Enter ou o botão
-  "Adicionar" manda `FA%<nome>` (aba de amigos) ou `iA%<nome>` (aba de inimigos) e limpa o campo. Campo vazio não
-  manda nada.
-- A lista, uma linha por pessoa pelo molde `UI_FriendsConnectedItem`: o botão de tirar, o apelido (com o personagem,
-  quando conectado) e o nível. Clique na linha escolhe; clique no botão da linha manda `FD*` ou `iD*` com o apelido.
-- Acima da lista, quantos estão conectados.
+- Two tabs, "Amigos" and "Inimigos"; the tab being shown comes out pressed, with the label in the pressed style. The dark band
+  says which list it is ("Sua lista de amigos"), and the language gives the texts for adding and for an empty list.
+- The field at the top receives the keyboard after a click on it (what is typed does not go to the chat); Enter or the button
+  "Adicionar" sends `FA%<nome>` (friends tab) or `iA%<nome>` (enemies tab) and clears the field. An empty field
+  sends nothing.
+- The list, one line per person through the template `UI_FriendsConnectedItem`: the remove button, the nickname (with the character,
+  when connected) and the level. Clicking the line selects it; clicking the line's button sends `FD*` or `iD*` with the nickname.
+- Above the list, how many are connected.
 
-Regra geral de botões que saiu daqui: o "selecionado" que vem no molde só vale quando o código não diz o contrário
-(um botão de aba que não está mostrada sai solto), e o rótulo de um botão apertado usa o estilo de apertado do estilo
-do botão.
+General rule for buttons that came out of here: the "selected" state that comes in the template only applies when the code does not say
+otherwise (a tab button that is not being shown comes out loose), and the label of a pressed button uses the pressed style of the
+button's style.
 
-## 3. A conferir e a fazer
+## 3. To check and to do
 
-- No molde: a lista dos desconectados à direita (hoje todos vão na mesma lista), a aba dos ignorados, a caixa de aviso
-  quando um amigo se conecta, o painel de juntar-se a um amigo, os ícones de classe e de alinhamento da linha.
-- A arte das abas (`ButtonTabUp`/`ButtonTabDown`) não tem a cor-chave magenta: o original pinta uma peça interna com a
-  cor do estilo, que se perdeu ao achatar a arte; a aba solta sai laranja em vez de clara. Vale para as abas de todas
-  as janelas.
-- Adicionar digitando o nome no painel de reserva (lá não há campo de texto; no molde há).
-- Cônjuge (`FS`), mensagem privada a partir da lista.
-- Provado contra o servidor falso; contra o servidor real, não.
+- In the template: the list of the disconnected ones on the right (today everyone goes in the same list), the tab for the ignored ones, the warning box
+  when a friend connects, the panel for joining a friend, the class and alignment icons of the line.
+- The art of the tabs (`ButtonTabUp`/`ButtonTabDown`) does not have the magenta key colour: the original paints an inner piece with the
+  style's colour, which was lost when the art was flattened; the loose tab comes out orange instead of light. It applies to the tabs of all
+  the windows.
+- Adding by typing the name in the reserve panel (there is no text field there; in the template there is one).
+- Spouse (`FS`), private message from the list.
+- Proven against the fake server; against the real server, not.
 
-## 4. No servidor em Rust (volta T112)
+## 4. On the Rust server (iteration T112)
 
-- A lista é da conta e fica no banco embutido (tabela `friends`, chave a conta, valor a lista de contas amigas na ordem em que entraram; spec 49); `game_server::friends::Friends` guarda em memória (em `Presence`) e `persist::save_friends` grava só as linhas que mudaram.
-- `FL` / `iL` respondem com a lista da conta. A entrada traz o nome da conta (o servidor ainda não guarda apelido) e, quando um personagem dela está no jogo, `;?;<nome>;<nível>;<alinhamento>;<classe>;<sexo>;<figura>`; nível e alinhamento (0, ainda sem alinhamentos) só quando a outra conta também tem esta como amiga, senão `?` e −1.
-- `FA%<nome>` procura o personagem pelo nome (qualquer um da lista de personagens, conectado ou não) e `FA*<conta>` a conta pelo nome: sem personagem ou de uma conta que é a mesma da lista, `FAEf`; já na lista, `FAEa`; senão grava e responde `FAK<entrada>`. A amizade vale num sentido só. Os inimigos (`iL`, `iA%`, `iA*`, `iD*`) são uma segunda lista da conta, com as mesmas regras (tabela `enemies`, spec 49).
-- `FD*<conta>` / `iD*<conta>` tira da lista e grava (`FDK`); quem não está nela recebe `FDEf` (`iDEf`).
-- `FO+` / `FO-` ligam e desligam o aviso da conta (ligado até dizer o contrário; não vai para o banco) e são respondidos com `BN`. Quando um personagem é escolhido (`AS`), cada personagem no jogo cuja conta o tem como amiga e quer o aviso recebe `Im0143;<conta> (<b><a href='asfunction:onHref,ShowPlayerPopupMenu,<nome>'>nome</a></b>)`.
-- O estado `friends:<n>` dos roteiros de NPC (spec 46 §27) vale quando a conta do personagem tem ao menos `n` amigos.
-- Teste de socket com duas contas: `two_accounts_see_each_other_connect_and_remove_friends_and_enemies_over_sockets`.
-- Falta: cônjuge (`FS`), mensagem privada a partir da lista.
+- The list belongs to the account and lives in the embedded database (table `friends`, key the account, value the list of friend accounts in the order they were added; spec 49); `game_server::friends::Friends` keeps it in memory (in `Presence`) and `persist::save_friends` writes only the rows that changed.
+- `FL` / `iL` answer with the account's list. The entry carries the account name (the server does not store a nickname yet) and, when one of its characters is in the game, `;?;<nome>;<nível>;<alinhamento>;<classe>;<sexo>;<figura>`; level and alignment (0, still without alignments) only when the other account also has this one as a friend, otherwise `?` and −1.
+- `FA%<nome>` looks up the character by name (any one in the character list, connected or not) and `FA*<conta>` the account by name: without a character or from an account that is the same as the list's, `FAEf`; already on the list, `FAEa`; otherwise it records it and answers `FAK<entrada>`. The friendship counts in one direction only. The enemies (`iL`, `iA%`, `iA*`, `iD*`) are a second list of the account, with the same rules (table `enemies`, spec 49).
+- `FD*<conta>` / `iD*<conta>` removes from the list and records it (`FDK`); whoever is not on it gets `FDEf` (`iDEf`).
+- `FO+` / `FO-` turn the account's notice on and off (on until told otherwise; it does not go to the database) and are answered with `BN`. When a character is chosen (`AS`), each character in the game whose account has it as a friend and wants the notice receives `Im0143;<conta> (<b><a href='asfunction:onHref,ShowPlayerPopupMenu,<nome>'>nome</a></b>)`.
+- The `friends:<n>` state of the NPC scripts (spec 46 §27) holds when the character's account has at least `n` friends.
+- Socket test with two accounts: `two_accounts_see_each_other_connect_and_remove_friends_and_enemies_over_sockets`.
+- Missing: spouse (`FS`), private message from the list.

@@ -1,106 +1,106 @@
-# 05 — Folha de quadros (`folha-2`): o formato de toda a arte convertida
+# 05 — Frame sheet (`folha-2`): the format of all converted art
 
-Toda arte do cliente (figuras, itens, ilustrações, feitiços, gráficos de mapa, interface) vira uma **pasta de folha**.
-Leitor: `retro_data::sheet::FrameSheet` (`folha-2`). O formato antigo (`folha.json` com `base.png` e
-`mascara.png` únicos, sem campo `formato`) continua lido por `retro_data::destination::Sheet`, só por compatibilidade.
+All the client's art (figures, items, illustrations, spells, map graphics, interface) becomes a **sheet folder**.
+Reader: `retro_data::sheet::FrameSheet` (`folha-2`). The old format (`folha.json` with a single `base.png` and
+`mascara.png`, without a `formato` field) is still read by `retro_data::destination::Sheet`, only for compatibility.
 
-## Arquivos
+## Files
 
-| Arquivo | Conteúdo |
+| File | Content |
 |---|---|
-| `folha.json` | metadados (abaixo) |
-| `base_<n>.png` | página `n`: RGBA, quadros desenhados sem a cor do jogador, arrumados em prateleiras; página de no máximo 4096 × 4096 |
-| `mascara_<n>.png` | só quando a arte é pintada pelo programa: mesmo tamanho da página; cada ponto opaco tem a cor-chave da casa de cor a que pertence |
-| `efeito.json` | só em feitiços, auras e cinemáticas (`09-efeitos.md`) |
-| `fluxo.mp3` | só em cinemáticas com som contínuo na linha do tempo |
-| `moldes/<tela>.json` | só no programa (`10-interface-e-leiautes.md`) |
+| `folha.json` | metadata (below) |
+| `base_<n>.png` | page `n`: RGBA, frames drawn without the player's color, arranged in shelves; page of at most 4096 × 4096 |
+| `mascara_<n>.png` | only when the art is painted by the program: same size as the page; each opaque point has the key color of the color cell it belongs to |
+| `efeito.json` | only on spells, auras and cinematics (`09-efeitos.md`) |
+| `fluxo.mp3` | only on cinematics with continuous sound on the timeline |
+| `moldes/<tela>.json` | only in the program (`10-interface-e-leiautes.md`) |
 
 ## `folha.json`
 
-| Campo | Tipo | Significado |
+| Field | Type | Meaning |
 |---|---|---|
-| `formato` | texto | `folha-2` |
-| `origem` | texto | arquivo do cliente de onde veio |
-| `zoom` | inteiro | escala do desenho (o original é vetorial): 1 = pixels do cliente original |
-| `quadros_por_segundo` | número | ritmo do arquivo original |
-| `casas_de_cor` | objeto `"casa": peças` | casas de cor (1 a 5) usadas e quantas peças pintáveis cada uma tem |
-| `chaves_da_mascara` | objeto `"casa": [r, g, b]` | cor de cada casa na máscara (1 vermelho, 2 verde, 3 azul, 4 amarelo, 5 ciano) |
-| `paginas` | lista | `{base, mascara (ou nulo), largura, altura}` |
-| `animacoes` | lista | uma entrada por símbolo desenhado (abaixo) |
-| `sem_desenho` | lista de nomes | símbolos que o desenhista externo não conseguiu desenhar (forma corrompida no arquivo); ficam fora de `animacoes` |
-| `quadros_repetidos` | inteiro | quantos quadros reaproveitam a posição de um quadro igual |
+| `formato` | text | `folha-2` |
+| `origem` | text | client file it came from |
+| `zoom` | integer | drawing scale (the original is vector): 1 = pixels of the original client |
+| `quadros_por_segundo` | number | rhythm of the original file |
+| `casas_de_cor` | object `"casa": peças` | color cells (1 to 5) used and how many paintable pieces each one has |
+| `chaves_da_mascara` | object `"casa": [r, g, b]` | color of each cell in the mask (1 red, 2 green, 3 blue, 4 yellow, 5 cyan) |
+| `paginas` | list | `{base, mascara (or null), largura, altura}` |
+| `animacoes` | list | one entry per drawn symbol (below) |
+| `sem_desenho` | list of names | symbols that the external drawer could not draw (corrupted shape in the file); they stay out of `animacoes` |
+| `quadros_repetidos` | integer | how many frames reuse the position of an identical frame |
 
-Animação: `nome` (o nome exportado no arquivo, ou `raiz` para a linha do tempo principal), `acao` e `direcao` (do
-nome: `walkR` → `walk`, `R`; direções `S R L F B`), `camada` (`frente`, `tras` ou nulo: sufixos `_Front`/`_Back` das
-montarias), `largura` e `altura` do quadro (todos os quadros da animação têm o mesmo tamanho), `ancora` `[x, y]`,
-`ancora_conferida`, `quadros` (lista de `[página, x, y]`, canto superior esquerdo), e quando houver: `eventos`,
-`encaixes`, `simbolo` (número no arquivo original), `aleatorio` e `numero` (gráficos de mapa, `08`),
-`quadros_que_faltam` (quando o desenhista externo caiu no meio da animação: os quadros que existem estão certos, os
-últimos faltam).
+Animation: `nome` (the exported name in the file, or `raiz` for the main timeline), `acao` and `direcao` (from the
+name: `walkR` → `walk`, `R`; directions `S R L F B`), `camada` (`frente`, `tras` or null: suffixes `_Front`/`_Back` of
+mounts), `largura` and `altura` of the frame (all frames of the animation have the same size), `ancora` `[x, y]`,
+`ancora_conferida`, `quadros` (list of `[página, x, y]`, upper-left corner), and when present: `eventos`,
+`encaixes`, `simbolo` (number in the original file), `aleatorio` and `numero` (map graphics, `08`),
+`quadros_que_faltam` (when the external drawer fell in the middle of the animation: the frames that exist are right,
+the last ones are missing).
 
-Quadros iguais ponto a ponto (base e máscara) são gravados uma vez só: os seguintes apontam para o mesmo
-`[página, x, y]` (`quadros_repetidos` no `folha.json` conta quantos). O leitor não exige posições distintas.
+Frames identical point by point (base and mask) are stored only once: the following ones point to the same
+`[página, x, y]` (`quadros_repetidos` in `folha.json` counts how many). The reader does not require distinct positions.
 
-O leitor recusa: formato diferente, página com nome que sai da pasta, quadro fora da página, animação sem quadros,
-evento depois do último quadro, encaixe com número de quadros diferente, página com tamanho diferente do declarado.
+The reader refuses: different format, page with a name that leaves the folder, frame outside the page, animation without
+frames, event after the last frame, attachment with a different number of frames, page with a size different from the declared one.
 
-## Âncora
+## Anchor
 
-A âncora é o ponto do quadro (em pixels da folha) que fica sobre a **origem do símbolo**: o centro da célula, para
-figuras e gráficos de mapa. Para pôr na tela um quadro desenhado com zoom `z`: canto = origem − âncora ÷ `z`.
+The anchor is the point of the frame (in sheet pixels) that sits over the **symbol's origin**: the center of the cell, for
+figures and map graphics. To place on screen a frame drawn with zoom `z`: corner = origin − anchor ÷ `z`.
 
-Como o conversor chega a uma âncora exata (e por que a de antes errava):
+How the converter arrives at an exact anchor (and why the earlier one was wrong):
 
-- O desenhista externo (JPEXS) desenha cada quadro numa tela do tamanho da **caixa de tudo o que o clipe contém em
-  todos os quadros**. A conta antiga refazia essa caixa, mas ignorava duas coisas que o desenhista conta: (1) clipes
-  vazios — como o ponto de encaixe de um acessório — entram na caixa como um ponto na posição deles; (2) peças postas
-  com a forma nova de colocação (a que admite filtros), que eram puladas. Por isso batia em parte. Medido no
-  personagem 80 (101 animações desenhadas pelo JPEXS, zoom 1): contando as colocações novas mas sem os clipes
-  vazios, 80 de 101 batem; contando os vazios, 96 de 101 (nos outros 4 a conta dá caixa maior que a do desenhista;
-  causa não isolada). Com o envelope, a âncora não depende mais dessa conta.
-- Para não depender de refazer a conta do desenhista, cada símbolo é desenhado dentro de um **envelope**: um clipe
-  novo com o símbolo na origem e uma moldura transparente do tamanho da caixa calculada mais 32 pixels de margem.
-  A tela sai do tamanho da moldura e a origem do símbolo cai num ponto conhecido. Quando há filtro (desfoque,
-  brilho, sombra), o desenhista alarga a tela igualmente dos dois lados; a folga é metade da sobra (conferido com
-  arquivos sintéticos com desfoques diferentes em x e y).
-- Depois cada animação é recortada pela caixa dos pontos visíveis de todos os quadros, e a âncora acompanha o recorte.
-- `ancora_conferida` = a tela saiu do tamanho esperado (ou maior, só onde há filtro).
+- The external drawer (JPEXS) draws each frame on a canvas the size of the **box of everything the clip contains in
+  all frames**. The old calculation redid this box, but ignored two things the drawer counts: (1) empty clips — such as the
+  attachment point of an accessory — enter the box as a point at their position; (2) pieces placed with the new placement
+  form (the one that admits filters), which were skipped. That is why it matched only in part. Measured on
+  character 80 (101 animations drawn by JPEXS, zoom 1): counting the new placements but not the empty clips, 80 of 101
+  match; counting the empties, 96 of 101 (in the other 4 the calculation gives a box larger than the drawer's; cause not
+  isolated). With the envelope, the anchor no longer depends on this calculation.
+- To avoid depending on redoing the drawer's calculation, each symbol is drawn inside an **envelope**: a new clip with the
+  symbol at the origin and a transparent frame the size of the computed box plus 32 pixels of margin.
+  The canvas comes out the size of the frame and the symbol's origin falls on a known point. When there is a filter (blur,
+  glow, shadow), the drawer widens the canvas equally on both sides; the margin is half the surplus (checked with
+  synthetic files with different blurs in x and y).
+- Then each animation is cropped by the box of the visible points of all frames, and the anchor follows the crop.
+- `ancora_conferida` = the canvas came out the expected size (or larger, only where there is a filter).
 
-## Pintura (casas de cor)
+## Painting (color cells)
 
-O programa pinta peças pelas cores do personagem (casas 1 a 5; 1 a 3 são as cores escolhidas pelo jogador, dedução).
-O conversor faz uma segunda cópia do arquivo em que cada peça pintável vira a cor-chave chapada da sua casa; onde as
-duas versões diferem, o ponto vai para a máscara. Leitura: `point_slot` (cor-chave mais próxima, tolerância 96).
-A regra exata de mistura da cor com o desenho **ainda não foi conferida** com o cliente aberto (a prévia multiplica).
+The program paints pieces by the character's colors (cells 1 to 5; 1 to 3 are the colors chosen by the player, deduction).
+The converter makes a second copy of the file in which each paintable piece becomes the flat key color of its cell; where the
+two versions differ, the point goes to the mask. Reading: `point_slot` (nearest key color, tolerance 96).
+The exact rule for mixing the color with the drawing **has not yet been checked** with the client open (the preview multiplies).
 
-## Eventos por quadro
+## Per-frame events
 
-Lidos do código de cada quadro, simulando a linha do tempo: cada clipe filho avança um quadro por quadro do pai desde
-que foi posto (e volta ao início no fim). O código de um quadro conta quando o clipe chega àquele quadro; clipe de um
-quadro só conta na chegada.
+Read from the code of each frame, simulating the timeline: each child clip advances one frame per frame of the parent since
+it was placed (and returns to the start at the end). The code of a frame counts when the clip reaches that frame; a clip of
+one frame only counts on arrival.
 
-| `tipo` | Quando | Campos |
+| `tipo` | When | Fields |
 |---|---|---|
-| `som` | o código pede um som pelo nome ao objeto de som do programa; ou o quadro inicia um som embutido | `nome`; `som` = id no índice de sons (`07-sons.md`) ou nulo se o nome não existe lá |
-| `fim` | o código avisa o programa que a animação acabou | — |
-| `parar` | a linha do tempo da própria animação para | — |
-| `remover` | um clipe se remove (fim de efeito) | `caminho` |
+| `som` | the code requests a sound by name from the program's sound object; or the frame starts an embedded sound | `nome`; `som` = id in the sound index (`07-sons.md`) or null if the name does not exist there |
+| `fim` | the code tells the program that the animation ended | — |
+| `parar` | the animation's own timeline stops | — |
+| `remover` | a clip removes itself (end of effect) | `caminho` |
 
-## Encaixes de acessório
+## Attachment points for accessories
 
-Clipes vazios cujo código pede ao programa "encaixe o acessório da casa N (na direção D)" marcam onde chapéu, capa,
-arma etc. são postos. Para cada um: `encaixes["N"]` ou `encaixes["N:D"]` = lista com um item por quadro, `[x, y, a, b,
-c, d]` (posição em pixels da folha relativa ao canto do quadro, e a matriz de escala/giro do ponto) ou nulo quando o
-ponto não está visível naquele quadro.
+Empty clips whose code asks the program to "attach the accessory of cell N (in direction D)" mark where hat, cape,
+weapon etc. are placed. For each one: `encaixes["N"]` or `encaixes["N:D"]` = list with one item per frame, `[x, y, a, b,
+c, d]` (position in pixels of the sheet relative to the frame's corner, and the point's scale/rotation matrix) or null when the
+point is not visible in that frame.
 
-## Montaria
+## Mount
 
-Cada ação da montaria tem duas animações, `..._Back` (`camada: tras`) e `..._Front` (`camada: frente`); o motor
-desenha trás, cavaleiro, frente. O cavaleiro vem de `figuras/chevauchor/<n>`.
+Each action of the mount has two animations, `..._Back` (`camada: tras`) and `..._Front` (`camada: frente`); the engine
+draws back, rider, front. The rider comes from `figuras/chevauchor/<n>`.
 
-## Pendências
+## Pending
 
-- Direções que faltam (3 das 8) saem por espelhamento: a especificar com o cliente aberto.
-- A regra exata de pintura (acima).
-- Acessórios (`figuras/accessories/*`): cada símbolo exportado é uma animação; a ligação item → símbolo vem do
-  idioma `items` e do servidor (a especificar).
+- Directions that are missing (3 of the 8) come out by mirroring: to be specified with the client open.
+- The exact painting rule (above).
+- Accessories (`figuras/accessories/*`): each exported symbol is an animation; the link item → symbol comes from the
+  `items` language and from the server (to be specified).

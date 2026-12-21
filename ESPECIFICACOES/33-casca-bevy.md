@@ -1,76 +1,76 @@
-# 33. Casca Bevy
+# 33. Bevy shell
 
-Especificação própria. Trata da segunda casca (`PORTE.md`, C24), a que mostra o quadro do núcleo com Bevy em vez de
-winit + softbuffer. Vale junto com `13-cena-e-desenho.md`.
+Own specification. Covers the second shell (`PORTE.md`, C24), the one that shows the core's frame with Bevy instead of
+winit + softbuffer. Read together with `13-cena-e-desenho.md`.
 
-## 1. Onde mora
+## 1. Where it lives
 
-- Crate `shells/bevy` (nome `bevy-shell`), **fora do workspace principal**: tem o seu próprio `[workspace]` vazio, então
-  `cargo test --workspace` na raiz nunca compila o Bevy. Depende de `retro-game`, `retro-data` e do crate `client`
-  (sem features: o `App` do cliente leve, sem janela nem som) por caminho relativo.
-- Bevy 0.15 (0.15.3 no Cargo.lock) com `default-features = false` e só: `bevy_asset`, `bevy_core_pipeline`,
-  `bevy_render`, `bevy_sprite`, `bevy_window`, `bevy_winit` (o mouse e o teclado vêm com o `bevy_winit`). Sem 3D, áudio,
-  interface ou leitor de imagens: o quadro já vem em memória, em RGBA.
-- Pasta `shells/bevy/target` fora do git (`.gitignore`). Ela ocupa cerca de 2,8 GB depois de compilar.
-- Fora do CI do repositório: o CI só conhece o workspace principal. Compilar a casca é manual, aqui.
+- Crate `shells/bevy` (name `bevy-shell`), **outside the main workspace**: it has its own empty `[workspace]`, so
+  `cargo test --workspace` at the root never compiles Bevy. It depends on `retro-game`, `retro-data` and the `client` crate
+  (no features: the light client's `App`, no window or sound) by relative path.
+- Bevy 0.15 (0.15.3 in Cargo.lock) with `default-features = false` and only: `bevy_asset`, `bevy_core_pipeline`,
+  `bevy_render`, `bevy_sprite`, `bevy_window`, `bevy_winit` (mouse and keyboard come with `bevy_winit`). No 3D, audio,
+  interface or image readers: the frame already comes in memory, in RGBA.
+- The `shells/bevy/target` folder is outside git (`.gitignore`). It takes about 2.8 GB after building.
+- Outside the repository's CI: the CI only knows the main workspace. Building the shell is manual, here.
 
-## 2. O que a casca faz agora
+## 2. What the shell does now
 
-- **Núcleo vivo**: a trait `Core` (`step`, `event`, `frame`) é implementada por `client::app::App`, o mesmo objeto que a
-  casca leve roda. Ele fica como recurso não-`Send` (`CoreHandle`), porque o `App` tem um toca-sons `Box<dyn ...>`.
-- **Quadro por tique** (`step_and_draw`): dá o relógio ao núcleo (`step`), pega o quadro (`frame`) e copia os pixels
-  para a imagem que já está na tela (`FrameImage`, atualizada por `copy_frame`, sem criar imagem nova).
-- **Entrada** (`forward_input`), na ordem: movimento do cursor (`Event::Pointer`), clique do botão esquerdo
-  (`Event::Click`, no último ponto do cursor) e teclas.
-  - Cursor e clique passam por `window_to_frame(cursor, janela, quadro)`: função pura com a escala da câmera `AutoMin`
-    (a maior escala que cabe, centrada). Barras laterais ou superiores e fora da imagem devolvem `None`.
-  - Teclas (`key_event`, por `KeyCode`): `Enter` e `NumpadEnter` → `Confirm`; `Backspace` → `Backspace`; `Tab` →
-    `NextField`; `Space` → `Text(' ')`. As outras teclas mandam os caracteres de `logical_key` (`Key::Character`),
-    sem controles, como `Text(c)`. Só o pressionar conta (não a soltura).
-- `build_app(headless, core)`: com janela, `DefaultPlugins` (janela de 742 × 556 na abertura) e a câmera 2D
-  `AutoMin`; sem janela (`headless = true`), `MinimalPlugins`, `AssetPlugin`, `InputPlugin` e o evento do cursor, só para
-  testes.
-- `main` (com janela): lê `DOFUS_RETRO_DADOS` (pasta do pacote, obrigatória), abre o núcleo sem servidor, na tela de
-  entrada. Não é executado nas verificações de desenvolvimento: abre janela.
-- `frame_from_pack(pasta, mapa)` continua existindo (o quadro do `--shot`), sem uso no `main`.
+- **Live core**: the `Core` trait (`step`, `event`, `frame`) is implemented by `client::app::App`, the same object the light shell
+  runs. It stays as a non-`Send` resource (`CoreHandle`), because the `App` has a sound player `Box<dyn ...>`.
+- **Frame per tick** (`step_and_draw`): gives the clock to the core (`step`), gets the frame (`frame`) and copies the pixels
+  to the image already on screen (`FrameImage`, updated by `copy_frame`, without creating a new image).
+- **Input** (`forward_input`), in this order: cursor movement (`Event::Pointer`), left button click
+  (`Event::Click`, at the last cursor point) and keys.
+  - Cursor and click go through `window_to_frame(cursor, janela, quadro)`: a pure function with the `AutoMin` camera scale
+    (the largest scale that fits, centered). Side or top bars and anything outside the image return `None`.
+  - Keys (`key_event`, by `KeyCode`): `Enter` and `NumpadEnter` → `Confirm`; `Backspace` → `Backspace`; `Tab` →
+    `NextField`; `Space` → `Text(' ')`. The other keys send the characters of `logical_key` (`Key::Character`),
+    without controls, as `Text(c)`. Only the press counts (not the release).
+- `build_app(headless, core)`: with a window, `DefaultPlugins` (window of 742 × 556 on opening) and the 2D camera
+  `AutoMin`; without a window (`headless = true`), `MinimalPlugins`, `AssetPlugin`, `InputPlugin` and the cursor event, only for
+  tests.
+- `main` (with a window): reads `DOFUS_RETRO_DADOS` (package folder, required), opens the core without a server, on the entry
+  screen. It is not run in the development checks: it opens a window.
+- `frame_from_pack(pasta, mapa)` still exists (the `--shot` frame), unused by `main`.
 
-## 3. O que falta
+## 3. What is missing
 
-1. **Mapa local**: o `main` abre a tela de entrada. Para abrir um mapa do pacote é preciso o mesmo que o `--shot` monta
-   (personagem, estado de mapa e tela de jogo); ainda não foi feito nem testado.
-2. **Som**: a casca leve toca os comandos do núcleo com `rodio`; a Bevy ainda não toca nada.
-3. **Atlas por página e máscara de cor**: o núcleo hoje entrega um quadro pronto. Quando a cena for desenhada em
-   peças pela placa de vídeo (sprites com atlas por página, máscara de cor como material), isso entra aqui, sem mexer no
-   núcleo.
-4. **Verificação visual**: é do autor (não há captura de tela nem janela nas verificações).
+1. **Local map**: `main` opens the entry screen. To open a package map, the same as what `--shot` assembles is needed
+   (character, map state and game screen); this has not been done or tested yet.
+2. **Sound**: the light shell plays the core's commands with `rodio`; Bevy does not play anything yet.
+3. **Atlas per page and color mask**: the core today delivers a ready frame. When the scene is drawn in pieces by the
+   graphics card (sprites with an atlas per page, color mask as a material), that goes in here,
+   without touching the core.
+4. **Visual check**: belongs to the author (there is no screenshot or window in the checks).
 
-## 4. Modo roteirizado (sem janela)
+## 4. Scripted mode (no window)
 
 - `bevy-shell --play ROTEIRO [--record PASTA] [--every MS] [--login ENDERECO] [--account CONTA] [--password SENHA]`
-  (com `DOFUS_RETRO_DADOS`). Monta o `App` do Bevy com `build_app(true, ...)` (sem janela nem render), abre uma janela
-  falsa de 742 × 556 com `PrimaryWindow` só para a entrada e manda cada ação pelos eventos que `forward_input` lê.
-- Roteiro, uma ação por linha (linhas vazias e `#` são ignoradas): `wait MS`, `click X Y` (pontos do quadro),
-  `key Enter|Tab|Backspace|Space`, `type TEXTO` (`$CONTA` e `$SENHA` valem o que veio na linha de comando, para o
-  roteiro não guardar a conta), `shot NOME` (grava `PASTA/NN-NOME.png`, NN é a ordem do quadro). Com `--every MS`, grava
-  um quadro a cada MS durante os `wait` (`NN-tempo-<ms>.png`).
-- Erro de roteiro diz a linha (`linha N: ...`) e sai antes de abrir o servidor.
-- Módulo `shells/bevy/src/play.rs` (testes com núcleo que só registra eventos: análise, clique chega em ponto do
-  quadro, teclas e texto, `$CONTA` sem flag, `wait`, `shot` e `--every`).
-- Jogado em 23/11 contra o servidor real local (mesmo Mac, conta de teste): tela de login (clique em OK), lista de
-  servidores (601), personagens (Provador), mapa de Incarnam (Campos), clique numa casa do chão. Cada passo foi
-  conferido pelo quadro gravado. Uma tentativa recusou o bilhete do jogo ("O jogo recusou o bilhete"); na seguinte
-  passou, sem mudança de código.
-- Animação: entre os quadros de `--every 150`, a região do personagem muda ao andar (cinco quadros de 0,5 s ao longo da
-  trilha, com o nome e as casas destacadas); parado, só mudam partes do fundo (grama e plantas).
-- Não feito: inventário e NPC (faltaram o botão e a coordenada no quadro); a conta do autor não foi tocada.
+  (with `DOFUS_RETRO_DADOS`). Assembles the Bevy `App` with `build_app(true, ...)` (no window or render), opens a fake
+  window of 742 × 556 with `PrimaryWindow` only for input and sends each action through the events that `forward_input` reads.
+- Script, one action per line (empty lines and `#` are ignored): `wait MS`, `click X Y` (points of the frame),
+  `key Enter|Tab|Backspace|Space`, `type TEXTO` (`$CONTA` and `$SENHA` take the values given on the command line, so the
+  script does not store the account), `shot NOME` (writes `PASTA/NN-NOME.png`, NN is the frame order). With `--every MS`, writes
+  a frame every MS during the `wait`s (`NN-tempo-<ms>.png`).
+- A script error says the line (`linha N: ...`) and exits before opening the server.
+- Module `shells/bevy/src/play.rs` (tests with a core that only records events: parsing, a click lands on a point of the
+  frame, keys and text, `$CONTA` without a flag, `wait`, `shot` and `--every`).
+- Played on 23/11 against the real local server (same Mac, test account): login screen (click OK), server list (601),
+  characters (Provador), Incarnam map (Campos), click on a ground cell. Each step was
+  checked on the saved frame. One attempt
+  refused the game ticket ("O jogo recusou o bilhete"); the next one passed, with no code change.
+- Animation: between frames of `--every 150`, the character's region changes when walking (five frames of 0.5 s along the track,
+  with the name and the highlighted cells); standing still, only parts of the background change (grass and plants).
+- Not done: inventory and NPC (the button and the coordinate were missing from the frame); the author's account was not touched.
 
-## 5. Como se testa
+## 5. How it is tested
 
-- `cargo test` dentro de `shells/bevy` (8 testes, sem janela): montagem com quadro de tamanho do núcleo; cada tique
-  atualiza a mesma imagem (sem criar outra); `window_to_frame` (centro, cantos, fora, barras laterais, janela com outra
-  escala e janela sem área); entrada chegando ao núcleo falso (cursor, clique, Enter, letra) e clique numa barra que não
-  chega; mapeamento das teclas de comando.
-- `cargo clippy --all-targets` dentro de `shells/bevy`: sem avisos.
-- `cargo build --release` dentro de `shells/bevy`: compila (há um aviso de futuro do crate `block`, dependência do Bevy).
-- Compilação da primeira vez: cerca de 45 s no Mac (ocorreu sem janela, só com `cargo build`).
-- A verificação visual é do autor: rodar com `DOFUS_RETRO_DADOS` apontando para a pasta do pacote.
+- `cargo test` inside `shells/bevy` (8 tests, no window): assembly with a frame of the core's size; each tick
+  updates the same image (without creating another); `window_to_frame` (center, corners, outside, side bars, window with
+  another scale and window with no area); input reaching the fake core (cursor, click, Enter, letter) and a click on a bar that
+  does not reach it; mapping of the command keys.
+- `cargo clippy --all-targets` inside `shells/bevy`: no warnings.
+- `cargo build --release` inside `shells/bevy`: compiles (there is a future-incompatibility warning from the `block` crate, a Bevy dependency).
+- First-time build: about 45 s on the Mac (it ran without a window, only with `cargo build`).
+- The visual check belongs to the author: run with `DOFUS_RETRO_DADOS` pointing to the package folder.

@@ -1,484 +1,484 @@
-# 16 — Interface desenhada pelo pacote (moldes, arte do programa, estilos, efeitos)
+# 16 — Interface drawn by the package (templates, program art, styles, effects)
 
-Especificação própria, escrita a partir da **estrutura** do `loader.swf` (nomes dos moldes e dos símbolos, colocações,
-valores que o código de criação grava em cada componente) e do comportamento observado; nenhum código do programa
-original é reproduzido. Implementação: `retro_game::template` (desenho e caixas), `retro_game::ui_roles` (tabela de
-papéis), `retro_game::ui` (telas), `retro_game::windows` (janelas do jogo), `retro_game::effects` (efeitos de feitiço).
-Formato dos dados: `10-interface-e-leiautes.md`.
+Own specification, written from the **structure** of `loader.swf` (names of the templates and symbols, placements,
+values the creation code writes into each component) and from the observed behavior; no code from the
+original program is reproduced. Implementation: `retro_game::template` (drawing and boxes), `retro_game::ui_roles` (role table),
+`retro_game::ui` (screens), `retro_game::windows` (game windows), `retro_game::effects` (spell effects).
+Data format: `10-interface-e-leiautes.md`.
 
-Critério do autor (19/11/2026): com o pacote real, a tela tem de sair igual à do cliente original. A **reserva**
-(painéis lisos, fonte embutida) só existe para testes e para rodar sem pacote.
+Author's criterion (19/11/2026): with the real package, the screen must come out equal to the original client's. The **reserve**
+(flat panels, embedded font) exists only for tests and to run without a package.
 
-## 1. Como uma tela é desenhada
+## 1. How a screen is drawn
 
-Cada tela tem um molde (`UI_<tela>`); cada componente do molde, em ordem de profundidade, é de um de três tipos:
+Each screen has a template (`UI_<tela>`); each component of the template, in depth order, is of one of three types:
 
-| Tipo | Como se reconhece | Como se desenha |
+| Type | How it is recognized | How it is drawn |
 |---|---|---|
-| peça parada | tem `arte` (forma, clipe sem nome exportado, texto fixo) | a animação `arte` da folha do programa, quadro 0, na origem do componente, com a escala e a transformação de cor acumuladas |
-| componente composto | o `tipo` tem molde próprio (`Rectangle`, `Heart`, `Chat`, `MouseShortcuts`, `ChooseCharacterSprite`...) | recursão: o molde do tipo, dentro da transformação do pai (posição, escala, cor); a caixa é a união das partes |
-| componente da biblioteca | `tipo` é um dos componentes da biblioteca (`Button`, `Label`, `TextInput`, `TextArea`, `List`, `DataGrid`, `ChatArea`, `Window`, `BackgroundHidder`, `Container`, `ProgressBar`, `StylizedRectangle`, `CircleChrono`, `GAPILoader`...) | o motor desenha pelos `parametros` e pelo estilo, no tamanho `tamanho` |
+| still piece | has `arte` (shape, clip without exported name, fixed text) | the `arte` animation of the program's sheet, frame 0, at the component's origin, with the accumulated scale and color transform |
+| composite component | the `tipo` has its own template (`Rectangle`, `Heart`, `Chat`, `MouseShortcuts`, `ChooseCharacterSprite`...) | recursion: the type's template, inside the parent's transform (position, scale, color); the box is the union of the parts |
+| library component | `tipo` is one of the library components (`Button`, `Label`, `TextInput`, `TextArea`, `List`, `DataGrid`, `ChatArea`, `Window`, `BackgroundHidder`, `Container`, `ProgressBar`, `StylizedRectangle`, `CircleChrono`, `GAPILoader`...) | the engine draws it by the `parametros` and the style, at the size `tamanho` |
 
-Componentes da biblioteca:
+Library components:
 
-| Componente | Desenho |
+| Component | Drawing |
 |---|---|
-| botão | pele `backgroundUp` (ou `backgroundDown` quando apertado/selecionado) esticada até o tamanho do componente (a origem da pele fica na origem do componente); sem pele no pacote, retângulo da cor `bgcolor` do estilo. Ícone `icon` com o centro da caixa da arte no centro do botão. Rótulo (`label` ou o que o jogo puser) centrado, na cor do estilo `labelupstyle` |
-| rótulo, campo de texto, área de texto | texto do jogo (ou `text`), cor `labelcolor` (ou `color`) e alinhamento `labelalign` (ou `align`) do estilo `styleName`; o campo com foco ganha cursor |
-| lista, grade, área de chat | linhas do jogo, altura `rowHeight` (20 sem ele); a linha escolhida com `cellselectedcolor` |
-| escurecedor (`BackgroundHidder`) | retângulo `backgroundcolor` com `backgroundalpha` % do estilo (preto a 50 % sem estilo) |
-| janela, retângulo estilizado | fundo `backgroundcolor`/`bgcolor`, borda `bordercolor` de `borderwidth`, faixa de título `titleheight` em `titlecolor` |
-| barra de progresso | fundo e a fração que o jogo dá |
-| relógio circular | a pele `background` no tamanho do componente |
-| recipiente, carregador | nada; o jogo põe peças centradas (ícone de feitiço, figura) |
+| button | skin `backgroundUp` (or `backgroundDown` when pressed/selected) stretched to the component's size (the skin's origin stays at the component's origin); without a skin in the package, a rectangle in the style's `bgcolor`. Icon `icon` with the center of the art's box at the center of the button. Label (`label` or whatever the game sets) centered, in the style's color `labelupstyle` |
+| label, text field, text area | game text (or `text`), color `labelcolor` (or `color`) and alignment `labelalign` (or `align`) of the style `styleName`; the field with focus gets a cursor |
+| list, grid, chat area | game lines, height `rowHeight` (20 without it); the chosen line with `cellselectedcolor` |
+| darkener (`BackgroundHidder`) | rectangle `backgroundcolor` with `backgroundalpha` % of the style (black at 50 % without a style) |
+| window, stylized rectangle | background `backgroundcolor`/`bgcolor`, border `bordercolor` of `borderwidth`, title strip `titleheight` in `titlecolor` |
+| progress bar | background and the fraction the game gives |
+| circular clock | the skin `background` at the component's size |
+| container, loader | nothing; the game puts centered pieces (spell icon, figure) |
 
-**Diferenças conhecidas** (o autor confere): o texto usa a fonte embutida 8 × 8 (as fontes do programa não estão no
-pacote); cantos arredondados e degradês das janelas não são desenhados; o giro/inclinação (`giro`) das colocações não
-é aplicado (só escala e espelho); componentes que o código mostra/esconde ao abrir a tela aparecem como no primeiro
-quadro do molde, a não ser os escondidos pela tabela de papéis.
+**Known differences** (the author checks): the text uses the embedded 8 × 8 font (the program's fonts are not in the
+package); rounded corners and window gradients are not drawn; the rotation/tilt (`giro`) of the placements is not
+applied (only scale and mirror); components that the code shows/hides when the screen opens appear as in the template's
+first frame, unless they are hidden by the role table.
 
-## 2. Papéis (dado, `retro_game::ui_roles`)
+## 2. Roles (data, `retro_game::ui_roles`)
 
-Cada tela liga papéis a caminhos no molde. Caminho = nomes de instância separados por `/`; componente sem nome legível
-é `@<profundidade>`. Seletores da tabela: nome (`_btnOK`), ou o n-ésimo componente de um tipo, em ordem de
-profundidade (`TextInput#0`), também aninhado (`_hHeart/texto_editavel#0`).
+Each screen links roles to paths in the template. Path = instance names separated by `/`; a component without a readable name
+is `@<depth>`. Selectors of the table: name (`_btnOK`), or the n-th component of a type, in depth order (`TextInput#0`),
+also nested (`_hHeart/texto_editavel#0`).
 
-| Tela | Molde | Papéis |
+| Screen | Template | Roles |
 |---|---|---|
-| entrada | `UI_Login` | conta `TextInput#0`, senha `TextInput#1`, entrar `_btnOK` |
-| servidores | `UI_ChooseServer` | cartão `_css0`..`_css4` (nome `Label#0`, estado `_lblState`), vazio `_mcServerEmpty0`..`4`, escolher `_btnSelect` |
-| personagens | `UI_ChooseCharacter` | cartão `_cciSprite0`..`4` (nome `Label#0`, nível `Label#1`, figura `GAPILoader#1`, apagar `Button#0`), jogar `_btnPlay`, criar `_btnCreate`, voltar `_btnBack` |
-| criação | `UI_CreateCharacter` | nome `_itCharacterName`, criar `_btnValidate`, voltar `_btnBack`; as classes ficam na reserva (o seletor de classes do original é desenhado por código) |
-| apelido | `UI_ChooseNickName` | apelido `TextInput#0`, confirmar `_btnOk`, cancelar `_btnCancel` |
-| fila | `UI_WaitingQueue` | texto `Label#12`, sair `_btnLeaveQueue` |
-| jogo | `UI_Banner` | fala `_txtConsole`, chat `_cChat/ChatArea#0`, vida `_hHeart/texto_editavel#0`, PA `_pvAP/texto_editavel#0`, PM `_pvMP/texto_editavel#0`, relógio `CircleChrono#0`, passar/pronto `_btnNextTurn`, desistir `_btnGiveUp`, janelas `_btnStatsJob`, `_btnSpells`, `_btnInventory`, `_btnQuests`, `_btnMap`, `_btnFriends`, barra de feitiços `_msShortcuts/_ctr1`..`_ctr14` |
-| luta | `UI_Timeline` + entradas `TimelineItem` e seta `TimelinePointer` | posição das entradas **a conferir** (o original as põe por código): da direita para a esquerda, 32 px cada, em y = 392 |
+| login | `UI_Login` | account `TextInput#0`, password `TextInput#1`, enter `_btnOK` |
+| servers | `UI_ChooseServer` | card `_css0`..`_css4` (name `Label#0`, state `_lblState`), empty `_mcServerEmpty0`..`4`, choose `_btnSelect` |
+| characters | `UI_ChooseCharacter` | card `_cciSprite0`..`4` (name `Label#0`, level `Label#1`, figure `GAPILoader#1`, delete `Button#0`), play `_btnPlay`, create `_btnCreate`, back `_btnBack` |
+| creation | `UI_CreateCharacter` | name `_itCharacterName`, create `_btnValidate`, back `_btnBack`; the classes stay in the reserve (the original's class selector is drawn by code) |
+| nickname | `UI_ChooseNickName` | nickname `TextInput#0`, confirm `_btnOk`, cancel `_btnCancel` |
+| queue | `UI_WaitingQueue` | text `Label#12`, leave `_btnLeaveQueue` |
+| game | `UI_Banner` | speech `_txtConsole`, chat `_cChat/ChatArea#0`, life `_hHeart/texto_editavel#0`, AP `_pvAP/texto_editavel#0`, MP `_pvMP/texto_editavel#0`, clock `CircleChrono#0`, pass/ready `_btnNextTurn`, give up `_btnGiveUp`, windows `_btnStatsJob`, `_btnSpells`, `_btnInventory`, `_btnQuests`, `_btnMap`, `_btnFriends`, spell bar `_msShortcuts/_ctr1`..`_ctr14` |
+| fight | `UI_Timeline` + `TimelineItem` entries and `TimelinePointer` arrow | position of the entries **to check** (the original puts them by code): from right to left, 32 px each, at y = 392 |
 
-Conferido nos 341 moldes reais (estrutura, 19/11/2026, teste `real_templates` com `DOFUS_RETRO_DADOS`): todos os
-papéis acham componente. **A conferir pelo autor**: se cada papel é o componente certo (por exemplo, se `Label#12`
-é a linha da posição na fila, se `GAPILoader#1` é a figura grande do cartão).
+Checked on the 341 real templates (structure, 19/11/2026, test `real_templates` with `DOFUS_RETRO_DADOS`): all the
+roles find a component. **To check by the author**: whether each role is the right component (for example, whether `Label#12`
+is the queue position line, whether `GAPILoader#1` is the card's large figure).
 
-Papel que o molde não tem continua na reserva, no mesmo lugar de antes. Com cartões (servidores, personagens), a lista
-da reserva some.
+A role the template does not have stays in the reserve, in the same place as before. With cards (servers, characters), the list
+of the reserve disappears.
 
-## 3. O que o jogo põe em cada papel
+## 3. What the game puts in each role
 
-- Entrada: conta e senha (asteriscos), foco com cursor.
-- Servidores: cartão de cada servidor com nome e estado; cartão sem servidor escondido (e o clipe "vazio" aparece);
-  o escolhido ganha moldura clara.
-- Personagens: nome, "Nível n", figura parada (`static` virada para a tela) com as cores; moldura no escolhido. Apagar:
-  primeiro clique no X avisa ("Clique de novo..."), o segundo manda `AD<id>|` (resposta secreta vazia; o servidor exige
-  a resposta a partir do nível 20 e responde `ADE` quando recusa).
-- Apelido: o login manda `AlEr` quando a conta não tem apelido; a tela de apelido manda o apelido como linha inteira;
-  `AlEr` de novo = igual ao nome da conta, `AlEs` = inválido ou usado.
-- Fila: `Af<posição>|<total>|...` com posição maior que zero mostra a fila; sair fecha a conexão.
-- Jogo: as últimas 5 falas no chat; vida, PA e PM (na luta, os do lutador); botões de luta só na luta (rótulo "Pronto"
-  no posicionamento, "Passar" no turno); relógio com a fração do turno; ícone de cada feitiço da barra
-  (`feiticos/icons/<feitiço>`, 24 px; sem ícone, as três primeiras letras do nome); moldura no feitiço escolhido.
-  Clique no espaço da barra escolhe o feitiço; clique em passar/pronto age como Enter na luta; clique num botão de
-  janela abre ou fecha a janela (`17-personagem.md`). Nome do mapa no canto de cima.
+- Login: account and password (asterisks), focus with cursor.
+- Servers: card for each server with name and state; card without a server hidden (and the "vazio" clip appears);
+  the chosen one gets a light frame.
+- Characters: name, "Nível n", still figure (`static` turned toward the screen) with the colors; frame on the chosen one. Delete:
+  first click on the X warns ("Clique de novo..."), the second sends `AD<id>|` (empty secret answer; the server requires
+  the answer from level 20 and answers `ADE` when it refuses).
+- Nickname: the login sends `AlEr` when the account has no nickname; the nickname screen sends the nickname as a whole line;
+  `AlEr` again = same as the account name, `AlEs` = invalid or used.
+- Queue: `Af<posição>|<total>|...` with a position greater than zero shows the queue; leaving closes the connection.
+- Game: the last 5 speeches in the chat; life, AP and MP (in a fight, the fighter's); fight buttons only in the fight (label "Pronto"
+  in the placement, "Passar" in the turn); clock with the fraction of the turn; icon of each spell on the bar
+  (`feiticos/icons/<feitiço>`, 24 px; without an icon, the first three letters of the name); frame on the chosen spell.
+  Clicking the bar's space chooses the spell; clicking pass/ready acts as Enter in the fight; clicking a window button opens or closes the window
+  (`17-personagem.md`). Map name in the top corner.
 
-## 4. Efeitos de feitiço na cena
+## 4. Spell effects in the scene
 
-`GA;300;<lançador>;<feitiço>,<célula>,<animação>,<nível>,...`: o número de animação abre `feiticos/<animação>` (folha e
-`efeito.json`). O efeito toca uma vez, pelo relógio, com os eventos da folha (som, `fim`/`remover` encerram), no máximo
-5 s. Lugar (a conferir): `linha_do_tempo` e `particulas` na célula alvo; `orientado` na célula alvo, ou na do lançador
-quando só recebe a origem, girado para o alvo no quarto de volta mais próximo quando recebe ângulo. As partículas
-(clipes criados por código) não são executadas: só a animação raiz.
+`GA;300;<lançador>;<feitiço>,<célula>,<animação>,<nível>,...`: the animation number opens `feiticos/<animação>` (sheet and
+`efeito.json`). The effect plays once, by the clock, with the sheet's events (sound; `fim`/`remover` end it), at most
+5 s. Place (to check): `linha_do_tempo` and `particulas` on the target cell; `orientado` on the target cell, or on the caster's when
+it only receives the origin, turned toward the target in the nearest quarter-turn when it receives an angle. The particles
+(clips created by code) are not executed: only the root animation.
 
-Partículas (24/11/2026, primeiro executor; `retro_game::particles`, usado por `retro_game::effects`): para um efeito
-`particulas` com `clipes_criados`, cada nome vira a animação de mesmo nome da folha (uma cópia por clipe, três cópias
-cada), emitida na célula alvo, com direção sorteada numa semente fixa do efeito (o número da animação). Cada partícula
-anda em linha reta, a cada quadro, e some ao fim da vida; o efeito só sai da cena quando a raiz acabou e não resta
-partícula. O relógio é o do jogo: quadros = (tempo − início) × 12 / 1000, sem relógio real, então o estado de um quadro
-depende só da emissão e do tempo. Valores nossos, a conferir com o original (no código do Flash, não no pacote):
-- 3 cópias por clipe; no máximo 64 vivas ao mesmo tempo;
-- vida de 12 a 24 quadros; velocidade de 1 a 3 pixels de cena por quadro; direção sorteada, sem gravidade;
-- opacidade cai linearmente de 1 a 0 com a idade.
-Não feito: os 76 efeitos que só sorteiam números (quadro ou posição inicial) e o que o original faz com a origem e o
-destino das partículas; emissão ao longo do tempo (aqui é só no início). Quadro de conferência:
-`client --shot <pasta> --map 6825 --fight --efeito 2012 --time 1000 --only feitico` (efeito 2012: fumaça criada por
-código; `--time` obrigatório, porque o início do efeito é `tempo − 250 ms` e com 0 o efeito ficaria no quadro 0).
-No quadro, a diferença para o padrão fica na área da célula alvo; a fumaça ainda é pouco visível e precisa de olho do
-autor.
+Particles (24/11/2026, first executor; `retro_game::particles`, used by `retro_game::effects`): for an effect
+`particulas` with `clipes_criados`, each name becomes the sheet's animation of the same name (one copy per clip, three copies
+each), emitted on the target cell, with direction drawn from a fixed seed of the effect (the animation number). Each particle
+moves in a straight line, each frame, and vanishes at the end of its life; the effect only leaves the scene when the root has ended and no
+particle remains. The clock is the game's: frames = (time − start) × 12 / 1000, with no real clock, so the state of a frame
+depends only on the emission and the time. Our values, to be checked against the original (in the Flash code, not in the package):
+- 3 copies per clip; at most 64 alive at the same time;
+- life of 12 to 24 frames; speed of 1 to 3 scene pixels per frame; direction drawn, no gravity;
+- opacity falls linearly from 1 to 0 with age.
+Not done: the 76 effects that only draw numbers (frame or initial position) and what the original does with the origin and the
+destination of the particles; emission over time (here it is only at the start). Check frame:
+`client --shot <pasta> --map 6825 --fight --efeito 2012 --time 1000 --only feitico` (effect 2012: smoke created by
+code; `--time` is mandatory, because the effect's start is `tempo − 250 ms` and with 0 the effect would stay on frame 0).
+On the frame, the difference from the default shows in the target cell's area; the smoke is still barely visible
+and needs the author's eye.
 
-Raiz de um quadro só (23/11/2026): mais da metade dos arquivos de efeito (151 de 273) tem a linha do tempo principal com
-um único quadro; quem anima são os clipes colocados nela, que no Flash têm a sua própria linha do tempo e continuam
-tocando. O conversor agora desenha essa raiz pelo tempo das peças de dentro (o maior número de quadros entre os clipes
-colocados, olhando também os clipes dentro deles, com teto de 240), e o `efeito.json` traz essa duração. No jogo nada
-muda: a folha passa a ter os quadros, e o efeito toca uma vez e acaba no último. Os que continuam com um quadro só (24)
-não têm clipe animado dentro, ou animam só por código (partículas).
+Root of a single frame (23/11/2026): more than half of the effect files (151 of 273) have the main timeline with a
+single frame; what animates are the clips placed on it, which in Flash have their own timeline and keep
+playing. The converter now draws this root by the time of the inner pieces (the largest number of frames among the placed
+clips, also looking at the clips inside them, with a cap of 240), and the `efeito.json` carries this duration. In the game nothing
+changes: the sheet now has the frames, and the effect plays once and ends on the last one. Those that stay with a single frame (24)
+have no animated clip inside, or animate only by code (particles).
 
-## 4b. Linha do tempo da luta
+## 4b. Fight turn timeline
 
-A fila de turnos no canto de baixo à direita, sobre o mapa. O molde `UI_Timeline` só traz o componente (no canto, em
-727, 390), as setas de rolar e os números de volta; os retratos o original cria por código:
+The turn queue in the lower-right corner, over the map. The `UI_Timeline` template only brings the component (in the corner, at
+727, 390), the scroll arrows and the turn numbers; the original creates the portraits by code:
 
-- Um retrato por lutador vivo, na ordem dos turnos (`GTL`), lado a lado: cada um ocupa 34 pontos, e o último termina no
-  componente, então a fila cresce para a esquerda. Um lutador morto sai da fila e os outros andam.
-- O retrato é a arte `TimelineItem` (30 × 35): por dentro, a figura do lutador na animação parada de lado, espelhada e
-  a 80%, com os pés em (15, 32), recortada na área clara do retrato; na faixa da direita, a vida, como barra vertical
-  que cresce de baixo para cima na proporção vida ÷ vida máxima, na cor da equipe (vermelho para a primeira,
-  azul para a segunda).
-- O ponteiro (`TimelinePointer`, com a seta em cima) fica atrás do retrato de quem está jogando, emoldurando-o.
-- A conferir e a fazer: invocações (o original as põe menores, a 80%, dois pontos abaixo, ligadas ao dono por um fundo
-  próprio); o ponteiro deslizando de um retrato a outro; clique num retrato abrindo a ficha do lutador; passar o mouse
-  destacando o lutador no mapa; rolagem quando a fila não cabe.
+- One portrait per living fighter, in turn order (`GTL`), side by side: each takes 34 points, and the last ends at the
+  component, so the queue grows to the left. A dead fighter leaves the queue and the others move along.
+- The portrait is the `TimelineItem` art (30 × 35): inside, the fighter's figure in the still side animation, mirrored and
+  at 80%, with the feet at (15, 32), cropped to the portrait's light area; on the right strip, the life, as a vertical bar
+  that grows from bottom to top in the proportion life ÷ maximum life, in the team's color (red for the first,
+  blue for the second).
+- The pointer (`TimelinePointer`, with the arrow on top) stays behind the portrait of whoever is playing, framing it.
+- To check and to do: summons (the original puts them smaller, at 80%, two points lower, linked to the owner by their own
+  background); the pointer sliding from one portrait to another; clicking a portrait opening the fighter's sheet; hovering the mouse
+  highlighting the fighter on the map; scrolling when the queue does not fit.
 
-## 4c. Desafios da luta
+## 4c. Fight challenges
 
-Os desafios (`Gd<desafio>;…`, e `GdOK`/`GdKO` quando se decidem) aparecem no alto à esquerda: o molde
-`UI_FightChallenge` traz só o botão de abrir e fechar (em 9,5, 49); embaixo dele, uma coluna com um ícone por desafio,
-o primeiro 15 pontos abaixo do botão e os seguintes a cada altura de ícone mais 6. O ícone sai do idioma de desafios
-(`fightChallenge`: nome, o que pede e o número do ícone) e da arte `clips/challenges/<número>` (40 × 41), convertida
-nesta volta; sobre ele, quando o desafio se decide, a marca `ChallengeOK` (cumprido) ou `ChallengeKO` (perdido). Sem
-desafio, nada aparece.
+The challenges (`Gd<desafio>;…`, and `GdOK`/`GdKO` when they are decided) appear at the top left: the template
+`UI_FightChallenge` only brings the open and close button (at 9.5, 49); below it, a column with one icon per challenge,
+the first 15 points below the button and the next ones at each icon height plus 6. The icon comes from the challenges language
+(`fightChallenge`: name, what it asks and the icon number) and from the art `clips/challenges/<número>` (40 × 41), converted
+in this round; over it, when the challenge is decided, the mark `ChallengeOK` (fulfilled) or `ChallengeKO` (lost). Without a
+challenge, nothing appears.
 
-A ficha do desafio: com o ponteiro sobre um ícone da coluna, abre ao lado dele uma ficha desenhada por código, com o
-nome do desafio (do idioma), o que ele pede (quebrado em linhas curtas) e, já decidido, a linha "Desafio cumprido" ou
-"Desafio perdido". Ela tem preferência sobre a ficha do lutador e usa o mesmo desenho dela (`windows::draw_card`).
+The challenge sheet: with the pointer over an icon of the column, a sheet drawn by code opens beside it, with the
+challenge's name (from the language), what it asks (broken into short lines) and, once decided, the line "Desafio cumprido" or
+"Desafio perdido". It takes precedence over the fighter's sheet and uses the same drawing as it (`windows::draw_card`).
 
-O botão do molde alterna a coluna: clicar nele fecha ou abre (estado `challenges_closed` na tela); fechada, só o botão
-fica, sem ícones nem ficha, e clicar de novo abre. Falta: a ficha do desafio ao clicar (`FightChallengeViewer`; hoje a
-ficha abre ao passar o ponteiro) e o brilho do desafio recém-decidido.
+The template's button toggles the column: clicking it closes or opens it (state `challenges_closed` on the screen); closed, only the button
+remains, with no icons or sheet, and clicking again opens it. Missing: the challenge sheet on click (`FightChallengeViewer`; today the
+sheet opens on hover) and the highlight of the newly decided challenge.
 
-## 4d. Ficha do lutador
+## 4d. Fighter sheet
 
-Com o ponteiro sobre um lutador, na casa dele no mapa ou no retrato da linha do tempo, abre ao lado do ponteiro uma
-ficha desenhada por código (o original também a desenha por código, fora dos moldes): o nome (de um monstro, pelo
-idioma de monstros a partir do número do modelo), a vida, os PA e os PM, e um efeito duradouro por linha (`GIE`), com
-o texto do idioma de efeitos (`#1`, `#2`, `#3` trocados pelos valores; a parte `{~1~2 x}` só quando há o segundo
-valor) e os turnos que faltam. A ficha fica dentro da tela. O ponteiro chega como evento próprio da janela (mover o
-mouse sem apertar).
+With the pointer over a fighter, on its cell on the map or on its portrait in the timeline, a sheet opens beside the pointer,
+drawn by code (the original also draws it by code, outside the templates): the name (of a monster, from the monsters language
+by the model number), the life, the AP and the MP, and one lasting effect per line (`GIE`), with the text from the effects language
+(`#1`, `#2`, `#3` replaced by the values; the part `{~1~2 x}` only when there is a second value) and the turns left. The sheet stays
+inside the screen. The pointer arrives as its own event of the window (moving the
+mouse without pressing).
 
-A conferir e a fazer: o desenho exato da ficha do original (cores, fonte, posição), os ícones de estado.
+To check and to do: the exact drawing of the original's sheet (colors, font, position), the status icons.
 
-## 5. Quadros para o autor (`client --shot`)
+## 5. Frames for the author (`client --shot`)
 
-`tela-entrada.png` (entrada pelo pacote, conta digitada), `tela-personagens.png` (um personagem com a figura do
-quadro), `mapa-<n>.png` (mapa com a barra de jogo do pacote) e, com `--fight`, `luta-<n>-posicionamento.png` e
-`luta-<n>-turno.png` (alcance do feitiço e um efeito de feitiço tocando no monstro: a primeira animação de
-`feiticos/` do pacote).
+`tela-entrada.png` (entry through the package, account typed), `tela-personagens.png` (a character with the figure of the
+frame), `mapa-<n>.png` (map with the package's game bar) and, with `--fight`, `luta-<n>-posicionamento.png` and
+`luta-<n>-turno.png` (spell range and a spell effect playing on the monster: the first animation of
+`feiticos/` of the package).
 
-## 6. Regras conferidas com a arte real (20/11/2026)
+## 6. Rules checked against the real art (20/11/2026)
 
-Achadas ao gravar os primeiros quadros com o pacote de dados real; cada uma tem o seu lugar no código.
+Found when recording the first frames with the real data package; each one has its place in the code.
 
-- **Máscara** (`mascara_ate` no molde): uma peça que é máscara não é desenhada; as peças das profundidades seguintes, até
-  a que ela indica, só aparecem dentro da caixa dela (a faixa ilustrada da entrada). O recorte é pela caixa, não pelo
-  contorno da forma.
-- **Cor-chave**: a arte do programa traz em magenta puro os pontos que o estilo do componente pinta. Na pele de um
-  botão, esses pontos tomam a cor de fundo do estilo (`bgcolor`, ou `bgdowncolor` apertado); sem cor no estilo, branco.
-  Borda e realce do estilo ainda não são pintados à parte.
-- **Estado inicial da tela** (`hidden` em `ui_roles`): cada tela esconde, ao abrir, as peças dos seus outros estados
-  (painel de detalhes, alertas, servidor de teste, conexão automática, máscaras auxiliares). A lista é dado, por
-  seletor; a tela de entrada, a de personagens e a barra de jogo estão preenchidas, as outras não.
-- **Textos fixos** (`labels` em `ui_roles`): rótulos e botões recebem o texto do idioma do pacote pela chave (textos
-  soltos, `lang`), e um texto nosso quando a chave falta.
-- **Rótulo-padrão de botão**: o texto `Label` do molde é o valor de fábrica do componente; só aparece em botão cujo
-  estilo tem estilo de rótulo.
-- **Fontes** (`fonte-1`, `interface/programa/loader/fontes/<Fonte>-<tamanho>.json` + `.png`): um atlas de glifos por
-  fonte embutida e tamanho (glifos brancos, a transparência é a cobertura; por glifo: posição e tamanho na página,
-  deslocamento a partir da caneta e avanço). O estilo dá fonte e tamanho (`labelfont`/`labelsize` ou `font`/`size`); as
-  fontes do sistema (`_sans`, `verdana`) usam a fonte simples. Sem o atlas, vale a fonte 8 × 8 embutida.
-- **Campo de texto do molde** (`texto_editavel`): traz o próprio formato nos parâmetros (`alinhamento`, `cor_texto`,
-  `tamanho_texto`, `fonte`); vale quando o componente não tem estilo (vida, pontos de ação e de movimento).
-- **Fundo de componente composto**: o parâmetro `background` de um composto (mostradores de pontos) é desenhado atrás
-  das suas partes.
-- **Pedestal de personagem**: a figura fica em pé com os pés na origem do primeiro carregador do molde do pedestal,
-  ampliada 1,8 vez; o "?" só aparece no lugar vazio; o destaque do pedestal marca o escolhido; o botão de reiniciar e o
-  contador de mortes são de servidores especiais.
+- **Mask** (`mascara_ate` in the template): a piece that is a mask is not drawn; the pieces of the following depths, up to
+  the one it indicates, only appear inside its box (the illustrated strip of the entry). The clipping is by the box, not by the
+  outline of the shape.
+- **Key color**: the program's art brings in pure magenta the points that the component's style paints. On a button's
+  skin, those points take the style's background color (`bgcolor`, or `bgdowncolor` when pressed); without a color in the style, white.
+  The style's border and highlight are not yet painted separately.
+- **Initial state of the screen** (`hidden` in `ui_roles`): each screen hides, on opening, the pieces of its other states
+  (details panel, alerts, test server, automatic connection, auxiliary masks). The list is data, by
+  selector; the entry screen, the characters screen and the game bar are filled, the others are not.
+- **Fixed texts** (`labels` in `ui_roles`): labels and buttons receive the text of the package's language by the key (loose
+  texts, `lang`), and our own text when the key is missing.
+- **Default button label**: the `Label` text of the template is the component's factory value; it only appears on a button whose
+  style has a label style.
+- **Fonts** (`fonte-1`, `interface/programa/loader/fontes/<Fonte>-<tamanho>.json` + `.png`): a glyph atlas per
+  embedded font and size (white glyphs, transparency is the coverage; per glyph: position and size on the page,
+  offset from the pen and advance). The style gives font and size (`labelfont`/`labelsize` or `font`/`size`); the
+  system fonts (`_sans`, `verdana`) use the simple font. Without the atlas, the embedded 8 × 8 font applies.
+- **Template text field** (`texto_editavel`): brings its own format in the parameters (`alinhamento`, `cor_texto`,
+  `tamanho_texto`, `fonte`); applies when the component has no style (life, action and movement points).
+- **Composite component background**: the `background` parameter of a composite (point gauges) is drawn behind its
+  parts.
+- **Character pedestal**: the figure stands with its feet on the origin of the pedestal template's first loader,
+  enlarged 1.8 times; the "?" only appears in the empty place; the pedestal's highlight marks the chosen one; the restart button and the
+  death counter belong to special servers.
 
-- **Linhas de lista**: uma lista ou grade com desenhista de linha (`cellRenderer`) desenha, para cada entrada, o
-  molde da linha no seu lugar (altura `rowHeight`), recortado na caixa da lista; a lista é uma caixa esticada pela
-  colocação, as linhas mantêm o tamanho próprio. Os desenhistas citados nos parâmetros também são moldes do pacote.
-- **Cor-chave com luz e sombra**: os pontos mais claros e mais escuros que o magenta puro (bordas da pele) tomam a cor
-  do estilo clareada ou escurecida na mesma medida.
-- **Estilo pelo nome**: um estilo de rótulo que falta na tabela é lido do próprio nome (cor, alinhamento, tamanho,
-  negrito).
-- **Pele em três partes**: a pele desenhada em duas pontas e um meio, separados por colunas vazias na arte (botão
-  comum, caixa de escolha, aba), mantém as pontas na proporção e estica só o meio; as outras esticam inteiras.
-- **Área de texto** (`TextArea`): quebra o texto em linhas que cabem na largura, a partir do topo, respeitando as
-  quebras do próprio texto.
-- **Um papel, vários componentes**: o mesmo papel pode apontar para mais de um componente e todos recebem o mesmo
-  conteúdo (a fila repete o texto em quatro cópias escuras ao redor da clara: é o contorno).
-- **Cartão de servidor**: o destaque do escolhido é uma caixa colorida que só aparece como borda em volta da
-  ilustração do servidor (`ilustracoes/servers/<id>`); o destaque segue escondido e o escolhido ganha uma moldura. Servidor sem ilustração no pacote fica sem figura no cartão. A marca
-  de população e o seu texto começam escondidos.
-- **Criação**: o nome longo da classe e a figura dela (dez vezes o número da classe, mais um para a feminina) no
-  visor; as partes do passivo de evento ficam escondidas.
+- **List lines**: a list or grid with a line drawer (`cellRenderer`) draws, for each entry, the
+  line template in its place (height `rowHeight`), cropped to the list's box; the list is a box stretched by the
+  placement, the lines keep their own size. The drawers cited in the parameters are also templates of the package.
+- **Key color with light and shadow**: the points lighter and darker than pure magenta (skin edges) take the style's
+  color lightened or darkened by the same amount.
+- **Style by name**: a label style missing from the table is read from its own name (color, alignment, size,
+  bold).
+- **Skin in three parts**: the skin drawn in two ends and a middle, separated by empty columns in the art (common button,
+  choice box, tab), keeps the ends in proportion and stretches only the middle; the others stretch whole.
+- **Text area** (`TextArea`): breaks the text into lines that fit the width, from the top, respecting the
+  breaks of the text itself.
+- **One role, several components**: the same role can point to more than one component, and all receive the same
+  content (the queue repeats the text in four dark copies around the light one: that is the outline).
+- **Server card**: the highlight of the chosen one is a colored box that only appears as a border around the
+  server's illustration (`ilustracoes/servers/<id>`); the highlight stays hidden and the chosen one gets a frame. A server without an illustration in the package stays without a figure on the card. The population mark
+  and its text start hidden.
+- **Creation**: the class's long name and its figure (ten times the class number, plus one for the female) in the
+  display; the passive event parts stay hidden.
 
-Estado inicial e textos preenchidos (conferidos pelos quadros): entrada, servidores, personagens, criação, apelido, fila e
-barra de jogo. `client --shot` grava também `tela-servidores.png`, `tela-criacao.png`, `tela-apelido.png` e
+Initial state and filled texts (checked by the frames): entry, servers, characters, creation, nickname, queue and
+game bar. `client --shot` also records `tela-servidores.png`, `tela-criacao.png`, `tela-apelido.png` and
 `tela-fila.png`.
 
-A conferir: o seletor de classes da criação (carrossel com as ilustrações) e o seletor de cores ainda não são do
-pacote, vale a lista de reserva; a ilustração dos servidores está no pacote desde 23/11 (601, 612, 613 e 614; o 616 não tem arte no cliente); os botões de PvP e de montaria da barra aparecem por nível do personagem (hoje ficam escondidos); a faixa
-dos ovos da entrada depende das notícias; o efeito de feitiço cuja animação-raiz tem um quadro só precisa do executor
-das partes internas (não feito).
+To check: the creation's class selector (carousel with the illustrations) and the color selector are not from the
+package yet; the reserve list applies. The server illustrations have been in the package since 23/11 (601, 612, 613 and 614; 616 has no art in the client). The PvP and mount buttons on the bar appear by character level (today they stay hidden). The strip
+of the entry's eggs depends on the news; the spell effect whose root animation has a single frame needs the executor
+of the inner parts (not done).
 
-### Cores das partes de um botão (abas)
+### Colors of the parts of a button (tabs)
 
-O fundo de um botão é feito de três partes (esquerda, meio e direita). Dentro de cada uma o original tem peças com
-nome (`bg`, `border` e outras) e pinta cada peça, inteira, com a cor do estilo do botão de mesmo nome: `bgcolor` e
-`bordercolor` com o botão solto, `bgdowncolor` e `borderdowncolor` com ele apertado; peça sem cor no estilo fica como
-foi desenhada. Na maioria dos fundos essas peças estão desenhadas em magenta, e a regra da cor-chave faz o mesmo
-papel. Nas abas (`ButtonTabUp`, `ButtonTabDown`) não: o fundo vem num degradê de laranja-escuro (vermelho três vezes o
-verde, sem azul, o tom cheio é `#993300`) e a borda em cinza `#cccccc`, porque a conversão achatou as peças com os
-nomes. Regra aplicada às artes de aba: o tom do fundo recebe a cor de fundo do estilo, com o mesmo sombreado; o cinza
-da borda recebe a cor de borda; o resto (o filete vermelho da beirada) fica como está. O certo a longo prazo é o
-conversor guardar as peças com nome como máscara.
+A button's background is made of three parts (left, middle and right). Inside each one the original has pieces with
+names (`bg`, `border` and others) and paints each piece, whole, with the style color of the button of the same name: `bgcolor` and
+`bordercolor` with the button released, `bgdowncolor` and `borderdowncolor` with it pressed; a piece without a color in the style stays as
+it was drawn. In most backgrounds these pieces are drawn in magenta, and the key-color rule plays the same
+role. On the tabs (`ButtonTabUp`, `ButtonTabDown`) it does not: the background comes in an orange-dark gradient (red three times the
+green, no blue, the full tone is `#993300`) and the border in gray `#cccccc`, because the conversion flattened the pieces with the
+names. Rule applied to the tab art: the background tone receives the style's background color, with the same shading; the gray
+of the border receives the border color; the rest (the red edge line) stays as it is. The right thing in the long run is for the
+converter to keep the named pieces as a mask.
 
-## 7. Como se testa
+## 7. How it is tested
 
-Pacote sintético com arte própria e moldes no formato do conversor (`retro_game::synthetic_ui`): o que fica onde
-(pele esticada, ícone centrado, cor do retângulo pela transformação, texto na cor do estilo), papéis, cliques, apelido,
-fila, apagar, barra de jogo, efeitos (`retro-game/tests/pack_ui.rs`, `shot.rs`; `client/tests/headless_fight.rs` usa a
-barra do pacote para escolher o feitiço e ficar pronto e confere o efeito desenhado). Contra os moldes reais: só a
-estrutura (`real_templates.rs`). A arte real foi aberta no Mac do autor em 20/11/2026 (§6); a igualdade ponto a ponto
-com o original continua sendo conferência do autor.
+Synthetic package with its own art and templates in the converter's format (`retro_game::synthetic_ui`): what goes where
+(stretched skin, centered icon, rectangle color by the transform, text in the style color), roles, clicks, nickname,
+queue, delete, game bar, effects (`retro-game/tests/pack_ui.rs`, `shot.rs`; `client/tests/headless_fight.rs` uses the
+package's bar to choose the spell and get ready and checks the drawn effect). Against the real templates: only the
+structure (`real_templates.rs`). The real art was opened on the author's Mac on 20/11/2026 (§6); the point-by-point equality
+with the original remains the author's check.
 
-## 8. Chat, menu, opções, atalhos e código da porta (`retro_game::menus`, 17/12/2026)
+## 8. Chat, menu, options, shortcuts and door code (`retro_game::menus`, 17/12/2026)
 
-Sete telas que não são janelas do personagem, cada uma com **tabela** (molde, controles por seletor, o que esconde ao
-abrir), **leiaute** medido do molde (`MenuLayout`: caixa de cada controle, controle sob um ponto, preenchimentos) e
-**estado** que responde a um controle com uma `Action` (sem janela, sem desenho): `Chat` (e `ChatFilters`, `Smileys`),
-`UI_Options`, `UI_MainMenu`, `UI_Shortcuts`, `UI_KeyCode`, `MouseShortcuts`. Os 34 moldes em uso estão em
-`menus::MOLDS` (as telas, a linha da lista de atalhos, os quadros de casa da barra, as células do código, os cinco ícones
-do menu, o aviso de linha do chat, o ícone do filtro 0 e a linha do painel de efeitos que substitui o chat na luta).
+Seven screens that are not the character's windows, each with a **table** (template, controls by selector, what it hides on
+opening), **layout** measured from the template (`MenuLayout`: box of each control, control under a point, paddings) and
+**state** that responds to a control with an `Action` (no window, no drawing): `Chat` (and `ChatFilters`, `Smileys`),
+`UI_Options`, `UI_MainMenu`, `UI_Shortcuts`, `UI_KeyCode`, `MouseShortcuts`. The 34 templates in use are in
+`menus::MOLDS` (the screens, the line of the shortcut list, the house frames of the bar, the code cells, the five icons
+of the menu, the chat line notice, the icon of filter 0 and the line of the effects panel that replaces the chat in the fight).
 
-- **Chat**: nove botões de filtro (números 0, 2 a 8 e 10; o 1, erros, não tem botão); os padrões são os do idioma
-  (`C.CHAT_FILTERS`: tudo ligado, menos o comércio). Cada canal cai num filtro (`*` comum, `$ # F T` privado, `%` guilda, `!`
-  alinhamento, `?` recrutamento, `:` comércio, `^` novatos). O painel de smileys abre e fecha; com a opção
-  `AUTOHIDESMILEYS` fecha sozinho depois de uma escolha. Sentar é o emote 1. Os botões especiais (1 e 2), a ajuda dos
-  comandos e a máscara do painel de luta ficam escondidos ao abrir.
-- **Menu principal**: opções, sair (seleção de personagem, desconectar ou sair), manual, bug e assinar; bug e assinar
-  dividem o mesmo lugar, e só um aparece (assinar, que é o caso de quem não é assinante; o porte não tem contas assinantes).
-  As dicas vêm de `MAIN_MENU_*`.
-- **Opções**: três abas (geral, áudio, exibir; textos de `OPTIONS_*`) e 33 opções de marcar (`OPTION_DEFS`), com rolagem;
-  as de número ou escolha (`DISPLAYSTYLE`, `POINTS_STYLE`, `CREATURESMODE`, `MOVABLEBARSIZE`, qualidade, cache) ficam
-  para depois. **A conferir**: a aba de cada opção e o valor inicial (o molde dá os lugares e o idioma dá os nomes).
-- **Atalhos**: o idioma `shortcuts` (tipado em `retro_data::typed_lang::Shortcuts`: 77 ações, 8 grupos, 9 tipos de
-  teclado, 617 teclas) agrupa a lista pela posição do grupo; clicar numa tecla pede outra (Esc desiste, tecla de outra ação
-  é recusada com `SHORTCUT_ALREADY_IN_USE`, senão vira o atalho, com `Ctrl+` e `Shift+` no nome); o botão de padrões e a
-  escolha do teclado perguntam antes (`SHORTCUTS_RESET_TO_DEFAULT`) e só trocam depois do sim. Padrão: teclado 3
-  (`SHORTCUTS_DEFAULT_SET`). Os campos `o` e `s` do idioma ficam sem uso (significado não confirmado).
-- **Código da porta**: oito dígitos (spec 54 §1), um botão por símbolo de 0 a 9, cursor que anda (setas) e apaga a casa
-  (espaço, Del); validar só com as oito casas, "nenhum código" manda `None`.
-- **Barra de atalhos móvel** (`MouseShortcuts`): duas fileiras de sete casas; as duas abas medem zero no molde (o tamanho
-  é posto por código), por isso o estado aceita `Control::SlotTab` mas a tabela não as tem.
+- **Chat**: nine filter buttons (numbers 0, 2 to 8 and 10; 1, errors, has no button); the defaults are those of the language
+  (`C.CHAT_FILTERS`: everything on, except trade). Each channel falls into a filter (`*` common, `$ # F T` private, `%` guild, `!`
+  alignment, `?` recruitment, `:` trade, `^` newbies). The smileys panel opens and closes; with the option
+  `AUTOHIDESMILEYS` it closes by itself after a choice. Sitting is emote 1. The special buttons (1 and 2), the help of the
+  commands and the mask of the fight panel stay hidden on opening.
+- **Main menu**: options, quit (character selection, disconnect or exit), manual, bug and subscribe; bug and subscribe
+  share the same place, and only one appears (subscribe, which is the case of those who are not subscribers; the port has no subscriber accounts).
+  The tips come from `MAIN_MENU_*`.
+- **Options**: three tabs (general, audio, display; texts of `OPTIONS_*`) and 33 check options (`OPTION_DEFS`), with scrolling;
+  those of number or choice (`DISPLAYSTYLE`, `POINTS_STYLE`, `CREATURESMODE`, `MOVABLEBARSIZE`, quality, cache) are
+  left for later. **To check**: the tab of each option and the initial value (the template gives the places and the language gives the names).
+- **Shortcuts**: the `shortcuts` language (typed in `retro_data::typed_lang::Shortcuts`: 77 actions, 8 groups, 9 keyboard types, 617 keys) groups the list by the group's position; clicking a key asks for another
+  (Esc gives up; a key of another action is refused with `SHORTCUT_ALREADY_IN_USE`, otherwise it becomes the shortcut, with `Ctrl+` and `Shift+` in the name); the defaults button and the
+  choice of keyboard ask first (`SHORTCUTS_RESET_TO_DEFAULT`) and only change after yes.
+  Default: keyboard 3 (`SHORTCUTS_DEFAULT_SET`).
+  The `o` and `s` fields of the language are unused (meaning not confirmed).
+- **Door code**: eight digits (spec 54 §1), one button per symbol from 0 to 9, a cursor that moves (arrows) and erases the house
+  (space, Del); validate only with the eight houses; "no code" sends `None`.
+- **Mobile shortcut bar** (`MouseShortcuts`): two rows of seven houses; the two tabs measure zero in the template (the size
+  is set by code), so the state accepts `Control::SlotTab` but the table does not have them.
 
-Falta ligar: o desenho dessas telas no `Ui` (hoje as tabelas, o leiaute e os preenchimentos estão prontos e provados contra
-os moldes reais; o `Ui` ainda usa o chat e a barra do `UI_Banner`), a gravação das opções e dos atalhos, e os pacotes de
-chat (S5b). Testes: `retro-game/tests/menus.rs` (estados sempre; moldes reais com `DOFUS_RETRO_DADOS`).
+Still to connect: the drawing of these screens in the `Ui` (today the tables, the layout and the fillings are ready and proven against
+the real templates; the `Ui` still uses the chat and the bar of the `UI_Banner`), the saving of options and shortcuts, and the chat packages
+(S5b). Tests: `retro-game/tests/menus.rs` (states always; real templates with `DOFUS_RETRO_DADOS`).
 
-### 8.1 Desenhadas no `Ui` (T275, 18/12/2026)
+### 8.1 Drawn in the `Ui` (T275, 18/12/2026)
 
-`retro_game::menu_ui::MenuUi` (campo `Ui::menus`) junta o estado de cada tela de `menus` (`ChatBox`, `Options`, `MainMenu`,
-`ShortcutsWindow`, `KeyCode`, `SlotBar`) com o leiaute medido do molde e desenha tudo por `template::draw`, sem lógica de
-pixel: o `Ui::scene` só empurra os itens na lista de desenho. O **chat** é desenhado sozinho no lugar do `_cChat` do
-`UI_Banner` (a cópia do banner fica escondida), com as linhas que os filtros deixam passar (`line_filter`: canal da linha,
-aviso do jogo é informação), o ícone `FilterIcon0` sobre o filtro 0 e o painel `Smileys` quando aberto. As outras telas são
-**janelas empilhadas** (`Ui::toggle_menu(Kind)`): ficam centradas, menu principal no canto de cima à direita, barra de
-atalhos acima do banner; o menu principal põe seus 5 ícones sobre os botões, e o código da porta, seus 10 símbolos. Um
-clique dentro de uma tela vai ao estado dela (`MenuUi::click`) e o que sai de lá vira pedido: filtro 4 a 8 liga ou desliga o
-canal (`C::Channel`), emote vai por `C::UseEmote`, sair vira `Request::Disconnect`, fechar fecha, "opções" troca o menu pelas
-opções. Teste: `retro-game/tests/menu_ui.rs` (pacote real; confere os textos da lista de desenho e o estado depois do clique,
-sem janela e sem imagem). **Falta:** os moldes de parte (linha de atalhos, quadros da barra, células do código, aviso de
-linha, `ChatFilters`, linha de efeitos), escolha por célula nas grades de smiley e emote, e a gravação de opções e atalhos.
+`retro_game::menu_ui::MenuUi` (field `Ui::menus`) joins the state of each screen of `menus` (`ChatBox`, `Options`, `MainMenu`,
+`ShortcutsWindow`, `KeyCode`, `SlotBar`) with the layout measured from the template and draws everything with `template::draw`, with no
+pixel logic: `Ui::scene` only pushes the items onto the drawing list. The **chat** is drawn by itself in the place of the `_cChat` of the
+`UI_Banner` (the banner's copy stays hidden), with the lines the filters let through (`line_filter`: the line's channel; a game
+notice is information), the `FilterIcon0` icon over filter 0 and the `Smileys` panel when open. The other screens are
+**stacked windows** (`Ui::toggle_menu(Kind)`): they are centered, the main menu in the top-right corner,
+the shortcut bar above the banner; the main menu puts its 5 icons over the buttons, and the door code, its 10 symbols.
+A click inside a screen goes to its state (`MenuUi::click`)
+and what comes out becomes a request: filter 4 to 8 turns the channel on or off (`C::Channel`), emote goes via `C::UseEmote`,
+quit becomes `Request::Disconnect`, close closes the window, "opções" swaps the menu for the options.
+Test: `retro-game/tests/menu_ui.rs` (real package; checks the texts of the drawing list and the state after the click, with no window and no image).
+**Missing:** the part templates (shortcut line, bar frames, code cells, line notice, `ChatFilters`, effects line), cell choice in the smiley and emote grids, and the saving of options and shortcuts.
 
-### 8.2 Inventário, ficha de item e jogos de equipamento no `Ui` (T276, 18/12/2026)
+### 8.2 Inventory, item sheet and equipment sets in the `Ui` (T276, 18/12/2026)
 
-`retro_game::items_ui::ItemsUi` (campo `Ui::items`, `Ui::toggle_items`) desenha por `template::draw` e liga ao estado do cliente
-(mochila, itens vestidos, efeitos do item, lang) as telas abaixo; um clique volta ao modelo de estado e vira pedido
-(`MoveItem`, `UseItem`). Quais controles são quais foi lido dos nomes do pacote e **falta o autor conferir**.
+`retro_game::items_ui::ItemsUi` (field `Ui::items`, `Ui::toggle_items`) draws by `template::draw` and connects to the client's state
+(bag, worn items, item effects, lang) the screens below; a click goes back to the state model and becomes a request
+(`MoveItem`, `UseItem`). Which controls are which was read from the package's names and **the author still has to check**.
 
-- **Ficha** (`UI_ItemViewer`, e os moldes `ItemViewerLite` e `ItemViewerBigLite` como variantes de janela): nome, tipo, nível,
-  descrição, ícone, botão de ação (equipar, desequipar, usar, pelo `InventoryPanel`), três abas. Efeitos: o painel
-  `ItemViewerEffects` com uma linha por efeito (`effect_lines`: id e valores em hexadecimal, texto do idioma de efeitos);
-  características e condições: uma linha de `ItemViewerItem` por item (o cliente não guarda condições do item). Preço, barra
-  de etéreo e marca de duas mãos ficam escondidos (só loja os preenche). Dentro da janela do inventário, o molde `ItemViewer`
-  é desenhado sobre o visor vazio, com o item escolhido, e o contorno do encaixe onde o item vai (`UI_InventoryContainerHighlight`;
-  a variante `TripleFramerate` quando já há outro item lá, que seria trocado).
-- **Visor da mochila** (`GridInventoryViewer` em grade e `ListInventoryViewer` em lista): botões de filtro por tipo (a tabela
-  `group_of` leva o número do tipo do lang a equipamento, outros, recursos, pedra de alma, runas, cartas ou missão; o sétimo
-  botão sem nome foi lido como missão), célula com fundo (`UI_InventoryGridBackground`, ou `UI_ExchangeGridBackground` com uma
-  troca aberta) e destaque no escolhido, linhas pelo molde `ListInventoryViewerItemNoPrice`, `KamaSymbol` e `PlayerWeight` pela
-  carga. O primeiro clique numa célula escolhe, o segundo veste ou usa.
-- **Busca** (`UI_InventorySearch`): campo de texto com o teclado, lista dos itens (vestidos também) cujo nome tem o texto, botão
-  de ver abre a ficha.
-- **Jogos de equipamento** (`UI_CustomSet`, `UI_CustomSetEdit` e os 3 `UI_CustomSetContainer*`): dez lugares; salvar guarda o que
-  está vestido (posição e modelo), carregar pede `MoveItem` para cada peça que não está no lugar, editar muda nome e ícone
-  (uma das peças), apagar esvazia o lugar. **Falta gravar** os jogos (hoje só na memória do cliente).
-- **Aviso de item ganho** (`UI_ItemFound`): aparece 4 s depois de `OAKO`.
+- **Sheet** (`UI_ItemViewer`, and the templates `ItemViewerLite` and `ItemViewerBigLite` as window variants): name, type, level,
+  description, icon, action button (equip, unequip, use, through the `InventoryPanel`), three tabs. Effects: the panel
+  `ItemViewerEffects` with one line per effect (`effect_lines`: id and values in hexadecimal, text from the effects language);
+  characteristics and conditions: one line of `ItemViewerItem` per item (the client does not keep the item's conditions). Price, ethereal bar
+  and two-handed mark stay hidden (only the shop fills them). Inside the inventory window, the `ItemViewer` template
+  is drawn over the empty viewer, with the chosen item, and the outline of the slot where the item goes (`UI_InventoryContainerHighlight`;
+  the `TripleFramerate` variant when another item is already there, which would be swapped).
+- **Bag viewer** (`GridInventoryViewer` in grid and `ListInventoryViewer` in list): filter buttons by type (the table
+  `group_of` takes the type number from the lang to equipment, others, resources, soul stone, runes, cards or quest; the seventh
+  button without a name was read as quest), cell with background (`UI_InventoryGridBackground`, or `UI_ExchangeGridBackground` with an
+  exchange open) and highlight on the chosen one, lines by the `ListInventoryViewerItemNoPrice` template, `KamaSymbol` and `PlayerWeight` for the
+  load. The first click on a cell chooses it, the second wears or uses it.
+- **Search** (`UI_InventorySearch`): text field with the keyboard, list of the items (worn ones too) whose name has the text, a
+  view button opens the sheet.
+- **Equipment sets** (`UI_CustomSet`, `UI_CustomSetEdit` and the 3 `UI_CustomSetContainer*`): ten places; saving keeps what
+  is worn (position and model), loading asks for `MoveItem` for each piece that is not in place, editing changes the name and icon
+  (one of the pieces), deleting empties the place. **Saving is still missing** (today the sets are only in the client's memory).
+- **Item found notice** (`UI_ItemFound`): appears 4 s after `OAKO`.
 
-Também nesta volta: o `Ui` desenha a linha de atalhos pelo molde `UI_ShortcutsItem` (descrição e as duas teclas nos botões), os
-quadros da barra de atalhos (`UI_ShortcutsPanelContainer*`, destaque no último usado) e as células do código da porta
-(`UI_KeyCode*`, cursor e último símbolo). Testes: `retro-game/tests/items_ui.rs` (pacote real; lista de desenho, sem janela e
-sem imagem). **Falta:** `UI_Gifts` e `UI_GiftsSprite`, `UI_ChooseItemSkin`, `LivingItemsViewer`, `BuffViewer`, os seletores e o
+Also in this round: the `Ui` draws the shortcut line with the `UI_ShortcutsItem` template (description and the two keys on the buttons), the
+frames of the shortcut bar (`UI_ShortcutsPanelContainer*`, highlight on the last used) and the door code cells
+(`UI_KeyCode*`, cursor and last symbol). Tests: `retro-game/tests/items_ui.rs` (real package; drawing list, with no window and no
+image). **Missing:** `UI_Gifts` and `UI_GiftsSprite`, `UI_ChooseItemSkin`, `LivingItemsViewer`, `BuffViewer`, the selectors and the
 `UI_MakeMimibiote`.
 
-### 8.3 Ofício, bancada, guilda, casa e montaria no `Ui` (T277, 18/12/2026)
+### 8.3 Profession, workbench, guild, house and mount in the `Ui` (T277, 18/12/2026)
 
-`retro_game::window_ui::WindowUi` (campo `Ui::panels`, `Ui::toggle_panel`) desenha por `template::draw` e liga ao estado do cliente
-as telas abaixo; um clique volta ao modelo de estado e vira pedido. Quais controles são quais foi lido dos nomes do pacote e
-**falta o autor conferir**. As telas que o servidor abre (casa, estábulo, descrição de montaria, venda do cercado, fim da troca)
-abrem e fecham por `WindowUi::message`; as outras, por `toggle_panel`.
+`retro_game::window_ui::WindowUi` (field `Ui::panels`, `Ui::toggle_panel`) draws by `template::draw` and connects to the client's state
+the screens below; a click goes back to the state model and becomes a request. Which controls are which was read from the package's names and
+**the author still has to check**. The screens the server opens (house, stable, mount description, enclosure sale, end of exchange)
+open and close by `WindowUi::message`; the others, by `toggle_panel`.
 
-- **Artesãos** (`UI_CrafterList`, linha `CraferListItem`, `UI_CrafterCard`): as linhas do livro (`EJ`, guardadas em `GameState::book`)
-  na grade, uma por artesão (nome, nível, ofício, mapa, na oficina, opções, vagas); o combo anda pelos ofícios do livro; o primeiro
-  clique numa linha a escolhe e o segundo abre o cartão, com as três condições do serviço (bits 1, 2 e 4 das opções) nos botões.
-- **Receita** (`CraftViewerCraftItem`): a receita da bancada aberta (`CraftPanel`), ícone do item feito e um quadro por ingrediente.
-- **Bancada com jogador** (`UI_SecureCraft`, arte de célula `UI_SecureCraftGrid*`) e **forjamagia** (`UI_ForgemagusCraft`, arte de
-  quadro `UI_ForgemagusContainer*`): o que está na bancada (`craft` ou a troca), a mochila em grade, o que o outro pôs; clique na
-  mochila põe 1 (`EMO+`), clique no que está na bancada tira (`EMO-`), pronto é `EK`, fechar é `EV`; a forjamagia tem item, runa e
-  assinatura em quadros e o botão de limpar tira tudo.
-- **Guilda:** `UI_CreateGuild` (nome digitado, lista de 16 brasões por aba de fundo e de símbolo, cor pelo seletor, `Emblem` sobre o
-  brasão; criar manda `gC` só com nome de 3 letras ou mais e fundo e símbolo escolhidos), `UI_GuildMemberInfos` (cargo, parte da
-  experiência de 10 em 10 até 90 e os 12 direitos da spec 53 §1.2, o líder já vem com todos; modificar manda `gP`),
-  `UI_GuildHouseRights` (os 8 bits da spec 54 §1.9 em 4 grupos; validar manda `hG<número>`) e `UI_TaxCollectorStorage` (os coletores
-  da guilda, lidos de `gITM` em `GameState::guild_panels`, na lista da esquerda e a mochila na da direita; recolher manda `gF`).
-- **Casa:** `UI_HouseSale` (aberta por `hCK`/`hSK`, fechada por `hV`; dígitos do preço; validar, cancelar e fechar pelas respostas de
-  `window_panels::on_house_sale`) sobre `UI_HouseIndoor`, que não tem nenhum componente no pacote.
-- **Montaria:** `UI_Mount` (a montaria vestida, de `Re+`: nome, nível, barras de energia, experiência, maturidade e amor; montar
-  `Rr`, renomear `Rn`, parte da experiência `Rx`), `UI_MountStorage` (estábulo e cercado, cada montaria pela linha
-  `MountStorageMountItem`; para o cercado `Efp`, para o estábulo `Efg`), `UI_MountParkSale` (preço; `Rs` ou `Rv`),
-  `UI_MountViewer` (a descrição de `Rd`) e `UI_MountAncestorsViewer` (desenhado, sem os antepassados: o cliente não os guarda).
-- **Estado novo no cliente:** `window_panels::HouseInfo` (`h`), `GuildPanels` (`gITM`, `gIB`) e `mount_panels::MountState::equipped`
-  com `mount_panels::sheet` (lê o pacote da montaria).
+- **Crafters** (`UI_CrafterList`, line `CraferListItem`, `UI_CrafterCard`): the lines of the book (`EJ`, kept in `GameState::book`)
+  in the grid, one per crafter (name, level, profession, map, at the workshop, options, slots); the combo moves through the professions of the book; the first
+  click on a line chooses it and the second opens the card, with the three conditions of the service (bits 1, 2 and 4 of the options) on the buttons.
+- **Recipe** (`CraftViewerCraftItem`): the recipe of the open workbench (`CraftPanel`), icon of the item made and a frame per ingredient.
+- **Workbench with a player** (`UI_SecureCraft`, cell art `UI_SecureCraftGrid*`) and **forge-mage** (`UI_ForgemagusCraft`, frame art
+  `UI_ForgemagusContainer*`): what is on the workbench (`craft` or the exchange), the bag in a grid, what the other put in; a click on the
+  bag puts 1 (`EMO+`), a click on what is on the workbench takes it out (`EMO-`), ready is `EK`, closing is `EV`; the forge-mage has item, rune and
+  signature in frames and the clear button removes everything.
+- **Guild:** `UI_CreateGuild` (typed name, list of 16 crests per background and symbol tab, color by the selector, `Emblem` over the
+  crest; creating sends `gC` only with a name of 3 letters or more and background and symbol chosen), `UI_GuildMemberInfos` (rank, share of
+  experience from 10 to 10 up to 90 and the 12 rights of spec 53 §1.2; the leader already comes with all of them; changing sends `gP`),
+  `UI_GuildHouseRights` (the 8 bits of spec 54 §1.9 in 4 groups; validating sends `hG<número>`) and `UI_TaxCollectorStorage` (the collectors
+  of the guild, read from `gITM` in `GameState::guild_panels`, in the list on the left and the bag on the right; collecting sends `gF`).
+- **House:** `UI_HouseSale` (opened by `hCK`/`hSK`, closed by `hV`; price digits; validate, cancel and close by the answers of
+  `window_panels::on_house_sale`) over `UI_HouseIndoor`, which has no component at all in the package.
+- **Mount:** `UI_Mount` (the mount worn, from `Re+`: name, level, energy bars, experience, maturity and love; mounting
+  `Rr`, renaming `Rn`, share of experience `Rx`), `UI_MountStorage` (stable and enclosure, each mount by the line
+  `MountStorageMountItem`; for the enclosure `Efp`, for the stable `Efg`), `UI_MountParkSale` (price; `Rs` or `Rv`),
+  `UI_MountViewer` (the description from `Rd`) and `UI_MountAncestorsViewer` (drawn, without the ancestors: the client does not keep them).
+- **New state in the client:** `window_panels::HouseInfo` (`h`), `GuildPanels` (`gITM`, `gIB`) and `mount_panels::MountState::equipped`
+  with `mount_panels::sheet` (reads the mount's package).
 
-Testes: `retro-game/tests/window_ui.rs` (pacote real; lista de desenho e estado depois do clique, sem janela e sem imagem). **Falta:**
-os 3 `UI_StatsJobContainer*`, as abas de bônus, coletores, cercados e casas de `UI_Guild`, o cartão da montaria no estábulo, o
-conteúdo do baú do coletor, o seletor de cor do brasão de verdade (hoje o clique escolhe pela posição) e a tecla de abrir cada tela.
+Tests: `retro-game/tests/window_ui.rs` (real package; drawing list and state after the click, with no window and no image). **Missing:**
+the 3 `UI_StatsJobContainer*`, the bonus tabs, collectors, enclosures and houses of `UI_Guild`, the mount card in the stable, the
+content of the collector's chest, the real crest color selector (today the click chooses by position) and the key to open each screen.
 
-## 9. Janela de conquista (`retro_game::conquest`, 18/12/2026)
+## 9. Conquest window (`retro_game::conquest`, 18/12/2026)
 
-O molde `UI_Conquest` (742 × 432, a janela marrom em 492,28) tem os controles `_btnTabStats`, `_btnTabZones`,
-`_btnTabJoin`, `_btnClose`, `_lblTitle` e `_ctrAlignment`; os rótulos de dentro têm nomes de bytes sem sentido, então só os
-de nome legível entram. O que cada controle faz foi lido dos nomes e **falta o autor conferir**. O modelo
-(`ConquestWindow`) tem três abas: estatísticas (lado, patente, honra, desonra e asas, da ficha `As`), zonas (fatia do mundo e
-da área, e bônus: `Cb`, `CB`; o mapa `CW` fica guardado) e entrar (estado do prisma, `CIJ`). Abrir uma aba pergunta ao servidor
-o que ela mostra (`ConquestWindow::questions`); o estado do cliente guarda lado (`ZS`, `ZC`), custo das asas (`GIP`) e as
-respostas da conquista. Textos em `texts.rs` (pt-BR). Falta ligar o desenho no `Ui`. Teste: `retro-game/tests/conquest.rs`
-(modelo sempre; os controles contra o molde real com `DOFUS_RETRO_DADOS`).
+The template `UI_Conquest` (742 × 432, the brown window at 492,28) has the controls `_btnTabStats`, `_btnTabZones`,
+`_btnTabJoin`, `_btnClose`, `_lblTitle` and `_ctrAlignment`; the labels inside have meaningless byte names, so only the
+ones with a readable name go in. What each control does was read from the names and **the author still has to check**. The model
+(`ConquestWindow`) has three tabs: statistics (side, rank, honor, dishonor and wings, from the `As` sheet), zones (share of the world and
+of the area, and bonuses: `Cb`, `CB`; the map `CW` is kept) and join (prism state, `CIJ`). Opening a tab asks the server
+what it shows (`ConquestWindow::questions`); the client's state keeps the side (`ZS`, `ZC`), the cost of the wings (`GIP`) and the
+conquest answers. Texts in `texts.rs` (pt-BR). Drawing still has to be connected in the `Ui`. Test: `retro-game/tests/conquest.rs`
+(model always; the controls against the real template with `DOFUS_RETRO_DADOS`).
 
-## 10. Inventário, ofício, guilda, casa, viagem e lojas (`retro_game::window_panels`, 18/12/2026)
+## 10. Inventory, profession, guild, house, travel and shops (`retro_game::window_panels`, 18/12/2026)
 
-Segundo terço das telas: 78 moldes do pacote entram em uso (de 85 para 163 de 295). Famílias: inventário e fichas de item
-(`Inventory*`, `ItemViewer*`, listas de itens, grades de troca, `ChooseItemSkin`), jogos salvos (`CustomSet*`), ofício
-(`Crafter*`, `SecureCraft*`, `Forgemagus*`, peças de `StatsJob`), guilda (`GuildHouseRights`, `GuildMemberInfos`,
-`CreateGuild`, brasão, baú do coletor), casa (`HouseSale`, `HouseIndoor`), montaria (peças), viagem (`Waypoints*`,
-`Subway*`, `PayZone*`) e lojas (`BigStore*`, `PlayerShop*`). Cada molde abre e mede no teste de leiaute; 13 telas principais
-têm os controles nomeados conferidos contra o pacote (`SCREENS`).
+Second third of the screens: 78 templates of the package come into use (from 85 to 163 of 295). Families: inventory and item sheets
+(`Inventory*`, `ItemViewer*`, item lists, exchange grids, `ChooseItemSkin`), saved sets (`CustomSet*`), profession
+(`Crafter*`, `SecureCraft*`, `Forgemagus*`, pieces of `StatsJob`), guild (`GuildHouseRights`, `GuildMemberInfos`,
+`CreateGuild`, crest, collector's chest), house (`HouseSale`, `HouseIndoor`), mount (pieces), travel (`Waypoints*`,
+`Subway*`, `PayZone*`) and shops (`BigStore*`, `PlayerShop*`). Each template opens and is measured in the layout test; 13 main screens
+have their named controls checked against the package (`SCREENS`).
 
-Estado guardado: a lista de zaaps (`WC`, primeiro campo é o ponto de salvamento) e de zaapis (`Wc`) com fechamento (`WV`,
-`Wv`) e recusa (`WUE`); clicar numa linha manda `WU<mapa>` ou `Wu<mapa>`. A lista de casas da guilda (`gIH`) guarda casa,
-dono, coordenada (pode vir vazia) e direitos; clicar manda `gh<casa>`. A venda da casa lê o preço digitado (só dígitos; vazio
-é zero, que tira da venda): validar manda `hS<preço>`, cancelar e fechar mandam `hV`. Textos em `texts.rs` (pt-BR).
-Falta ligar o desenho no `Ui`, os filtros do inventário por tipo e os painéis que o servidor ainda não manda (direitos da
-casa da guilda, jogos salvos). Teste: `retro-game/tests/window_panels.rs`.
+Saved state: the zaap list (`WC`, the first field is the save point) and the zaapi list (`Wc`) with closing (`WV`,
+`Wv`) and refusal (`WUE`); clicking a line sends `WU<mapa>` or `Wu<mapa>`. The guild house list (`gIH`) keeps house,
+owner, coordinate (may come empty) and rights; clicking sends `gh<casa>`. The house sale reads the typed price (digits only; empty
+is zero, which takes it off sale): validating sends `hS<preço>`, canceling and closing send `hV`. Texts in `texts.rs` (pt-BR).
+Drawing still has to be connected in the `Ui`, along with the inventory filters by type and the panels the server does not yet send (guild house
+rights, saved sets). Test: `retro-game/tests/window_panels.rs`.
 
-## 11. O resto dos moldes (`retro_game::extra_panels`, 18/12/2026)
+## 11. The rest of the templates (`retro_game::extra_panels`, 18/12/2026)
 
-Último terço das telas: 182 moldes entram em uso e fecham os 295 de 295 (a pasta do pacote tem 351 arquivos; todos têm dono e o
-teste `every_template_of_the_pack_is_in_use` confere). Famílias: `Ask*` (26), `Popup*` (7), banner (20), cartas (8), `Quests*`
-(8), conhecimento e ajuda (7), `Temporis`, tutorial, cinematic, documentos e recompensas (11), fim de luta `GameResult*` (12),
-feitiços, efeitos e fichas (26), login, servidores e espera (22) e peças soltas (35). Três moldes não têm componente próprio
-(`UI_Indicator`, `UI_IndicatorLight`, `DefaultCellRenderer`): a arte entra em tempo de execução.
+Last third of the screens: 182 templates come into use and close the 295 of 295 (the package folder has 351 files; all have an owner and the
+test `every_template_of_the_pack_is_in_use` checks it). Families: `Ask*` (26), `Popup*` (7), banner (20), cards (8), `Quests*`
+(8), knowledge and help (7), `Temporis`, tutorial, cinematic, documents and rewards (11), end of fight `GameResult*` (12),
+spells, effects and sheets (26), login, servers and waiting (22) and loose pieces (35). Three templates have no component of their own
+(`UI_Indicator`, `UI_IndicatorLight`, `DefaultCellRenderer`): the art comes in at run time.
 
-Modelos ligados ao estado do cliente: convite de guilda (`gJ`) e de grupo (`PI`) viram a pergunta sim/não (`ask_from`: sim manda
-`gJK`/`PA`, não manda `gJE`/`PR`); a quantidade (`Quantity`) guarda só dígitos e prende o valor entre mínimo e máximo; a busca da
-base de conhecimento exige todas as palavras; as abas do `Temporis`; o documento aberto (`dCK`, `dV`, `GameState::document`) com
-página e fechamento (`DocumentClose`); e a tabela dos ícones do banner e da janela que cada um abre. 23 janelas principais têm os
-controles nomeados conferidos contra o pacote (`SCREENS`). Textos em `texts.rs` (pt-BR). Falta ligar o desenho no `Ui` e os pacotes
-que o servidor não manda (cartas, Temporis). Teste: `retro-game/tests/extra_panels.rs`.
+Models tied to the client's state: guild invitation (`gJ`) and group (`PI`) become the yes/no question (`ask_from`: yes sends
+`gJK`/`PA`, no sends `gJE`/`PR`); the quantity (`Quantity`) keeps only digits and holds the value between minimum and maximum; the search of the
+knowledge base requires all the words; the tabs of the `Temporis`; the open document (`dCK`, `dV`, `GameState::document`) with
+page and closing (`DocumentClose`); and the table of the banner's icons and of the window each one opens. 23 main windows have their
+named controls checked against the package (`SCREENS`). Texts in `texts.rs` (pt-BR). Drawing still has to be connected in the `Ui`, and the packages
+the server does not send (cards, Temporis). Test: `retro-game/tests/extra_panels.rs`.
 
-## 12. Viagem, lojas e mundo (`retro_game::travel_ui`, 18/12/2026)
+## 12. Travel, shops and world (`retro_game::travel_ui`, 18/12/2026)
 
-O `Ui` desenha 25 moldes por `template::draw`, no campo `Ui::travel`, na ordem em que as telas abrem (a mais nova por cima). Os textos vêm do estado do cliente e de `texts.rs` (pt-BR); o clique volta ao modelo de estado e vira pedido. As telas que o estado do jogo abre e fecha sozinhas: lista de zaap e de zaapi (`GameState::waypoints`), metrô (`Subway`, vindo de `Wp`), mercado de compra e de venda (`GameState::market`), banca de outro comerciante e a própria banca (`GameState::stand`, `seller`) e a faixa do grupo (`GameState::party`). As outras abrem por clique: busca por nome e de almas, aviso e imagem da zona paga, e o explorador do mundo.
+The `Ui` draws 25 templates by `template::draw`, in the field `Ui::travel`, in the order the screens open (the newest on top). The texts come from the client's state and from `texts.rs` (pt-BR); the click goes back to the state model and becomes a request. The screens the game state opens and closes by itself: zaap and zaapi list (`GameState::waypoints`), subway (`Subway`, coming from `Wp`), buy and sell market (`GameState::market`), another merchant's stall and one's own stall (`GameState::stand`, `seller`) and the group strip (`GameState::party`). The others open by click: search by name and of souls, notice and image of the paid zone, and the world explorer.
 
-- **Zaap e zaapi** (`UI_Waypoints`, linha `UI_WaypointsItem`, 25 px por linha): nome da sub-área, coordenadas e preço da lang, seta na linha do mapa atual, ícone de localizar, ponto de salvamento no rodapé ou a recusa. Clicar numa linha manda `Wu`/`Wc`-par (`ZaapUse`/`ZaapiUse`); fechar manda `ZaapLeave`/`ZaapiLeave`.
-- **Metrô** (`UI_Subway`, `UI_SubwayItem`): prismas de `Wp<mapa>|<mapa>;<custo>|...`, `*` no lugar do custo é prisma em luta e não responde ao clique. O servidor ainda não executa a viagem de prisma: o clique manda `ZaapiUse` como provisório.
-- **Zona paga** (`UI_PayZone`, `UI_PayZoneIcon`, `UI_PayZoneDialog2`, `UI_PayZoneDialog`): o ícone abre o aviso, o botão de mais informações abre a imagem, um clique nela fecha. O servidor não manda nada sobre a zona paga: o cliente guarda só o sinal `TravelUi::pay_zone`.
-- **Mercado** (`UI_BigStoreBuy` com `Categories` e `PriceItem`, `UI_BigStoreSell`, `Search`, `SearchFullSoul`): o tipo gira entre as categorias do `ECK`, a lista de modelos pede linhas e preço médio, cada linha mostra o menor preço por lote (1, 10, 100) e a coluna clicada compra o lote (`EHB`); a venda põe um objeto da mochila no lote e no preço digitados, mostra a taxa (`info.fee`) e tira um anúncio da conta; a busca lista os modelos cujo nome contém o texto, no tipo aceito pelo mercado.
-- **Bancas** (`UI_PlayerShop`, `UI_PlayerShopModifier`): comprar uma unidade da linha escolhida (`ShopBuy`); na própria banca, pôr da mochila (`StoreAdd`), mudar o preço da linha escolhida (o servidor trata `StoreAdd` de um objeto já posto como troca de preço), tirar (`TradeItem`) e sair do ar (`MerchantTax`).
-- **Grupo** (`UI_Party`, `UI_PartyItem`, `UI_PartyItemInfo`): um item por membro, líder primeiro, rosto pelo sprite e cores, barra de vida; o botão de abrir e fechar recolhe a faixa; o botão de sair manda `PartyLeave`. O convite continua pelo painel de reserva.
-- **Explorador do mundo** (`UI_MapExplorer`, `Flag`, `Rectangle`, `SelectRectangle`): retângulos de 40 por 23 px em volta do mapa do personagem (`WorldMap::around`), bandeira no mapa atual, clique escolhe o mapa e mostra sub-área, área e coordenadas; centrar volta ao mapa atual. Sem zoom nem arrastar. `Emotes` abre o molde `Smileys` (o pacote não tem `UI_Emotes`).
+- **Zaap and zaapi** (`UI_Waypoints`, line `UI_WaypointsItem`, 25 px per line): sub-area name, coordinates and price from the lang, arrow on the line of the current map, locate icon, save point in the footer or the refusal. Clicking a line sends the `Wu`/`Wc` pair (`ZaapUse`/`ZaapiUse`); closing sends `ZaapLeave`/`ZaapiLeave`.
+- **Subway** (`UI_Subway`, `UI_SubwayItem`): prisms from `Wp<mapa>|<mapa>;<custo>|...`, `*` in place of the cost is a prism in a fight and does not respond to the click. The server does not yet execute the prism trip: the click sends `ZaapiUse` as a stopgap.
+- **Paid zone** (`UI_PayZone`, `UI_PayZoneIcon`, `UI_PayZoneDialog2`, `UI_PayZoneDialog`): the icon opens the notice, the more-information button opens the image, a click on it closes. The server sends nothing about the paid zone: the client keeps only the signal `TravelUi::pay_zone`.
+- **Market** (`UI_BigStoreBuy` with `Categories` and `PriceItem`, `UI_BigStoreSell`, `Search`, `SearchFullSoul`): the type cycles through the categories of the `ECK`, the list of models asks for lines and average price, each line shows the lowest price per lot (1, 10, 100) and the clicked column buys the lot (`EHB`); the sale puts an item from the bag into the lot and the typed price, shows the fee (`info.fee`) and takes one listing off the account; the search lists the models whose name contains the text, in the type the market accepts.
+- **Stalls** (`UI_PlayerShop`, `UI_PlayerShopModifier`): buying one unit of the chosen line (`ShopBuy`); on one's own stall, putting from the bag (`StoreAdd`), changing the price of the chosen line (the server treats `StoreAdd` of an object already put as a price change), taking it out (`TradeItem`) and going offline (`MerchantTax`).
+- **Group** (`UI_Party`, `UI_PartyItem`, `UI_PartyItemInfo`): one item per member, leader first, face by the sprite and colors, life bar; the open and close button folds the strip; the leave button sends `PartyLeave`. The invitation still goes through the reserve panel.
+- **World explorer** (`UI_MapExplorer`, `Flag`, `Rectangle`, `SelectRectangle`): rectangles of 40 by 23 px around the character's map (`WorldMap::around`), flag on the current map, a click chooses the map and shows sub-area, area and coordinates; centering returns to the current map. No zoom or dragging. `Emotes` opens the `Smileys` template (the package has no `UI_Emotes`).
 
-As duas variantes `UI_BigStoreBuy_TripleFramerate` e `UI_PayZoneIcon_TripleFramerate` não têm desenho próprio. Quais controles são quais foi lido pelos nomes do pacote e fica **a conferir pelo autor**. Teste: `retro-game/tests/travel_ui.rs`.
+The two variants `UI_BigStoreBuy_TripleFramerate` and `UI_PayZoneIcon_TripleFramerate` have no drawing of their own. Which controls are which was read from the package's names and is **to be checked by the author**. Test: `retro-game/tests/travel_ui.rs`.
 
-## 13. Perguntas, popups, banner, cartas, ajuda e documentos (`retro_game::help_ui`, 18/12/2026)
+## 13. Questions, popups, banner, cards, help and documents (`retro_game::help_ui`, 18/12/2026)
 
-O `Ui` desenha 78 moldes por `template::draw`, no campo `Ui::help`, por cima da viagem e das lojas. Os textos vêm do estado do cliente e de `texts.rs` (pt-BR); o clique volta ao modelo de estado (os modelos de `extra_panels`: a pergunta, a quantidade, a busca, o documento, as abas) e vira pedido. O estado do jogo abre e fecha sozinho a pergunta de convite (`GameState::guild_invite`, `party_invite`) e o documento (`GameState::document`); o resto abre por chamada (`HelpUi::ask`, `ask_quantity`, `play_cinematic`, `open`, `Ui::toggle_help`).
+The `Ui` draws 78 templates by `template::draw`, in the field `Ui::help`, over the travel and the shops. The texts come from the client's state and from `texts.rs` (pt-BR); the click goes back to the state model (the models of `extra_panels`: the question, the quantity, the search, the document, the tabs) and becomes a request. The game state opens and closes the invitation question (`GameState::guild_invite`, `party_invite`) and the document (`GameState::document`) by itself; the rest opens by call (`HelpUi::ask`, `ask_quantity`, `play_cinematic`, `open`, `Ui::toggle_help`).
 
-- **Perguntas** (`Ask*`): a janela do molde (`UI_AskYesNo` etc., 300 por 150, no meio da tela) e o conteúdo (`...Content`) pendurado nela, 20 px abaixo do topo e centrado; a pergunta toma todos os cliques. Sim e não mandam o que a pergunta traz (`Prompt::on_yes`, `on_no`); a linha de `AskYesNoIgnore` manda o ignorar e depois o não. Convite respondido não volta enquanto o estado o guarda. Mensagem privada manda `Whisper` (vazia não sai) ou `FriendAdd`; apelido manda `ChooseNickname`; o alerta do servidor guarda a caixa de não mostrar de novo. O menu principal, a pergunta secreta e o atalho personalizado só fecham (sem pedido de protocolo para eles). `UI_AskGameBegin`, `UI_AskLinkWarning`, `UI_AskReportMessage` e `UI_AskPayZoneInfosContent` têm janela própria no molde.
-- **Quantidade e hexadecimal** (`Popup*`): o número fica entre os limites (`extra_panels::Quantity`), digitar e `Mín.`/`Máx.` mexem nele, o `OK` manda `DropItem`, `DestroyItem`, `ShopBuy` ou `ShopSell` (`QuantityFor`) e `UI_PopupQuantityOk` vai sobre o botão. A versão com descrição mostra o texto acima. O hexadecimal guarda só dígitos hexadecimais.
-- **Banner** (`UI_Banner`): os 10 ícones sobre os botões, o comando de chat sobre o botão de ajuda, cinco quadros de feitiço (fundo e borda, destaque sob o ponteiro) nas marcas `_ctrCC` e `_ctr1` a `_ctr4`, e o círculo do meio: a bússola apontando para o lado dominante do destino de `IC` (quartos de volta, o molde aponta para cima) ou o relógio (ponteiros em quartos de volta, `HelpUi::clock`; sem hora, a bússola sem seta).
-- **Base de conhecimento** (`UI_KnownledgeBase`, linhas `Category` e `Item`): lang `kb` lida para `retro_data::typed_lang::KnowledgeBase` (`KBC`, `KBA`, `KBT`); categorias (50 px por linha), artigos (25 px), texto do artigo e busca por todas as palavras do título e das palavras-chave; o título do alto volta um passo. **Dicas** (`UI_Tips`, `UI_FloatingTips`) giram pelas dicas `KBT`; o saiba mais abre a base. `Help` e `HelpWithBack` vão nas linhas dessas duas janelas.
-- **Documentos**: `documentos/pt_<número>_*.json`, lido uma vez; o tipo escolhe `UI_DocumentBook`, `Parchment`, `RoadSignLeft` ou `RoadSignRight`; o livro mostra duas páginas por vez, com título e números, e os botões viram a página; fechar manda `DocumentClose`.
-- **Temporis, tutorial, cinematográfico, cartas e missão**: abas do `Temporis` (`TemporisTab`) e tempotons em zero; parar o tutorial e pular o cinematográfico fecham; a coleção de cartas (`UI_CardsCollection`, fundo e destaque das casas), a reciclagem e a melhoria abrem e fecham, com as contas em zero até o servidor mandar a coleção; o painel de missão (`Screen::Tracker`) desenha a primeira missão em andamento com as marcas de conta, repetível e balão (lidas de `QuestEntry::rest` e `QuestStatus::rest`) e as linhas de etapa e de objetivo.
+- **Questions** (`Ask*`): the window of the template (`UI_AskYesNo` etc., 300 by 150, in the middle of the screen) and the content (`...Content`) hanging on it, 20 px below the top and centered; the question takes all the clicks. Yes and no send what the question carries (`Prompt::on_yes`, `on_no`); the line of `AskYesNoIgnore` sends the ignore and then the no. An answered invitation does not come back while the state keeps it. A private message sends `Whisper` (empty does not go) or `FriendAdd`; nickname sends `ChooseNickname`; the server's alert keeps the box "do not show again". The main menu, the secret question and the custom shortcut only close (no protocol request for them). `UI_AskGameBegin`, `UI_AskLinkWarning`, `UI_AskReportMessage` and `UI_AskPayZoneInfosContent` have their own window in the template.
+- **Quantity and hexadecimal** (`Popup*`): the number stays between the limits (`extra_panels::Quantity`), typing and `Mín.`/`Máx.` change it, the `OK` sends `DropItem`, `DestroyItem`, `ShopBuy` or `ShopSell` (`QuantityFor`) and `UI_PopupQuantityOk` goes over the button. The version with description shows the text above. The hexadecimal keeps only hexadecimal digits.
+- **Banner** (`UI_Banner`): the 10 icons over the buttons, the chat command over the help button, five spell frames (background and border, highlight under the pointer) on the marks `_ctrCC` and `_ctr1` to `_ctr4`, and the middle circle: the compass pointing to the dominant side of the destination of `IC` (quarter turns, the template points up) or the clock (hands in quarter turns, `HelpUi::clock`; without time, the compass without an arrow).
+- **Knowledge base** (`UI_KnownledgeBase`, lines `Category` and `Item`): lang `kb` read into `retro_data::typed_lang::KnowledgeBase` (`KBC`, `KBA`, `KBT`); categories (50 px per line), articles (25 px), article text and search by all the words of the title and of the keywords; the title at the top goes back one step. **Tips** (`UI_Tips`, `UI_FloatingTips`) cycle through the `KBT` tips; the learn-more opens the base. `Help` and `HelpWithBack` go on the lines of these two windows.
+- **Documents**: `documentos/pt_<número>_*.json`, read once; the type chooses `UI_DocumentBook`, `Parchment`, `RoadSignLeft` or `RoadSignRight`; the book shows two pages at a time, with title and numbers, and the buttons turn the page; closing sends `DocumentClose`.
+- **Temporis, tutorial, cinematic, cards and mission**: tabs of the `Temporis` (`TemporisTab`) and time counters at zero; stopping the tutorial and skipping the cinematic close it; the card collection (`UI_CardsCollection`, background and highlight of the houses), the recycling and the upgrade open and close, with the counts at zero until the server sends the collection; the mission panel (`Screen::Tracker`) draws the first mission in progress with the account marks, repeatable and balloon (read from `QuestEntry::rest` and `QuestStatus::rest`) and the step and objective lines.
 
-Quais controles são quais foi lido pelos nomes do pacote e fica **a conferir pelo autor**, assim como o tamanho da moldura das perguntas (o original a ajusta ao conteúdo) e a posição das marcas dos quadros do banner. Teste: `retro-game/tests/help_ui.rs`.
+Which controls are which was read from the package's names and is **to be checked by the author**, as is the size of the question frame (the original fits it to the content) and the position of the banner's frame marks. Test: `retro-game/tests/help_ui.rs`.
 
-## 14. Resultado de luta, opções, lutas, conquista e o resto dos moldes (`retro_game::result_ui` e `rest_ui`, 18/12/2026)
+## 14. Fight result, options, fights, conquest and the rest of the templates (`retro_game::result_ui` and `rest_ui`, 18/12/2026)
 
-`result_ui` (campo `Ui::results`) desenha, pelos moldes do pacote e pelo estado do cliente, a tela de fim de luta (`UI_GameResult*`, vencedores e perdedores com nível, barra e ganho de XP, kamas, itens, guilda e montaria; na luta de alinhamento, honra e grau; desafios cumpridos e duração), a versão leve, a tela de derrota (`UI_GameOver`, um clique fecha), a barra de opções da luta (cinco botões da chefia na colocação e dois do cliente depois; cada rosto é o molde "cima" ou "baixo" do estado em `FightsState`; variantes `_TripleFramerate` com `set_triple_framerate`), a lista e os detalhes das lutas do mapa (`FightList`, `FightDetails`, `JoinFight`) e a janela de conquista (abas, asas, honra). Os dois jogos de botões da barra dividem o mesmo lugar: o clique é lido pela fase da luta.
+`result_ui` (field `Ui::results`) draws, by the package's templates and the client's state, the end-of-fight screen (`UI_GameResult*`, winners and losers with level, bar and XP gain, kamas, items, guild and mount; in the alignment fight, honor and grade; challenges fulfilled and duration), the light version, the defeat screen (`UI_GameOver`, one click closes it), the fight options bar (five buttons from the leader at placement and two from the client afterwards; each face is the "up" or "down" template of the state in `FightsState`; `_TripleFramerate` variants with `set_triple_framerate`), the list and details of the map's fights (`FightList`, `FightDetails`, `JoinFight`) and the conquest window (tabs, wings, honor). The two sets of bar buttons share the same place: the click is read by the fight's phase.
 
-`rest_ui` (campo `Ui::rest`) desenha as 46 telas restantes: as partes da entrada (servidores, migração, espera, presentes), as ferramentas de item (skin, seletor, invocador, utilidade, mimibiote, alimentar, recompensa), as cartas de feitiço e de reforço, os buffs e os efeitos de um lutador, e as peças soltas do HUD. Os textos fixos moram em `texts::rest_label`; o resto vem do estado. Telas que seguem o jogo (informação do mapa, menu de desafios, buffs, moldura do diálogo) abrem e fecham por `sync`. Os controles foram lidos pelos nomes no pacote e ficam **a conferir pelo autor**. Testes de dados em `tests/result_ui.rs` e `tests/rest_ui.rs`; este último falha se algum molde das famílias não é chamado por um módulo.
+`rest_ui` (field `Ui::rest`) draws the 46 remaining screens: the parts of the entry (servers, migration, waiting, gifts), the item tools (skin, selector, summoner, utility, mimibiote, feed, reward), the spell and boost cards, the buffs and the effects of a fighter, and the loose HUD pieces. The fixed texts live in `texts::rest_label`; the rest comes from the state. Screens that follow the game (map information, challenge menu, buffs, dialogue frame) open and close by `sync`. The controls were read by the names in the package and are **to be checked by the author**. Data tests in `tests/result_ui.rs` and `tests/rest_ui.rs`; the latter fails if any template of the families is not called by a module.
 
-## 15. Teclas que abrem as telas (`retro_game::shortcut_keys`, T296, 18/12/2026)
+## 15. Keys that open the screens (`retro_game::shortcut_keys`, T296, 18/12/2026)
 
-Cada tela desenhada desde a T275 abre por uma tecla, pelos mesmos modelos de estado que o clique usa (`Ui::toggle`,
-`toggle_menu`, `toggle_items`, `toggle_help`, `toggle_results`, `toggle_rest`, `toggle_travel`, `toggle_panel`), reunidos em
-`Ui::toggle_target` e `Ui::shortcut`. Sem janela: a tecla é um dado (`KeyPress`: código, Ctrl, Shift, Alt) e o teste confere
-tecla -> tela aberta.
+Each screen drawn since T275 opens by a key, by the same state models the click uses (`Ui::toggle`,
+`toggle_menu`, `toggle_items`, `toggle_help`, `toggle_results`, `toggle_rest`, `toggle_travel`, `toggle_panel`), gathered in
+`Ui::toggle_target` and `Ui::shortcut`. With no window: the key is data (`KeyPress`: code, Ctrl, Shift, Alt) and the test checks
+key -> screen opened.
 
-- **Tabela do pacote.** `KeyMap::from_lang` lê o arquivo de atalhos do pacote (`lang.shortcuts`, teclado 3): o código da
-  tecla (código de tecla do sistema original) e os modificadores que o nome da tecla traz (`Ctrl+G`). Sem o arquivo, vale a
-  tabela de reserva com os mesmos valores. As ações que abrem tela: `CHARAC` (c), `SPELLS` (s), `INVENTORY` (i), `QUESTS`
-  (q), `MAP` (m), `FRIENDS` (f), `GUILD` (g), `GUILD_TAX_COLLECTOR` (Ctrl+G, o coletor), `MOUNT` (d), `MOUNT_INVENTORY`
-  (Ctrl+D, o armazém da montaria) e `CONQUEST_AND_HUNT` (p, a conquista). A mesma tecla fecha a tela aberta; outra tecla
-  troca a janela.
-- **Telas sem atalho no pacote.** Perguntas, popups, cartas, mercado, viagem, ofícios e o resto dos moldes só abrem por
-  um evento do servidor na referência. Para poder ver cada uma sem o servidor, **F12** (Shift+F12 volta) percorre a lista
-  inteira, família por família (`Target::all`: janelas, menus, itens, ajuda, resultado, resto, viagem, painéis), fecha a
-  anterior e abre a próxima que o pacote tenha molde para (a que não tem é pulada).
-- **Esc** fecha a janela aberta e tira o foco do chat.
-- **Chat.** Com o chat em foco, a tecla sem Ctrl nem Alt é caractere digitado: o atalho não rouba a conversa. Fora do jogo
-  (entrada, servidores, personagens) nenhuma tecla é atalho.
-- **Janela.** `client/src/window.rs` lê a tecla do winit sem modificadores e os modificadores à parte e a entrega a
-  `App::key`; se não for atalho, segue como caractere (`Event::Text`).
-- **Testes.** `retro_game/tests/shortcut_keys.rs` (7: teclas, trocar e fechar, chat, fora do jogo, navegador com e sem
-  pacote) e `client/tests/shortcut_keys.rs` (4, por `App::key`); mais 5 de unidade no módulo.
+- **Package table.** `KeyMap::from_lang` reads the package's shortcut file (`lang.shortcuts`, keyboard 3): the key code
+  (the original system's key code) and the modifiers that the key's name brings (`Ctrl+G`).
+  Without the file, the reserve table with the same values applies. The actions that open a screen: `CHARAC` (c), `SPELLS` (s), `INVENTORY` (i), `QUESTS`
+  (q), `MAP` (m), `FRIENDS` (f), `GUILD` (g), `GUILD_TAX_COLLECTOR` (Ctrl+G, the collector), `MOUNT` (d), `MOUNT_INVENTORY`
+  (Ctrl+D, the mount's storage) and `CONQUEST_AND_HUNT` (p, the conquest). The same key closes the open screen; another key
+  swaps the window.
+- **Screens with no shortcut in the package.** Questions, popups, cards, market, travel, professions and the rest of the templates only open by
+  a server event in the reference. To be able to see each one without the server, **F12** (Shift+F12 goes back) walks the whole
+  list, family by family (`Target::all`: windows, menus, items, help, result, rest, travel, panels), closes the
+  previous one and opens the next that the package has a template for (the one without is skipped).
+- **Esc** closes the open window and takes the focus off the chat.
+- **Chat.** With the chat focused, a key without Ctrl or Alt is a typed character: the shortcut does not steal the conversation. Outside the game
+  (entry, servers, characters) no key is a shortcut.
+- **Window.** `client/src/window.rs` reads the winit key without modifiers and the modifiers apart and hands them to
+  `App::key`; if it is not a shortcut, it goes on as a character (`Event::Text`).
+- **Tests.** `retro_game/tests/shortcut_keys.rs` (7: keys, switch and close, chat, outside the game, browser with and without
+  the package) and `client/tests/shortcut_keys.rs` (4, through `App::key`); plus 5 unit tests in the module.
 
-## 16. Sobras do cliente (T300, 19/12/2026)
+## 16. Client leftovers (T300, 19/12/2026)
 
-- **Menu principal (`AskMainMenu`).** Os três botões deixam um pedido de saída em `HelpUi::exits` (`Exit::Disconnect`,
-  `Exit::ChangeCharacter`, `Exit::Quit`); o `Ui` o traduz em `Request::Disconnect`, `Request::Send(SwitchCharacter)`
-  (`HS`) e `Request::Quit` (fecha a conexão e o programa: `App::quit`, lido pela casca de janela). Cancelar só fecha.
-- **Pergunta secreta (`AskSecret`).** `Prompt::secret(personagem)`: a resposta vazia mantém a pergunta aberta; com
-  texto, manda `AD<personagem>|<resposta>` (a resposta que o servidor exige para apagar personagem de nível alto).
-- **Atalho personalizado (`AskShortcut`).** `Prompt::shortcut(espaço, tecla)`: a tecla digitada vira o rótulo (maiúscula;
-  caractere sem código de tecla é ignorado); "Nenhuma" e "Padrão" limpam; OK grava em `HelpUi::keys` e recusa a tecla que
-  outro espaço já tem.
-- **Guardado do cliente (`retro_game::client_store`).** O servidor não conhece os jogos de equipamento nem as teclas
-  personalizadas: o cliente os guarda, por número de personagem, em JSON (`Ui::load_store`, `Ui::sync_store`); o `App`
-  lê e grava o arquivo (`App::use_store`; `main` usa `~/.retro-client/client-store.json`). Trocar de personagem traz
-  só o que é dele.
-- **Guilda, abas.** Aba 1 (bônus): pontos restantes e as quatro linhas `k`, `o`, `p`, `x`; a ação da linha escolhida
-  gasta um ponto (`gB<letra>`) e só vale com pontos. Aba 2 (coletores): retira (`gF<id>`). Aba 3 (cercados, `gIE`):
-  vai ao cercado (`gf<mapa>`). Aba 4 (casas, `gIH`): vai à casa (`gh<casa>`). Abrir a aba pede a lista (`gI` + `B`,
-  `T`, `E`, `H`); a lista vazia diz isso numa linha. A mensagem `gIE+<mapa>;<montarias>;<capacidade>|...` é nova no
-  protocolo (`ServerMessage::GuildPaddocks`); o servidor ainda não responde a `gIE`.
-- **Custo por ponto (`retro_game::boost_cost`).** Tabela `servidor/custos-capital.txt` do pacote lida pelo cliente
-  (`GameState::boost_costs`, classe de `ASK` em `GameState::breed`): o "+" do atributo some quando o capital não paga e o
-  clique só vai quando paga; sem linha na tabela o custo é 1.
-- **Efeitos sobre lutadores.** O bônus de feitiço (`GA` com efeito de `STAT_BUFFS`) entra em `FightState::effects_on`
-  como o `GIE`, com os turnos no campo `EFFECT_TURNS`; ao fim do turno do alvo perde um turno e sai ao chegar a zero
-  (turnos negativos não acabam); o desfazer feitiço e a morte tiram os efeitos do alvo. A criatura de ator tipo -1 fica
-  marcada em `Fighter::summoned`.
-- **Colheita.** Objeto com mais de uma habilidade possível abre um menu ao lado dele (`GameState::gather_menu`,
-  `dialog::draw_gather_menu`); a escolha anda e pede a habilidade (`use_skill_on`). Enquanto a habilidade corre, a barra
-  do tempo fica sobre o personagem (`dialog::draw_gather_bar`, fração de `Waiting`).
-- **Testes.** `retro_game/tests/client_leftovers.rs` (10) e 3 em `tests/help_ui.rs` e `tests/fight.rs`, mais os de unidade
-  de `client_store` e `boost_cost`; sem janela e sem imagem.
+- **Main menu (`AskMainMenu`).** The three buttons leave an exit request in `HelpUi::exits` (`Exit::Disconnect`,
+  `Exit::ChangeCharacter`, `Exit::Quit`); the `Ui` translates it into `Request::Disconnect`, `Request::Send(SwitchCharacter)`
+  (`HS`) and `Request::Quit` (closes the connection and the program: `App::quit`, read by the window shell). Cancel only closes.
+- **Secret question (`AskSecret`).** `Prompt::secret(personagem)`: the empty answer keeps the question open; with
+  text, it sends `AD<personagem>|<resposta>` (the answer the server requires to delete a high-level character).
+- **Custom shortcut (`AskShortcut`).** `Prompt::shortcut(espaço, tecla)`: the typed key becomes the label (uppercase;
+  a character with no key code is ignored); "Nenhuma" and "Padrão" clear; OK records it in `HelpUi::keys` and refuses the key
+  that another slot already has.
+- **Client store (`retro_game::client_store`).** The server does not know the equipment sets nor the custom keys:
+  the client keeps them, by character number, in JSON (`Ui::load_store`, `Ui::sync_store`); the `App`
+  reads and writes the file (`App::use_store`; `main` uses `~/.retro-client/client-store.json`). Switching character brings
+  only the character's own.
+- **Guild, tabs.** Tab 1 (bonuses): remaining points and the four lines `k`, `o`, `p`, `x`; the action on the chosen line
+  spends a point (`gB<letra>`) and only counts with points. Tab 2 (collectors): withdraws (`gF<id>`). Tab 3 (enclosures, `gIE`):
+  goes to the enclosure (`gf<mapa>`). Tab 4 (houses, `gIH`): goes to the house (`gh<casa>`). Opening the tab asks for the list (`gI` + `B`,
+  `T`, `E`, `H`); an empty list says so on one line. The message `gIE+<mapa>;<montarias>;<capacidade>|...` is new in the
+  protocol (`ServerMessage::GuildPaddocks`); the server does not yet answer `gIE`.
+- **Cost per point (`retro_game::boost_cost`).** Table `servidor/custos-capital.txt` of the package read by the client
+  (`GameState::boost_costs`, class from `ASK` in `GameState::breed`): the attribute's "+" disappears when the capital does not pay and the
+  click only goes when it pays; without a line in the table the cost is 1.
+- **Effects on fighters.** The spell bonus (`GA` with an effect of `STAT_BUFFS`) enters `FightState::effects_on`
+  as the `GIE`, with the turns in the field `EFFECT_TURNS`; at the end of the target's turn it loses a turn and leaves on reaching zero
+  (negative turns do not end); undoing a spell and death remove the target's effects. The creature of actor type -1 is
+  marked in `Fighter::summoned`.
+- **Gathering.** An object with more than one possible skill opens a menu beside it (`GameState::gather_menu`,
+  `dialog::draw_gather_menu`); the choice moves and asks for the skill (`use_skill_on`). While the skill runs, the time bar
+  stays over the character (`dialog::draw_gather_bar`, fraction of `Waiting`).
+- **Tests.** `retro_game/tests/client_leftovers.rs` (10) and 3 in `tests/help_ui.rs` and `tests/fight.rs`, plus the unit ones of
+  `client_store` and `boost_cost`; no window and no image.

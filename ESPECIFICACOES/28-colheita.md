@@ -1,62 +1,62 @@
-# 28 — Colheita em objeto interativo (ofícios, segunda parte)
+# 28 — Gathering from an interactive object (crafts, second part)
 
-Usar uma habilidade de ofício num objeto do mapa (árvore, cereal, minério, peixe): pedir, esperar, receber. Escrito a
-partir do comportamento do servidor real e dos dados do idioma. Mensagens em `retro-protocol` (`map::SkillUse`,
-`map::object_state`), estado em `retro_game::state` (`object_skills`, `pending_skill`, `gathering`), tipo do idioma em
+Using a craft skill on a map object (tree, cereal, ore, fish): ask, wait, receive. Written from
+the behavior of the real server and from the language data. Messages in `retro-protocol` (`map::SkillUse`,
+`map::object_state`), state in `retro_game::state` (`object_skills`, `pending_skill`, `gathering`), type of the language in
 `retro_data::typed_lang::InteractiveObjects`.
 
-## 1. O que é um objeto interativo
+## 1. What an interactive object is
 
-- O idioma `interactiveobjects` tem duas tabelas: os **tipos de objeto** (nome, lista de habilidades que ele aceita,
-  tipo) e a ligação **gráfico → tipo**. O gráfico é o da segunda camada de objeto da casa do mapa.
-- Uma casa é de um objeto interativo quando o gráfico da segunda camada está na tabela. O nome e as habilidades vêm do
-  tipo.
-- O estado de cada objeto chega pelo `GDF|casa;quadro;interativo`. Os quadros: 1 pronto, 2 travado (alguém começou a
-  usar), 3 em uso (a animação de colher), 4 gasto, 5 voltando. Sem `GDF` para a casa, o objeto está pronto.
+- The `interactiveobjects` language has two tables: the **object types** (name, list of skills it accepts,
+  type) and the **graphic → type** link. The graphic is the one from the map cell's second object layer.
+- A cell has an interactive object when its second-layer graphic is in the table. The name and the skills come from the
+  type.
+- The state of each object arrives through `GDF|casa;quadro;interativo`. The states: 1 ready, 2 locked (someone started
+  using it), 3 in use (the gathering animation), 4 spent, 5 returning. Without a `GDF` for the cell, the object is ready.
 
-## 2. Pedido
+## 2. Request
 
-- `GA500<casa>;<habilidade>`: o cliente pede para usar a habilidade no objeto da casa.
-- O cliente só pede quando: o objeto está pronto (quadro 1 e não marcado como não interativo) e uma das habilidades do
-  objeto está entre as habilidades dos ofícios do personagem (as que chegaram no `JS`).
-- O personagem precisa estar ao lado. Se não está, o cliente anda até a casa andável vizinha de caminho mais curto e
-  só manda o pedido quando a caminhada acaba (depois do `GKK` da caminhada).
-- Um pedido que o servidor não aceita (sem o ofício, nível baixo, ferramenta errada, objeto já usado) **não tem
-  resposta**: nada acontece.
+- `GA500<casa>;<habilidade>`: the client asks to use the skill on the cell's object.
+- The client only asks when: the object is ready (state 1 and not marked as non-interactive) and one of the object's
+  skills is among the character's craft skills (the ones that arrived in `JS`).
+- The character must be adjacent. If not, the client walks to the nearest walkable neighboring cell by the shortest path and
+  only sends the request when the walk is over (after the `GKK` of the walk).
+- A request the server does not accept (no craft, low level, wrong tool, object already used) **gets no reply**:
+  nothing happens.
 
-## 3. Uso
+## 3. Use
 
-- O servidor trava o objeto (`GDF` quadro 2) e avisa o começo com uma ação de jogo do tipo 501:
-  `GA<ação>;501;<ator>;<casa>,<tempo em ms>[,<animação do ator>]`. No servidor real a ação vem com número 0.
-- O tempo-base é de 12 s e cai 0,1 s por nível de ofício acima do mínimo da habilidade.
-- Enquanto o tempo corre, o personagem não anda: cliques no mapa não fazem nada.
-- Acabado o tempo, o cliente manda `GKK<ação>`. É esse aviso que faz o servidor entregar.
+- The server locks the object (`GDF` state 2) and announces the start with a game action of type 501:
+  `GA<ação>;501;<ator>;<casa>,<tempo em ms>[,<animação do ator>]`. On the real server the action comes with number 0.
+- The base time is 12 s and drops 0.1 s per craft level above the skill's minimum.
+- While the time runs, the character does not move: clicks on the map do nothing.
+- When the time is up, the client sends `GKK<ação>`. It is this notice that makes the server hand out the result.
 
-## 4. Resultado
+## 4. Result
 
-- Itens: `OAKO` (pilha nova) ou `OQ` (mais da pilha), e os pods.
-- `IQ<ator>|<quantidade>`: quanto veio, para mostrar sobre a cabeça do ator.
-- `JX`: a experiência do ofício; `JN` quando sobe de nível (já tratados em `22-oficios.md`).
-- O objeto passa por "em uso" (quadro 3) e fica "gasto" (quadro 4); depois de um tempo sorteado volta (quadro 5 e
-  então pronto), para todos no mapa.
-- Quantidade no servidor real: de 1 a 2 + (níveis acima do mínimo ÷ 5), sorteada.
+- Items: `OAKO` (new stack) or `OQ` (more of the stack), and the pods.
+- `IQ<ator>|<quantidade>`: how much came, to show above the actor's head.
+- `JX`: the craft experience; `JN` when it levels up (already handled in `22-oficios.md`).
+- The object goes through "in use" (state 3) and stays "spent" (state 4); after a random time it returns (state 5 and
+  then ready), for everyone on the map.
+- Quantity on the real server: from 1 to 2 + (levels above the minimum ÷ 5), drawn at random.
 
-## 5. No cliente em Rust
+## 5. In the Rust client
 
-- Clique numa casa de objeto com habilidade utilizável: anda (se preciso) e pede. Sem habilidade utilizável, a casa é
-  só um obstáculo.
-- O começo do uso e a quantidade recebida viram avisos do jogo; os avisos do jogo agora entram na caixa do chat, como
-  linhas sem autor (antes ficavam só no estado).
-- Servidor falso: a árvore do mapa sintético (gráfico 10) aceita a habilidade 6, leva 4 s, dá 2 do item 100 e 10 de
-  experiência, e fica gasta até o fim da sessão.
+- Click on an object cell with a usable skill: walks (if needed) and asks. Without a usable skill, the cell is
+  just an obstacle.
+- The start of the use and the quantity received become game notices; game notices now go into the chat box, as lines
+  without an author (before, they stayed only in the state).
+- Fake server: the tree of the synthetic map (graphic 10) accepts skill 6, takes 4 s, gives 2 of item 100 and 10
+  experience, and stays spent until the end of the session.
 
-## 6. A conferir e a fazer
+## 6. To check and to do
 
-- Menu de habilidades do objeto (o original abre um menu com todas, as indisponíveis apagadas); hoje a primeira
-  utilizável é usada direto.
-- Desenho do objeto por quadro (travado, em uso, gasto, voltando) e animação do personagem colhendo.
-- Número sobre a cabeça (`IQ`) desenhado no mapa; hoje é linha no chat.
-- Habilidades que qualquer um tem (zaap, porta, poço, guardar posição) e as de criação (bancada): fora desta parte.
-- Ferramenta equipada e nível mínimo: o cliente não confere, deixa o servidor decidir.
-- Interromper a colheita (`GKE`) e o que outro jogador vê.
-- Nada disto foi provado contra o servidor real.
+- The object's skill menu (the original opens a menu with all of them, the unavailable ones erased); today the first
+  usable one is used directly.
+- Drawing the object per state (locked, in use, spent, returning) and the animation of the character gathering.
+- Number above the head (`IQ`) drawn on the map; today it is a line in the chat.
+- Skills everyone has (zaap, door, well, save position) and the crafting ones (workbench): outside this part.
+- Equipped tool and minimum level: the client does not check, it lets the server decide.
+- Interrupting the gathering (`GKE`) and what another player sees.
+- None of this has been proven against the real server.

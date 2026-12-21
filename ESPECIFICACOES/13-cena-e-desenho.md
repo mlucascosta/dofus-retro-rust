@@ -1,91 +1,91 @@
-# 13 — Cena e desenho (o contrato de desenho)
+# 13 — Scene and drawing (the drawing contract)
 
-Especificação própria. Vale para o crate `retro-game` (núcleo sem janela) e para qualquer casca que desenhe.
+Own specification. It applies to the crate `retro-game` (core without a window) and to any shell that draws.
 
-## 1. Divisão
+## 1. Division
 
-- **Núcleo** (`retro-game`): estado do jogo, atores, animações, som (só a escolha), interface mínima. Não depende de
-  janela, placa de vídeo nem som. Monta, a cada quadro, uma **cena**.
-- **Casca**: abre a janela, lê teclado e mouse, transforma a cena em pixels, toca os comandos de som e cuida da
-  rede. Hoje: `client` (winit + softbuffer, compositor por software do núcleo). Outra casca (Bevy, placa de vídeo)
-  só precisa implementar o mesmo contrato.
-- A cena é **o único contrato** entre jogo e desenho. A casca não conhece mapas, atores nem animações; o núcleo não
-  conhece janela.
+- **Core** (`retro-game`): game state, actors, animations, sound (only the choice), minimal interface. It does not depend on
+  a window, graphics card or sound. On each frame, it assembles a **scene**.
+- **Shell**: opens the window, reads keyboard and mouse, turns the scene into pixels, plays the sound commands and takes care of
+  the network. Today: `client` (winit + softbuffer, the core's software compositor). Another shell (Bevy, graphics card)
+  only needs to implement the same contract.
+- The scene is **the only contract** between game and drawing. The shell does not know maps, actors or animations; the core
+  does not know windows.
 
-## 2. A cena
+## 2. The scene
 
-Tamanho (largura × altura), cor de fundo e uma lista de itens com ordem. Cada item é um de:
+Size (width × height), background colour and a list of items in order. Each item is one of:
 
-| Item | Campos |
+| Item | Fields |
 |---|---|
-| Peça | folha, página, recorte (x, y, l, a) na página, âncora (ponto do recorte sobre a origem), zoom da folha (pixels da folha por pixel da cena), origem (x, y) na cena, escala (sx, sy; negativa = espelho), giro em quartos de volta (horário, depois da escala), cores por casa (até 5, opcional), opacidade 0–1 |
-| Retângulo | x, y, largura, altura, cor RGBA |
-| Texto | x, y, texto, cor, escala inteira (fonte de mapa de bits 8 × 8) |
+| Piece | sheet, page, crop (x, y, w, h) on the page, anchor (point of the crop over the origin), sheet zoom (sheet pixels per scene pixel), origin (x, y) in the scene, scale (sx, sy; negative = mirror), rotation in quarter turns (clockwise, after the scale), colours per slot (up to 5, optional), opacity 0–1 |
+| Rectangle | x, y, width, height, RGBA colour |
+| Text | x, y, text, colour, integer scale (8 × 8 bitmap font) |
 
-Ordem: camada, depois profundidade, depois ordem de entrada (o primeiro fica por baixo). Camadas: fundo (0), chão
-(1), objeto 1 (2), mundo (3: objeto 2 do mapa e atores juntos), sobre o mundo (4), interface (10). Profundidade no
-mundo: objeto 2 da célula `c` usa a profundidade do mapa (`08`); o ator na célula `c` usa `c × 100 + 50` (na frente
-do objeto da própria célula, atrás das células seguintes).
+Order: layer, then depth, then insertion order (the first one stays underneath). Layers: background (0), ground
+(1), object 1 (2), world (3: map object 2 and actors together), above the world (4), interface (10). Depth in the
+world: map object 2 of cell `c` uses the map depth (`08`); the actor on cell `c` uses `c × 100 + 50` (in front
+of the object of its own cell, behind the following cells).
 
-## 3. Como uma peça vira pixels (compositor por software)
+## 3. How a piece becomes pixels (software compositor)
 
-Para cada pixel da cena dentro da caixa da peça, toma-se o **centro** do pixel, aplica-se a inversa de
-(escala/zoom, depois giro) em relação à origem, soma-se a âncora e lê-se o ponto da folha mais próximo (sem
-filtragem). Ponto transparente não pinta. Se a peça tem cores e a folha tem máscara, o ponto da máscara com alfa ≥ 128
-diz a casa (a chave de cor mais próxima da folha); a cor da casa entra pela **regra de pintura** e o resultado é
-misturado por cima com transparência normal multiplicada pela opacidade.
+For each pixel of the scene inside the piece's box, take the **centre** of the pixel, apply the inverse of
+(scale/zoom, then rotation) relative to the origin, add the anchor and read the nearest sheet point (without
+filtering). A transparent point does not paint. If the piece has colours and the sheet has a mask, the mask point with alpha ≥ 128
+gives the slot (the nearest colour key of the sheet); the slot colour enters through the **paint rule** and the result is
+blended on top with normal transparency multiplied by the opacity.
 
-**Regra de pintura — a conferir com o original.** Fica num único lugar (`compositor::PAINT_RULE`). Valor atual:
-*substituir* (a cor da casa troca o RGB do ponto, mantendo a transparência). Alternativa já implementada:
-*multiplicar*. O autor confere no Mac com o personagem pintado lado a lado com o cliente original.
+**Paint rule — to be checked against the original.** It lives in a single place (`compositor::PAINT_RULE`). Current value:
+*replace* (the slot colour replaces the RGB of the point, keeping the transparency). Alternative already implemented:
+*multiply*. The author checks on the Mac with the painted character side by side with the original client.
 
-## 4. Animação
+## 4. Animation
 
-O quadro sai do **tempo** (ms desde o início × quadros por segundo da folha), não do número de quadros desenhados.
-Laço volta ao início; sem laço para no último. Eventos da folha (`som`, `fim`, `parar`, `remover`) disparam **uma
-vez** quando o quadro é alcançado (também quando vários quadros passam entre dois passos). `parar` congela no quadro;
-`fim` (ou o último quadro sem laço) avisa o dono, que volta à animação parada; `remover` tira o efeito.
+The frame comes from the **time** (ms since the start × the sheet's frames per second), not from the number of frames drawn.
+A loop returns to the start; without a loop it stops on the last one. Sheet events (`som`, `fim`, `parar`, `remover`) fire **once**
+when the frame is reached (also when several frames pass between two steps). `parar` freezes on the frame;
+`fim` (or the last frame without a loop) notifies the owner, which goes back to the stopped animation; `remover` removes the effect.
 
-Direção do protocolo (0–7) → letra da folha e espelho: 0 `R`, 1 `F`, 2 `S`, 3 `F` espelhado, 4 `R` espelhado,
-5 `B` espelhado, 6 `L`, 7 `B`. **A conferir** (pendência de `05`), num único lugar (`animation::SHEET_DIRECTION`).
-Falta de animação: a direção oposta espelhada, depois `S`, depois a primeira da ação.
+Protocol direction (0–7) → sheet letter and mirror: 0 `R`, 1 `F`, 2 `S`, 3 `F` mirrored, 4 `R` mirrored,
+5 `B` mirrored, 6 `L`, 7 `B`. **To be checked** (pending from `05`), in a single place (`animation::SHEET_DIRECTION`).
+Missing animation: the opposite direction mirrored, then `S`, then the first of the action.
 
-Gráficos de mapa animados começam no quadro 0, ou num quadro sorteado (determinístico por semente, célula e número)
-quando marcados `aleatorio`.
+Animated map graphics start at frame 0, or at a randomly drawn frame (deterministic by seed, cell and number)
+when marked `aleatorio`.
 
-## 5. Atores
+## 5. Actors
 
-- Andar: 0,07 px/ms; correr: 0,16 px/ms; corre quando o caminho tem 4 células ou mais. A posição sai do tempo,
-  interpolada entre centros de células.
-- Montaria: quando o ator tem montaria, a folha do cavaleiro tem camadas `tras` e `frente`; ordem: montaria de trás,
-  cavaleiro, montaria da frente (montaria de teste: figura 7002).
-- Acessórios: os encaixes do quadro (posição + matriz) recebem a folha do acessório pelo gráfico do item; casa do
-  acessório por posição: 1 a 5 (a conferir).
+- Walk: 0.07 px/ms; run: 0.16 px/ms; runs when the path has 4 cells or more. The position comes from the time,
+  interpolated between cell centres.
+- Mount: when the actor has a mount, the rider's sheet has `tras` (back) and `frente` (front) layers; order: back mount,
+  rider, front mount (test mount: sprite 7002).
+- Accessories: the attachment points of the frame (position + matrix) receive the accessory's sheet through the item's graphic; the accessory's
+  slot by position: 1 to 5 (to be checked).
 
-## 6. Cena lógica e tradução 2D
+## 6. Logical scene and 2D translation
 
-São dois níveis (C23, feito em 19/11/2026):
+There are two levels (C23, done on 19/11/2026):
 
-1. **Cena lógica** (`retro_game::logical::LogicalScene`), montada pelo núcleo (`GameState::logical_scene`), **sem
-   pixels**: o mapa (número e semente dos quadros iniciais sorteados), o instante, as células destacadas (caminho
-   pedido, na ordem, sem repetição) e cada ator (`LogicalActor`) com número, tipo, nome, figura, escala, três cores,
-   itens visíveis, montaria (figura e cores), **lugar**, direção do protocolo, ação da animação por nome (`static`,
-   `walk`, `run`...) e o relógio da animação (`Animator`: início, laço, quadro parado). Lugar (`ActorPlace`): sobre
-   uma célula, ou entre duas células vizinhas com o progresso de 0 a 1 enquanto anda; a célula de profundidade é a
-   mais próxima (progresso < 0,5 → a de saída). Nada aqui cita folha, página, recorte ou pixel de tela.
-2. **Tradução 2D** (`retro_game::render2d::render`), usada pelas cascas 2D: põe as peças do mapa (`08`), os losangos
-   do caminho, as peças de cada ator (montaria de trás, corpo ou cavaleiro, acessórios nos encaixes, montaria da
-   frente), um marcador quando a figura falta no pacote e o nome dos personagens. O ponto de um lugar na tela é o
-   centro da célula, ou a reta entre os dois centros (`screen_point`). `GameState::scene` é exatamente
+1. **Logical scene** (`retro_game::logical::LogicalScene`), assembled by the core (`GameState::logical_scene`), **without
+   pixels**: the map (number and seed of the randomly drawn initial frames), the instant, the highlighted cells (requested path,
+   in order, without repetition) and each actor (`LogicalActor`) with number, type, name, sprite, scale, three colours,
+   visible items, mount (sprite and colours), **place**, protocol direction, animation action by name (`static`,
+   `walk`, `run`...) and the animation clock (`Animator`: start, loop, stopped frame). Place (`ActorPlace`): on
+   a cell, or between two neighbouring cells with the progress from 0 to 1 while walking; the depth cell is the
+   nearest one (progress < 0.5 → the exit one). Nothing here refers to sheet, page, crop or screen pixel.
+2. **2D translation** (`retro_game::render2d::render`), used by the 2D shells: places the map pieces (`08`), the
+   path rhombuses, the pieces of each actor (back mount, body or rider, accessories on the attachment points, front
+   mount), a marker when the sprite is missing from the package and the names of the characters. The point of a place on the
+   screen is the centre of the cell, or the line between the two centres (`screen_point`). `GameState::scene` is exactly
    `render(logical_scene())`.
 
-Uma casca 3D (futura, decisão do autor: cenário 3D, câmera isométrica fixa, personagens com cel shading) lê a mesma
-cena lógica e troca só a tradução: põe modelos nas células, escolhe o clipe pela ação e pela direção, e usa o mesmo
-relógio. Nada 3D foi feito agora.
+A future 3D shell (decision of the author: 3D scenery, fixed isometric camera, characters with cel shading) reads the same
+logical scene and changes only the translation: it places models on the cells, chooses the clip by action and direction, and uses the same
+clock. Nothing 3D has been done yet.
 
-## 7. Como se testa
+## 7. How it is tested
 
-Com o pacote sintético gerado no teste (arte própria em blocos): posições por invariantes (ponto do boneco sobre a
-célula, cobertura do losango pelo chão, espelho e giro), não por imagens guardadas. A cena lógica é testada **sem
-abrir pacote nenhum** (`retro-game/tests/logical_scene.rs`): lugares e progresso durante o andar, ordem dos atores,
-determinismo, e um consumidor que não é 2D (atores por célula) usando só a cena lógica.
+With the synthetic package generated in the test (own art in blocks): positions by invariants (the figure's point over the
+cell, coverage of the rhombus by the ground, mirror and rotation), not by stored images. The logical scene is tested **without
+opening any package** (`retro-game/tests/logical_scene.rs`): places and progress during walking, actor order,
+determinism, and a consumer that is not 2D (actors per cell) using only the logical scene.

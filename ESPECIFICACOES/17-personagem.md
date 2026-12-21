@@ -1,87 +1,87 @@
-# 17 — Personagem: atributos, feitiços e itens (C18)
+# 17 — Character: attributes, spells and items (C18)
 
-O que o personagem tem, como o servidor conta e como o jogador muda. Escrito a partir do comportamento do servidor real e das telas do programa original; as mensagens ficam em `retro-protocol` (`inventory`, `client`, `server`),
-o estado em `retro_game::state` e as janelas em `retro_game::character` e `windows`.
+What the character has, how the server counts it and how the player changes it. Written from the behavior of the real server and from the screens of the original program; the messages are in `retro-protocol` (`inventory`, `client`, `server`),
+the state in `retro_game::state` and the windows in `retro_game::character` and `windows`.
 
-## 1. Atributos
+## 1. Attributes
 
-A ficha chega em `As` (grupos separados por `|`, ver `11-mensagens-de-mapa.md`): experiência (atual, piso do nível,
-piso do próximo), kamas, pontos de capital, pontos de feitiço, vida, energia, iniciativa, prospecção, pontos de ação e
-de movimento e, a partir do grupo 11, os seis atributos de base na ordem dos seus números: força (10), vitalidade (11),
-sabedoria (12), sorte (13), agilidade (14), inteligência (15). Cada atributo vem em partes: base, equipamento, dons,
-efeitos.
+The sheet arrives in `As` (groups separated by `|`, see `11-mensagens-de-mapa.md`): experience (current, level floor,
+next floor), kamas, capital points, spell points, life, energy, initiative, prospection, action points and
+movement points and, from group 11 on, the six base attributes in the order of their numbers: strength (10), vitality (11),
+wisdom (12), luck (13), agility (14), intelligence (15). Each attribute comes in parts: base, equipment, gifts,
+effects.
 
-- **Gastar um ponto**: o cliente manda `AB<número do atributo>`. O servidor decide o custo (depende da classe e de
-  quanto o atributo já tem) e, se o capital cobre, responde com uma `As` nova. Não há resposta de recusa: sem capital,
-  nada volta.
-- O cliente só oferece o "+" quando há capital; o que mudou é sempre o que a `As` seguinte disser.
+- **Spending a point**: the client sends `AB<número do atributo>`. The server decides the cost (it depends on the class and on how much
+  the attribute already has) and, if the capital covers it, answers with a new `As`. There is no refusal reply: without capital,
+  nothing comes back.
+- The client only offers the "+" when there is capital; what changed is always what the next `As` says.
 
-## 2. Feitiços
+## 2. Spells
 
-A lista chega em `SL` (`id~nível~posição;...`). A posição é o lugar na barra de feitiços, em hexadecimal; vazia ou
-alta quando o feitiço não está na barra.
+The list arrives in `SL` (`id~nível~posição;...`). The position is the place on the spell bar, in hexadecimal; empty or high
+when the spell is not on the bar.
 
-- **Subir de nível**: `SB<feitiço>`. Aceito: `SUK<feitiço>~<nível novo>` e uma `As` nova (os pontos de feitiço
-  caíram). Recusado: `SUE`. Um feitiço tem seis níveis; subir do nível *n* custa *n* pontos.
-- **Mudar de lugar na barra**: `SM<feitiço>|<posição>` (−1 tira da barra). O servidor responde com a mesma `SM`; o
-  lugar passa a ser desse feitiço e quem estava nele sai da barra.
+- **Levelling up**: `SB<feitiço>`. Accepted: `SUK<feitiço>~<nível novo>` and a new `As` (the spell points dropped). Refused: `SUE`.
+  A spell has six levels; going up from level *n* costs *n* points.
+- **Changing place on the bar**: `SM<feitiço>|<posição>` (−1 removes it from the bar). The server answers with the same `SM`;
+  the place now belongs to that spell and whoever was in it leaves the bar.
 
-## 3. Itens
+## 3. Items
 
-Um item é `id~modelo~quantidade~posição~efeitos`, os quatro números em hexadecimal; a posição fica vazia quando o item
-está na bolsa. Os efeitos ficam como vieram. A lista inteira vem com o personagem escolhido (`ASK`, itens separados por
+An item is `id~modelo~quantidade~posição~efeitos`, the four numbers in hexadecimal; the position is empty when the item
+is in the bag. The effects stay as they came. The whole list comes with the chosen character (`ASK`, items separated by
 `;`).
 
-Posições de equipamento: 0 amuleto, 1 arma, 2 anel esquerdo, 3 cinto, 4 anel direito, 5 botas, 6 chapéu, 7 capa,
-8 familiar, 9 a 14 troféus, 15 escudo. Acima disso são estados que o servidor dá (montaria, bênçãos, maldições), não
-peças que o jogador veste.
+Equipment positions: 0 amulet, 1 weapon, 2 left ring, 3 belt, 4 right ring, 5 boots, 6 hat, 7 cape,
+8 familiar, 9 to 14 trophies, 15 shield. Above that are states the server gives (mount, blessings, curses), not
+pieces the player wears.
 
-| Mensagem | Sentido | O que diz |
+| Message | Direction | What it says |
 |---|---|---|
-| `OAKO<item>;...` | servidor | itens recebidos |
-| `OCO<item>;...` | servidor | itens cujos efeitos mudaram |
-| `OR<id>` | servidor | o item saiu do personagem |
-| `OQ<id>\|<quantidade>` | servidor | quantos restam |
-| `OM<id>\|<posição>` | servidor | o item agora está nessa posição (em decimal; vazia = de volta à bolsa) |
-| `OdE` | servidor | o item não foi destruído |
-| `Ow<usado>\|<máximo>` | servidor | carga |
-| `OM<id>\|<posição>[\|<quantidade>]` | cliente | vestir na posição, ou −1 para tirar |
-| `Od<id>\|<quantidade>` | cliente | destruir essa quantidade |
-| `OU<id>` | cliente | usar o item em si mesmo |
+| `OAKO<item>;...` | server | items received |
+| `OCO<item>;...` | server | items whose effects changed |
+| `OR<id>` | server | the item left the character |
+| `OQ<id>\|<quantidade>` | server | how many remain |
+| `OM<id>\|<posição>` | server | the item is now in this position (in decimal; empty = back in the bag) |
+| `OdE` | server | the item was not destroyed |
+| `Ow<usado>\|<máximo>` | server | load |
+| `OM<id>\|<posição>[\|<quantidade>]` | client | wear at the position, or −1 to remove |
+| `Od<id>\|<quantidade>` | client | destroy that quantity |
+| `OU<id>` | client | use the item on itself |
 
-Regras do servidor que o cliente respeita: um item vestido não se destrói (tira-se antes); em luta nada disso vale;
-vestir numa posição ocupada devolve à bolsa quem estava lá (o servidor avisa com a `OM` de cada um). Depois de vestir,
-tirar, usar ou destruir, o servidor manda `As` e `Ow` novas.
+Server rules that the client respects: a worn item is not destroyed (take it off first); in a fight none of this applies;
+wearing into an occupied position returns whoever was there to the bag (the server warns each one with its `OM`). After wearing,
+removing, using or destroying, the server sends new `As` and `Ow`.
 
-**Onde cada tipo de item se veste** (o tipo é o do idioma `items`): 1 amuleto; 2 a 8 e 19 a 22 arma; 9 anel (o
-esquerdo se estiver livre, senão o direito); 10 cinto; 11 botas; 16 chapéu; 17 e 81 capa; 18 familiar; 23 troféu (o
-primeiro lugar livre); 82 escudo. O que não é equipamento é "usar".
+**Where each item type is worn** (the type is that of the `items` language): 1 amulet; 2 to 8 and 19 to 22 weapon;
+9 ring (the left one if free, otherwise the right); 10 belt; 11 boots; 16 hat; 17 and 81 cape; 18 familiar;
+23 trophy (the first free place); 82 shield. What is not equipment is "use".
 
-## 4. Janelas
+## 4. Windows
 
-As janelas abrem pelos botões da barra de jogo. Cada uma é desenhada pelo seu molde do pacote quando os seus papéis
-estão em `ui_roles::WINDOWS`; senão vale o painel de reserva (uma linha por entrada e duas colunas de ação à direita).
+The windows open from the buttons on the game bar. Each one is drawn by its package template when its roles are in
+`ui_roles::WINDOWS`; otherwise the reserve panel applies (one line per entry and two action columns on the right).
 
-- **Atributos** (`UI_StatsJob`, feito pelo molde): nome, nível, energia e experiência em barra, vida, pontos de ação e
-  de movimento, iniciativa, prospecção, os seis atributos (a base e, entre parênteses, o que equipamento e efeitos
-  somam), o capital e um "+" por atributo, que só aparece com capital. O painel de ofícios à esquerda começa escondido.
-- **Feitiços** (`UI_Spells`, feito pelo molde): os pontos de feitiço e uma linha por feitiço, desenhada pelo molde de
-  linha da lista (`SpellsItem`): ícone, nome, nível, custo em pontos de ação, alcance, quantos pontos faltam para subir
-  e um "+", que só aparece quando os pontos cobrem o custo e o feitiço não está no nível 6. Clicar numa linha escolhe o
-  feitiço; com um feitiço escolhido, clicar num lugar da barra de feitiços pede para pô-lo ali (`SM`). Os visores
-  laterais (detalhes do feitiço, subir em etapas) e o filtro por tipo começam escondidos e não estão feitos.
-- **Inventário** (`UI_Inventory`, feito pelo molde): cada item vestido no espaço da sua posição (`_ctr0` a `_ctr15`),
-  a bolsa numa grade de quatro colunas com o ícone (`itens/<tipo>/<gráfico>`) e a quantidade, kamas e a barra de carga.
-  Clicar num item da bolsa escolhe (moldura de destaque e nome embaixo); clicar de novo veste, ou usa quando não é
-  equipamento. Clicar num espaço de equipamento devolve o item à bolsa. O painel de reserva (sem molde) tem as mesmas
-  ações em colunas, mais "Destruir" com dois cliques. Começam escondidos a prévia do personagem, o painel de item
-  vivo, os detalhes do item e o espaço da montaria; os filtros por tipo são desenhados e ainda não filtram.
+- **Attributes** (`UI_StatsJob`, done by the template): name, level, energy and experience as a bar, life, action and
+  movement points, initiative, prospection, the six attributes (the base and, in parentheses, what equipment and effects add),
+  the capital and a "+" per attribute, which only appears with capital. The crafts panel on the left starts hidden.
+- **Spells** (`UI_Spells`, done by the template): the spell points and one line per spell, drawn by the list's line template
+  (`SpellsItem`): icon, name, level, action-point cost, range, how many points are missing to level up
+  and a "+", which only appears when the points cover the cost and the spell is not at level 6. Clicking a line chooses the spell;
+  with a spell chosen, clicking a place on the spell bar asks to put it there (`SM`). The side views
+  (spell details, levelling up in steps) and the filter by type start hidden and are not done.
+- **Inventory** (`UI_Inventory`, done by the template): each worn item in the space of its position (`_ctr0` to `_ctr15`),
+  the bag in a grid of four columns with the icon (`itens/<tipo>/<gráfico>`) and the quantity, kamas and the load bar.
+  Clicking a bag item selects it (highlight frame and name below); clicking again wears it, or uses it when it is not equipment.
+  Clicking an equipment space returns the item to the bag. The reserve panel (no template) has the same
+  actions in columns, plus "Destruir" with two clicks. The character preview, the live item panel,
+  the item details and the mount space start hidden; the type filters are drawn and do not filter yet.
 
-## 5. A conferir e a fazer
+## 5. To check and to do
 
-- O custo de cada ponto de atributo (tabela por classe) não é mostrado.
-- Inventário: o número de colunas da grade (4) e as cores do espaço de item são leitura do molde, a conferir; a grade
-  não rola; faltam destruir e largar pelo molde, os detalhes e efeitos do item, os filtros e a prévia do personagem.
-- A lista de feitiços não rola (cabem as primeiras linhas) e tirar um feitiço da barra não tem gesto.
-- Largar item no chão, alimentar, conjuntos, efeitos de item por extenso.
-- Tudo foi provado contra o servidor falso; contra o servidor real, não.
+- The cost of each attribute point (table per class) is not shown.
+- Inventory: the number of grid columns (4) and the colors of the item space are read from the template, to be checked; the grid
+  does not scroll; destroying and dropping via the template are missing, as are the item details and effects, the filters and the character preview.
+- The spell list does not scroll (the first lines fit) and removing a spell from the bar has no gesture.
+- Dropping an item on the ground, feeding, sets, item effects in full.
+- Everything was proven against the fake server; against the real server, not.

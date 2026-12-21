@@ -1,107 +1,107 @@
-# 02 — Arquivos de idioma
+# 02 — Language files
 
-Implementação: `crates/retro-data` (`swf`, `avm1`, `lang`, `typed_lang`).
+Implementation: `crates/retro-data` (`swf`, `avm1`, `lang`, `typed_lang`).
 
-## 1. Onde estão
+## 1. Where they are
 
-- `versions_<língua>.txt`: uma linha `&f=` seguida de itens `tipo,língua,versão` separados por `|`. Diz qual versão
-  de cada tipo vale para a língua. São 38 tipos (feitiços, itens, mapas, diálogos, classes...).
-- `swf/<tipo>_<língua>_<versão>.swf`: um arquivo Flash por tipo, língua e versão.
+- `versions_<língua>.txt`: one line `&f=` followed by items `tipo,língua,versão` (type, language, version) separated by `|`. It says which version
+  of each type applies to the language. There are 38 types (spells, items, maps, dialogs, classes...).
+- `swf/<tipo>_<língua>_<versão>.swf`: one Flash file per type, language and version.
 
-## 2. Contêiner Flash
+## 2. Flash container
 
-- Cabeçalho de 8 bytes: assinatura `FWS` (sem compressão) ou `CWS` (o resto comprimido com zlib), versão, tamanho
-  total (u32, little endian).
-- Depois: retângulo da tela (os 5 primeiros bits dizem quantos bits tem cada um dos quatro números; o retângulo ocupa
-  `teto((5 + 4 × bits) / 8)` bytes), taxa de quadros (2 bytes) e número de quadros (2 bytes).
-- Blocos: cabeçalho u16 LE; tipo = 10 bits altos, tamanho = 6 bits baixos; tamanho 63 indica que o tamanho real
-  vem num u32 LE logo depois. O bloco de tipo 0 encerra. O bloco de tipo 12 traz código.
+- 8-byte header: signature `FWS` (no compression) or `CWS` (the rest compressed with zlib), version, total size
+  (u32, little endian).
+- Then: the screen rectangle (the first 5 bits say how many bits each of the four numbers has; the rectangle takes
+  `teto((5 + 4 × bits) / 8)` bytes), frame rate (2 bytes) and number of frames (2 bytes).
+- Blocks: u16 LE header; type = high 10 bits, size = low 6 bits; size 63 means the real size is in a u32 LE right after it.
+  Type block 0 ends the file. Type block 12 carries code.
 
-## 3. Código
+## 3. Code
 
-Os arquivos de idioma e de mapa usam só um subconjunto da máquina de pilha da linguagem do cliente: não há saltos
-nem funções definidas. Instrução: 1 byte de código; se ≥ 0x80, segue u16 LE com o tamanho dos dados.
+The language and map files use only a subset of the client language's stack machine: there are no jumps
+or defined functions. Instruction: 1 byte of code; if ≥ 0x80, a u16 LE follows with the size of the data.
 
-| Código | Efeito |
+| Code | Effect |
 |---|---|
-| 0x00 | fim |
-| 0x88 | define a tabela de constantes: u16 quantidade, depois textos terminados em zero |
-| 0x96 | empilha valores; cada um com 1 byte de tipo: 0 texto (até o zero), 1 número de 4 bytes, 2 nulo, 3 indefinido, 4 registrador (1 byte), 5 booleano (1 byte), 6 número de 8 bytes **com as metades de 4 bytes trocadas**, 7 inteiro de 4 bytes, 8 constante (índice de 1 byte), 9 constante (índice de 2 bytes) |
-| 0x17 | descarta o topo |
-| 0x1C | lê variável (tira o nome, empilha o valor) |
-| 0x1D | grava variável (tira o valor, tira o nome) |
-| 0x4E | lê campo (tira o nome do campo, tira o objeto) |
-| 0x4F | grava campo (tira valor, nome do campo, objeto) |
-| 0x42 | monta lista (tira a quantidade e os elementos; o primeiro tirado é o elemento 0) |
-| 0x43 | monta objeto (tira a quantidade e os pares; em cada par sai primeiro o valor, depois o nome) |
-| 0x40 | cria objeto novo (tira o nome do tipo, a quantidade e os argumentos) |
-| 0x47 | soma (texto se um dos lados é texto) |
-| 0x52 | chama método (tira nome, objeto, quantidade e argumentos; empilha indefinido) — aparece uma vez por arquivo, para permissão de domínio |
-| 0x3D, 0x4A, 0x4B | chama função, converte para número, converte para texto (raros) |
+| 0x00 | end |
+| 0x88 | defines the constant table: u16 count, then zero-terminated texts |
+| 0x96 | pushes values; each with 1 byte of type: 0 text (up to zero), 1 number of 4 bytes, 2 null, 3 undefined, 4 register (1 byte), 5 boolean (1 byte), 6 number of 8 bytes **with the two 4-byte halves swapped**, 7 integer of 4 bytes, 8 constant (index of 1 byte), 9 constant (index of 2 bytes) |
+| 0x17 | discards the top |
+| 0x1C | reads variable (pops the name, pushes the value) |
+| 0x1D | writes variable (pops the value, pops the name) |
+| 0x4E | reads field (pops the field name, pops the object) |
+| 0x4F | writes field (pops value, field name, object) |
+| 0x42 | builds list (pops the count and the elements; the first one popped is element 0) |
+| 0x43 | builds object (pops the count and the pairs; in each pair the value comes out first, then the name) |
+| 0x40 | creates new object (pops the type name, the count and the arguments) |
+| 0x47 | sum (text if one of the sides is text) |
+| 0x52 | calls method (pops name, object, count and arguments; pushes undefined) — appears once per file, for the domain permission |
+| 0x3D, 0x4A, 0x4B | calls function, converts to number, converts to text (rare) |
 
-Objetos são referências: `X = new Object()` e depois `X[1] = {...}` altera o mesmo objeto. Chaves numéricas viram
-texto. Qualquer outra instrução é erro (para nunca devolver dado errado em silêncio).
+Objects are references: `X = new Object()` and then `X[1] = {...}` changes the same object. Numeric keys become
+text. Any other instruction is an error (so that wrong data is never silently returned).
 
-Conferido contra os arquivos reais (sem copiar nada): os 532 arquivos usam só as instruções acima.
+Checked against the real files (without copying anything): the 532 files use only the instructions above.
 
-## 4. Conteúdo
+## 4. Content
 
-Cada arquivo grava variáveis de controle (`VERSION`, `FILE_BEGIN`, `FILE_END`) e uma ou mais variáveis de dado
-(por exemplo, uma letra para o tipo: objeto cujas chaves são os números das entradas). O significado dos campos de
-cada tipo está no dossiê do cliente (fora deste repositório) e será especificado aqui tipo a tipo quando o porte
-chegar a ele.
+Each file writes control variables (`VERSION`, `FILE_BEGIN`, `FILE_END`) and one or more data variables (for
+example, one letter for the type: an object whose keys are the entry numbers). The meaning of the fields of each
+type is in the client dossier (outside this repository) and will be specified here type by type when the port
+reaches it.
 
-## 5. Tipos lidos com campos nomeados (C9)
+## 5. Types read with named fields (C9)
 
-O porte tipa só o que a janela usa agora; o resto continua como valor genérico. Os arquivos ficam no pacote em
-`idioma/<tipo>_<língua>.json` (`idioma-1`). Regra de leitura: cada entrada é um objeto numerado (ou lista com
-buracos); a entrada com campo obrigatório faltando ou de outro tipo é **pulada e contada** (`ignoradas`), nunca
-derruba a leitura. Campo opcional faltando vira valor neutro (texto vazio, zero, lista vazia).
+The port types only what the window uses now; the rest stays as a generic value. The files stay in the package at
+`idioma/<tipo>_<língua>.json` (`idioma-1`). Reading rule: each entry is a numbered object (or a list with holes); an entry
+with a required field missing or of another type is **skipped and counted** (`ignoradas`), and never breaks the
+reading. An optional field that is missing becomes a neutral value (empty text, zero, empty list).
 
-| Arquivo | Variável | Entrada | Campos usados |
+| File | Variable | Entry | Fields used |
 |---|---|---|---|
-| `maps` | `MA.m` | mapa do mundo | `x`, `y` (coordenadas, obrigatórias), `sa` (subárea, obrigatória) |
-| `maps` | `MA.sa` | subárea | `n` nome, `a` área, `m` lista de músicas (uso ainda não confirmado) |
-| `maps` | `MA.a`, `MA.sua` | área, superárea | `n` nome, `sua` superárea; a superárea é só o nome |
-| `audio` | `AUM`, `AUE` | música, efeito | `f` arquivo, `l` laço, `v` volume 0–100 (padrão 100), `o` deslocamento |
-| `audio` | `AUA` | ambiente | `bg` sons de fundo, `n` esporádicos, `mind`/`maxd` intervalo em segundos |
-| `audio` | `AUMC`, `AUEC`, `AUAC` | constantes | nome legível → número |
-| `classes` | `G` | classe | `sn` nome curto, `ln` nome longo, `d` descrição, `s` feitiços iniciais |
-| `items` | `I.u`, `I.t` | item, tipo de item | `n` nome, `t` tipo, `g` gráfico (liga ao acessório), `l` nível; tipo: `n` |
-| `spells` | `S` | feitiço | `n` nome, `d` descrição, `l1` a `l6` níveis (tabela abaixo) |
-| `monsters` | `M` | monstro | `n` nome e `g` figura (obrigatórios), `b` raça, `a` alinhamento (−1 nenhum), `d`, `k`, `s` (indicadores não decifrados), `g1`…`g10` graus: `l` nível, `r` 7 resistências, raros `lp`, `ap`, `mp` |
-| `monsters` | `MR`, `MSR` | raça, super-raça | `n` nome, `s` a de cima (número em texto); a chave pode ser −1 |
-| `dialog` | `D.q`, `D.a` | pergunta, resposta | o texto, pelo número que o servidor manda |
-| `npc` | `N.d`, `N.a` | não jogável, ação | `n` nome, `a` ações oferecidas; ação: o nome. A aparência vem do servidor |
+| `maps` | `MA.m` | world map | `x`, `y` (coordinates, required), `sa` (subarea, required) |
+| `maps` | `MA.sa` | subarea | `n` name, `a` area, `m` list of music (use not yet confirmed) |
+| `maps` | `MA.a`, `MA.sua` | area, superarea | `n` name, `sua` superarea; the superarea is just the name |
+| `audio` | `AUM`, `AUE` | music, effect | `f` file, `l` loop, `v` volume 0–100 (default 100), `o` offset |
+| `audio` | `AUA` | ambient | `bg` background sounds, `n` sporadic, `mind`/`maxd` interval in seconds |
+| `audio` | `AUMC`, `AUEC`, `AUAC` | constants | readable name → number |
+| `classes` | `G` | class | `sn` short name, `ln` long name, `d` description, `s` starting spells |
+| `items` | `I.u`, `I.t` | item, item type | `n` name, `t` type, `g` graphic (links to the attachment), `l` level; type: `n` |
+| `spells` | `S` | spell | `n` name, `d` description, `l1` to `l6` levels (table below) |
+| `monsters` | `M` | monster | `n` name and `g` sprite (required), `b` race, `a` alignment (−1 none), `d`, `k`, `s` (indicators not decoded), `g1`…`g10` grades: `l` level, `r` 7 resistances, rare `lp`, `ap`, `mp` |
+| `monsters` | `MR`, `MSR` | race, super race | `n` name, `s` the one above (number as text); the key can be −1 |
+| `dialog` | `D.q`, `D.a` | question, answer | the text, by the number the server sends |
+| `npc` | `N.d`, `N.a` | non-playable (NPC), action | `n` name, `a` actions offered; action: the name. The appearance comes from the server |
 
-**Nível de feitiço** (`SpellLevel`): lista de 21 posições. Significados deduzidos dos valores e dos campos de nível
-do servidor real; a posição 11 não foi decifrada (0 em 97 % dos níveis).
+**Spell level** (`SpellLevel`): list of 21 positions. Meanings deduced from the values and from the level fields of
+the real server; position 11 has not been decoded (0 in 97 % of the levels).
 
-| Posição | Campo | Posição | Campo |
+| Position | Field | Position | Field |
 |---|---|---|---|
-| 0 | efeitos normais | 11 | não decifrado |
-| 1 | efeitos de golpe crítico (nulo = nenhum) | 12 | lançamentos por turno (0 = sem limite) |
-| 2 | custo em PA | 13 | lançamentos por alvo por turno |
-| 3, 4 | alcance mínimo e máximo | 14 | turnos entre lançamentos |
-| 5 | golpe crítico, "1 em N" (0 = nunca) | 15 | zona de cada efeito, duas letras cada (`12`) |
-| 6 | falha crítica, "1 em N" | 16, 17 | estados exigidos, estados que impedem |
-| 7 | só em linha | 18 | nível mínimo do personagem |
-| 8 | precisa de linha de visão | 19 | falha crítica encerra o turno |
-| 9 | precisa de célula livre | 20 | número único do nível |
-| 10 | alcance pode ser aumentado | | |
+| 0 | normal effects | 11 | not decoded |
+| 1 | critical hit effects (null = none) | 12 | casts per turn (0 = no limit) |
+| 2 | cost in AP | 13 | casts per target per turn |
+| 3, 4 | minimum and maximum range | 14 | turns between casts |
+| 5 | critical hit, "1 in N" (0 = never) | 15 | zone of each effect, two letters each (`12`) |
+| 6 | critical failure, "1 in N" | 16, 17 | required states, states that prevent |
+| 7 | only in line | 18 | minimum character level |
+| 8 | requires line of sight | 19 | critical failure ends the turn |
+| 9 | requires free cell | 20 | unique level number |
+| 10 | range can be increased | | |
 
-Cada efeito: `[efeito, parâmetro 1, parâmetro 2, parâmetro 3, turnos, chance %, condição, dados]` (parâmetro
-ausente = nulo; dados como `1d3+8`). Nível com outro formato é pulado e contado.
+Each effect: `[efeito, parâmetro 1, parâmetro 2, parâmetro 3, turnos, chance %, condição, dados]` (missing parameter =
+null; data such as `1d3+8`). A level in another format is skipped and counted.
 
-"Área (Subárea)" e as coordenadas do mapa do mundo dão o rótulo do mapa na interface. Conferência nos arquivos
-reais (atrás de `DOFUS_RETRO_IDIOMA`, teste `typed_lang`): as contagens de mapas, subáreas, áreas, classes,
-itens e feitiços batem com o dossiê; 9.569 níveis de feitiço lidos, nenhum pulado; 1.553 monstros (7.909 graus), 78
-raças, 20 super-raças, 1.191 não jogáveis e 8 ações. Perguntas e respostas: 7.459 e 6.857 (o dossiê dá 7.365 e
-6.842, de uma leitura anterior; o teste só exige mais de 7.000 e 6.500).
+"Área (Subárea)" and the world map coordinates give the map label in the interface. Check on the real files (behind
+`DOFUS_RETRO_IDIOMA`, test `typed_lang`): the counts of maps, subareas, areas, classes, items and spells match the
+dossier; 9,569 spell levels read, none skipped; 1,553 monsters (7,909 grades), 78 races, 20 super races, 1,191
+non-playable characters and 8 actions. Questions and answers: 7,459 and 6,857 (the dossier gives 7,365 and 6,842, from
+an earlier reading; the test only requires more than 7,000 and 6,500).
 
-## 6. Tradução própria por cima do idioma
+## 6. Own translation on top of the language
 
-- O pacote de dados pode ter `idioma/traducao_<língua>.json` (formato `traducao-1`): `{"itens": {"<id>": "<nome>"}, "tipos": {...}, "profissoes": {...}}`. Ao abrir o idioma, cada nome dali troca o do idioma oficial; números que o idioma não tem são ignorados. Arquivo ilegível é erro (melhor falhar que mostrar metade).
-- `monstros` também: os nomes de monstro mudam com o mesmo glossário dos itens, para o item e o monstro de onde ele cai terem o mesmo nome.
-- O arquivo fica só no pacote, nunca em repositório: os nomes são do jogo. Quem o gera é uma ferramenta de tradução fora deste repositório.
-- Medição no idioma `pt` (23/11): profissões todas em português; dos 11.641 itens, os nomes já vêm em português, mas deixam em inglês os nomes próprios de criaturas e lugares (664 palavras; as mais comuns aparecem de 30 a 64 vezes). A primeira tradução troca 20 desses nomes por formas em português, decididas pelo sentido do nome original francês (420 itens mudam); a segunda, mais 10 (462 itens e 133 monstros). Concordância: quando o nome do glossário vira masculino e é o núcleo do nome (no começo), o adjetivo feminino logo depois passa ao masculino por uma tabela pequena ("Craquelador Polido"); em "Perna de X Conservada" o adjetivo concorda com "Perna" e não muda. Nomes de classe e palavras que já são portuguesas ficam.
+- The data pack may have `idioma/traducao_<língua>.json` (format `traducao-1`): `{"itens": {"<id>": "<nome>"}, "tipos": {...}, "profissoes": {...}}`. When the language is opened, each name there replaces the official language's; numbers the language does not have are ignored. An unreadable file is an error (better to fail than to show half).
+- `monstros` too: the monster names change with the same glossary as the items, so that the item and the monster it drops from have the same name.
+- The file stays only in the package, never in the repository: the names belong to the game. It is generated by a translation tool outside this repository.
+- Measurement in the `pt` language (23/11): professions all in Portuguese; of the 11,641 items, the names already come in Portuguese, but they leave the proper names of creatures and places in English (664 words; the most common ones appear 30 to 64 times). The first translation replaces 20 of those names with Portuguese forms, decided by the meaning of the original French name (420 items change); the second, 10 more (462 items and 133 monsters). Agreement: when the glossary name becomes masculine and is the core of the name (at the start), the feminine adjective right after it passes to masculine through a small table ("Craquelador Polido"); in "Perna de X Conservada" the adjective agrees with "Perna" and does not change. Class names and words that are already Portuguese stay.

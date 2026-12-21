@@ -1,37 +1,37 @@
-# 25 — Emotes e direção (mundo e social, terceira parte)
+# 25 — Emotes and direction (world and social, third part)
 
-Os gestos do personagem e para onde ele olha. Escrito a partir do comportamento do servidor real, do idioma
-`emotes` e das animações das figuras. Mensagens em `retro-protocol`, estado em `retro_game::state` e
-`retro_game::actors`, painel em `retro_game::character`.
+The character's gestures and where it looks. Written from the behaviour of the real server, from the `emotes`
+language file and from the figures' animations. Messages in `retro-protocol`, state in `retro_game::state` and
+`retro_game::actors`, panel in `retro_game::character`.
 
-## 1. Mensagens
+## 1. Messages
 
-| Mensagem | Sentido | O que diz |
+| Message | Direction | What it says |
 |---|---|---|
-| `eL<máscara>\|<resto>` | servidor | os emotes que o personagem conhece: o emote *n* é o bit *n − 1* da máscara |
-| `eU<emote>` | cliente | faz o emote |
-| `eUK<ator>\|<emote>` | servidor | esse ator faz o emote (todos no mapa recebem); 0 = desfaz a pose que mantinha |
-| `eD<direção>` | cliente | vira o personagem (0 a 7) |
-| `eD<ator>\|<direção>` | servidor | esse ator virou |
+| `eL<máscara>\|<resto>` | server | the emotes the character knows: emote *n* is bit *n − 1* of the mask |
+| `eU<emote>` | client | performs the emote |
+| `eUK<ator>\|<emote>` | server | this actor performs the emote (everyone on the map receives it); 0 = undoes the pose it was holding |
+| `eD<direção>` | client | turns the character (0 to 7) |
+| `eD<ator>\|<direção>` | server | this actor turned |
 
-- Fora de luta apenas; o servidor ignora o pedido em luta e emote que o personagem não conhece.
-- Sentar e deitar são poses mantidas: pedir de novo levanta (o servidor manda `eUK` com 0).
-- O servidor não responde a um pedido recusado.
+- Outside a fight only; the server ignores the request in a fight and an emote the character does not know.
+- Sitting and lying down are held poses: asking again gets up (the server sends `eUK` with 0).
+- The server does not answer a refused request.
 
-## 2. Animações
+## 2. Animations
 
-Na folha da figura, o emote *n* é a animação `emote<n>` (toca uma vez). Alguns têm também `emoteStatic<n>`, a pose
-mantida (sentado, deitado): quando `emote<n>` termina, o ator fica em `emoteStatic<n>` se a figura a tem; senão volta
-a ficar parado. Andar encerra qualquer emote. Figura sem a animação de um emote é desenhada parada.
+On the figure's sheet, emote *n* is the animation `emote<n>` (plays once). Some also have `emoteStatic<n>`, the held pose
+(sitting, lying down): when `emote<n>` ends, the actor stays on `emoteStatic<n>` if the figure has it; otherwise it goes back
+to standing still. Walking ends any emote. A figure without an emote's animation is drawn standing still.
 
-## 3. Na tela
+## 3. On screen
 
-Fora de luta, clicar no próprio personagem abre o painel de emotes (painel de reserva): a primeira linha vira o
-personagem um passo para a esquerda ou para a direita; depois vem uma linha por emote conhecido, com o nome do idioma
-e "fazer". Antes de o servidor dizer quais o personagem conhece, o painel lista todos os do idioma.
+Outside a fight, clicking the character itself opens the emotes panel (reserve panel): the first line turns the
+character one step to the left or to the right; then comes one line per known emote, with the name from the language
+and "fazer". Before the server says which ones the character knows, the panel lists all of the language's.
 
-## 4. A conferir e a fazer
+## 4. To check and to do
 
-- O original abre uma roda de emotes e de direções em volta do personagem, e tem atalhos de teclado; aqui é o painel.
-- O tempo de cada emote, os emotes sobre montaria, o som dos emotes.
-- Provado contra o servidor falso (que ecoa o pedido); contra o servidor real, não.
+- The original opens a wheel of emotes and directions around the character, and has keyboard shortcuts; here it is the panel.
+- The time of each emote, the emotes on a mount, the sound of the emotes.
+- Proven against the fake server (which echoes the request); against the real server, not.

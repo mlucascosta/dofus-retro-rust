@@ -1,813 +1,813 @@
-# 45. Coleta (colher recursos nos objetos do mapa)
+# 45. Gathering (harvesting resources from map objects)
 
-Estado em 25/11/2026. As regras abaixo estão com nossas palavras. **Regras ainda não confirmadas contra o jogo oficial.**
+State as of 25/11/2026. The rules below are in our own words. **Rules not yet confirmed against the official game.**
 
-## 1. Coleta no jogo
+## 1. Gathering in the game
 
-- A coleta é guiada por tabelas e scripts de dados: a tabela `SKILLS` (perícia → função), as perícias de cada ofício e as animações dos objetos. Pontes no código: a entrada da ação, o estado da célula com o pacote `GA`, e o item recebido, o nível do ofício e a XP do personagem.
-- Um recurso é um **objeto interativo** do mapa (árvore, minério, planta, peixe). O objeto tem uma lista de perícias (`RegisterIODef(id, ResourceObjectType, {perícia})`, por exemplo o freixo, id 1, perícia 6). O gráfico do objeto (sprite) liga ao id do objeto (exemplo: `[7500] = 1`).
-- A perícia (id) é o que o cliente manda: `GA500<célula>;<perícia>`.
+- Gathering is driven by data tables and scripts: the `SKILLS` table (skill → function), the skills of each trade and the animations of the objects. Code bridges: the action entry, the cell state with the `GA` packet, and the received item, the trade level and the character's XP.
+- A resource is an **interactive object** of the map (tree, ore, plant, fish). The object has a list of skills (`RegisterIODef(id, ResourceObjectType, {perícia})`, for example the ash tree, id 1, skill 6). The object's graphic (sprite) links to the object id (example: `[7500] = 1`).
+- The skill (id) is what the client sends: `GA500<célula>;<perícia>`.
 
-## 2. Pacotes e passos, na ordem
+## 2. Packets and steps, in order
 
-1. **Cliente**: `GA500<célula>;<perícia>`. Nosso lado já lê e escreve esse pacote: `crates/retro-protocol/src/client.rs`
-   (`UseSkill`, linhas 70, 386 e 427).
-2. **Entrada**: a ação fica guardada e `startActionOnCell` é chamado. Nesse caminho o jogo só checa se o objeto da célula **permite** a perícia (`allowSkill`). Não há checagem de distância entre o personagem e a
-   célula. Se não permite, nada é enviado (o jogo registra "cheat attempt" e sai).
-3. **Despacho**: o personagem chama `onSkillUse`, que cai no tratador de perícias do jogador. Perícia desconhecida: só um log.
-4. **Requisitos**: o personagem conhece o ofício (nível maior que zero; zero é recusa), tem o nível mínimo da perícia, e a ferramenta na arma bate com o tipo do ofício ou com a lista de ids. Qualquer falha: **return sem pacote**.
-   Pendente: a mensagem de chat para essa falha ainda não está definida.
-5. **Estado da célula** tem que ser `ready`. Se não, return sem pacote (mensagem interna `OBJECT NOT READY`).
-6. **Célula em `locked`**: `GDF` para o mapa, com o quadro 2.
-7. **Ação de troca** `UsingObjectAction` no personagem.
-8. **Pacote do ator**: `GA0;501;<ator>;<célula>,<duração>` para todos do mapa, inclusive o ator. O pacote `GA` é montado como `GA` + id da ação + `;` + tipo + `;` + ator + `;` + texto.
-9. **Espera** pela duração: ver §3.
-10. **Recompensa**: quantidade (§3); `addItem(itemID, quantidade)` e `IQ<ator>|<quantidade>`; XP do ofício se maior que zero, com `JX` sempre e, se subiu de nível, `JS`, `JN`, `STATS`, `Ow` e `JO`.
-11. **Célula em `in_use`** e fim da ação de troca.
-12. **Animação sozinha**: `in_use` dura 633 ms nos minérios e nas plantas e peixes, e 1033 ms nas árvores; depois passa
-    para `notready`. Cada troca automática manda `GDF`.
-13. **Reaparecimento**: depois de `respawn` sorteado, contado da recompensa, a célula só volta se
-    ainda estiver `notready`; então `readying` (quadro 5, 1000 ms nos minérios e 1033 ms nas árvores) e `ready`.
+1. **Client**: `GA500<célula>;<perícia>`. Our side already reads and writes this packet: `crates/retro-protocol/src/client.rs`
+   (`UseSkill`, lines 70, 386 and 427).
+2. **Entry**: the action is kept and `startActionOnCell` is called. On this path the game only checks whether the cell's object **allows** the skill (`allowSkill`). There is no distance check between the character and the
+   cell. If it does not allow it, nothing is sent (the game records "cheat attempt" and leaves).
+3. **Dispatch**: the character calls `onSkillUse`, which falls into the player's skill handler. Unknown skill: only a log.
+4. **Requirements**: the character knows the trade (level greater than zero; zero is a refusal), has the minimum level of the skill, and the tool in the weapon matches the trade's type or the list of ids. Any failure: **return with no packet**.
+   Pending: the chat message for this failure is not yet defined.
+5. **Cell state** must be `ready`. If not, return with no packet (internal message `OBJECT NOT READY`).
+6. **Cell in `locked`**: `GDF` to the map, with frame 2.
+7. **Swap action** `UsingObjectAction` on the character.
+8. **Actor packet**: `GA0;501;<ator>;<célula>,<duração>` for everyone on the map, including the actor. The `GA` packet is assembled as `GA` + action id + `;` + type + `;` + actor + `;` + text.
+9. **Wait** for the duration: see §3.
+10. **Reward**: quantity (§3); `addItem(itemID, quantidade)` and `IQ<ator>|<quantidade>`; trade XP if greater than zero, with `JX` always and, if it rose a level, `JS`, `JN`, `STATS`, `Ow` and `JO`.
+11. **Cell in `in_use`** and end of the swap action.
+12. **Animation by itself**: `in_use` lasts 633 ms on ores, plants and fish, and 1033 ms on trees; then it goes
+    to `notready`. Each automatic swap sends `GDF`.
+13. **Reappearance**: after the drawn `respawn`, counted from the reward, the cell only returns if
+    it is still `notready`; then `readying` (frame 5, 1000 ms on ores and 1033 ms on trees) and `ready`.
 
-Pacotes que o jogo manda e já temos: `GDF` (`map.rs` 318-353), `GA` de ação de mapa (`map.rs` 355-395, `SkillUse`),
-`IQ` (`server.rs` 408), `JS`, `JX`, `JN` (`server.rs` 328-334). **Nenhum pacote novo para a coleta.**
+Packets the game sends that we already have: `GDF` (`map.rs` 318-353), the map action `GA` (`map.rs` 355-395, `SkillUse`),
+`IQ` (`server.rs` 408), `JS`, `JX`, `JN` (`server.rs` 328-334). **No new packet for gathering.**
 
-## 3. Regras de número
+## 3. Number rules
 
-- **Duração**: `12000 - 100 x (nível do ofício - nível mínimo da perícia)` ms. O nível é o do
-  início da ação. Com a checagem de nível mínimo, a diferença vai de 0 a 100, então a duração vai de 12000 a 2000 ms.
-- **Quantidade**: inteiro sorteado de 1 a `2 + diferença / 5` (com a divisão para baixo), **os dois extremos incluídos**.
-  O nível usado é o do fim da ação.
-- **Reaparecimento**: inteiro sorteado de 6000 a 10000 ms, extremos incluídos. Todas as perícias das
-  duas listas (lenhador e mineiro) usam `{6000, 10000}`.
-- **XP**: fixo por perícia. Lenhador: 10 a 75. Mineiro: 10 a 50.
-- **Nível mínimo e item**: por perícia, nas listas (ex.: lenhador, freixo: nível 0, item 303,
-  XP 10; mineiro, ferro: nível 0, item 312, XP 10).
-- **Ferramenta**: lenhador tipo 19, mineiro tipo 21, fazendeiro tipo 22. Alquimista e pescador usam lista de ids.
-  Pendente: detalhe da lista de ids do pescador.
-- **Ofícios**: lenhador 2, mineiro 24, alquimista 26, pescador 36, fazendeiro 28, carniceiro 56, caçador 41.
+- **Duration**: `12000 - 100 x (trade level - minimum level of the skill)` ms. The level is that of the
+  start of the action. With the minimum-level check, the difference goes from 0 to 100, so the duration goes from 12000 to 2000 ms.
+- **Quantity**: integer drawn from 1 to `2 + difference / 5` (with division rounding down), **both extremes included**.
+  The level used is that of the end of the action.
+- **Reappearance**: integer drawn from 6000 to 10000 ms, extremes included. All the skills of the
+  two lists (woodcutter and miner) use `{6000, 10000}`.
+- **XP**: fixed per skill. Woodcutter: 10 to 75. Miner: 10 to 50.
+- **Minimum level and item**: per skill, in the lists (e.g. woodcutter, ash tree: level 0, item 303,
+  XP 10; miner, iron: level 0, item 312, XP 10).
+- **Tool**: woodcutter type 19, miner type 21, farmer type 22. Alchemist and fisherman use a list of ids.
+  Pending: the detail of the fisherman's list of ids.
+- **Trades**: woodcutter 2, miner 24, alchemist 26, fisherman 36, farmer 28, butcher 56, hunter 41.
 
-## 4. O que já temos e o que falta
+## 4. What we have and what is missing
 
-Já no repositório, pelo dado gerado da linguagem do cliente (`crates/retro-data/src/typed_lang.rs`):
+Already in the repository, from the generated data of the client's language (`crates/retro-data/src/typed_lang.rs`):
 
-- perícias (`skills`): nome, ofício e se é de fabricação (619-640);
-- objetos interativos (`interactiveobjects`): nome, lista de perícias e tipo, e o gráfico que liga ao objeto (676-713);
-- nomes dos ofícios (`jobs`, 790-800).
-- No mapa, o objeto da célula já sai da camada `object2` e a perícia dele é lida em `state.rs` 847.
+- skills (`skills`): name, trade and whether it is a crafting skill (619-640);
+- interactive objects (`interactiveobjects`): name, list of skills and type, and the graphic that links to the object (676-713);
+- trade names (`jobs`, 790-800).
+- On the map, the cell's object already comes from the `object2` layer and its skill is read in `state.rs` 847.
 
-**Falta para a coleta sair de verdade** (nada disso está no dado gerado):
+**Missing for gathering to really work** (none of this is in the generated data):
 
-- por perícia: nível mínimo, id do item, XP, faixa do reaparecimento (tabelas de dados dos ofícios, não o cliente);
-- por ofício: tipo ou lista de ferramentas (tabelas de dados dos ofícios);
-- por gráfico do objeto: duração de `in_use` e de `readying` (tabela de animações); hoje não temos a tabela de animações;
-- XP dos ofícios: a tabela de nível de ofício (`ExperienceTables.jobs`, vem do banco). Nosso
-  `experiencia.txt` é a tabela de personagem, não a de ofício;
-- a fórmula da duração e da quantidade é regra do jogo; em Rust fica no código, não no gerador.
+- per skill: minimum level, item id, XP, reappearance range (trade data tables, not the client);
+- per trade: type or list of tools (trade data tables);
+- per object graphic: duration of `in_use` and of `readying` (animation table); today we do not have the animation table;
+- trade XP: the trade level table (`ExperienceTables.jobs`, comes from the database). Our
+  `experiencia.txt` is the character table, not the trade one;
+- the formula of the duration and of the quantity is a game rule; in Rust it lives in the code, not in the generator.
 
-## 5. O que o nosso cliente de teste faz (não é a regra do jogo)
+## 5. What our test client does (it is not the game's rule)
 
-`crates/headless-client/src/fake_server.rs`: perícia 6, gráfico 10, 4000 ms de coleta (`GATHER_MS`), 10 de XP
-(`GATHER_XP`), ofício 2 no nível 3, um item de 1 a 3 unidades. Tudo isso é invenção nossa para o teste de cliente. Não usar
-como regra.
+`crates/headless-client/src/fake_server.rs`: skill 6, graphic 10, 4000 ms of gathering (`GATHER_MS`), 10 XP
+(`GATHER_XP`), trade 2 at level 3, an item of 1 to 3 units. All of this is our invention for the client test. Do not use it
+as a rule.
 
-## 6. Pendências (não portadas, ou ainda não confirmadas no jogo)
+## 6. Pending items (not ported, or not yet confirmed in the game)
 
-- **Perícia 161 aparece duas vezes** no mineiro: Bauxita (nível 70) e Dolomita (nível 100). O último registro substitui o primeiro na tabela `SKILLS`, então a Bauxita não é alcançada pela
-  perícia 161. Não corrigido: fica como erro conhecido até conferir no jogo oficial.
-- Pendente: os tempos de reaparecimento e as recompensas das listas de lenhador e mineiro ainda não estão confirmados. Peixe raro e distância da vara não têm regra na referência (T294: a pesca de lá é só a tabela de peixes por perícia, 124 a 131, sem sorteio raro nem alcance): deixam de ser lacuna.
-- **Recusa**: pendente. Nenhuma recusa manda pacote (`GA;0` não aparece neste caminho), e o cliente fica sem resposta. Não sabemos
-  se o cliente espera algo (`GKK`, `GA` de fim).
-- **`GKK` depois de `GA501`**: pendente o que o jogo faz no fim de ação de coleta.
-- **Pacote de item recebido**: `addItem` escolhe entre `OAKO` e outros pela flag `display`. Não fechado.
-- **Ferramenta sem arma**: pendente (`p:gearAt(WeaponSlot)` vazio não confirmado); o jogo só falha se o tipo não bate.
-- **Aprender o ofício**: pendente (`tryLearnJob` e o nível inicial de ofício).
-- **Caminhada até a célula** antes de `GA500`: pendente; o jogo não checa distância nesse caminho.
-- **Perícia sem ofício**: perícia 102 com recompensa fixa, sem ofício. Fica para depois.
+- **Skill 161 appears twice** in the miner's list: Bauxita (level 70) and Dolomita (level 100). The last record replaces the first in the `SKILLS` table, so Bauxita is not reached by
+  skill 161. Not corrected: it stays a known error until checked against the official game.
+- Pending: the reappearance times and the rewards of the woodcutter and miner lists are not yet confirmed. Rare fish and the rod's distance have no rule in the reference (T294: the fishing there is only the fish table per skill, 124 to 131, with no rare draw and no range): they stop being a gap.
+- **Refusal**: pending. No refusal sends a packet (`GA;0` does not appear on this path), and the client is left without an answer. We do not know
+  whether the client expects something (`GKK`, end `GA`).
+- **`GKK` after `GA501`**: pending what the game does at the end of a gathering action.
+- **Received item packet**: `addItem` chooses between `OAKO` and others by the `display` flag. Not closed.
+- **Tool with no weapon**: pending (`p:gearAt(WeaponSlot)` empty not confirmed); the game only fails if the type does not match.
+- **Learning the trade**: pending (`tryLearnJob` and the initial trade level).
+- **Walking to the cell** before `GA500`: pending; the game does not check distance on this path.
+- **Skill without a trade**: skill 102 with a fixed reward, no trade. Left for later.
 
-## 7. Porte (volta 2): regras puras em `crates/game-server/src/jobs.rs`
+## 7. Port (round 2): pure rules in `crates/game-server/src/jobs.rs`
 
-- `meets_level`: o ofício precisa ser conhecido (nível maior que zero) e o nível atingir o mínimo (§2, passo 4).
-- `gather_time_ms`: 12000 menos 100 por nível acima do mínimo, `None` sem nível (§3).
-- `gather_quantity`: inteiro de 1 a `2 + diferença / 5`, extremos incluídos, sorteado com semente (§3).
-- `respawn_ms`: inteiro de 6000 a 10000, extremos incluídos, sorteado com semente (§3).
-- `ToolRule` e `tool_matches`: ferramenta por tipo ou por lista de ids; sem arma, nunca bate (§2, passo 4).
+- `meets_level`: the trade must be known (level greater than zero) and the level must reach the minimum (§2, step 4).
+- `gather_time_ms`: 12000 minus 100 per level above the minimum, `None` without a level (§3).
+- `gather_quantity`: integer from 1 to `2 + difference / 5`, extremes included, drawn with a seed (§3).
+- `respawn_ms`: integer from 6000 to 10000, extremes included, drawn with a seed (§3).
+- `ToolRule` and `tool_matches`: tool by type or by list of ids; without a weapon, it never matches (§2, step 4).
 
-Sorteio: a semente é dada por quem chama, como nos feitiços (`spells.rs`). Os testes conferem os limites com 20 mil
-sementes e que os dois extremos saem. Duas expectativas erradas minhas foram corrigidas antes do commit (ofício 0 não
-pode sortear; 30 de nível com mínimo 10 dá 10000 ms). A fórmula não mudou.
+Drawing: the seed is given by the caller, as in the spells (`spells.rs`). The tests check the limits with 20 thousand
+seeds and that both extremes come out. Two wrong expectations of mine were corrected before the commit (trade 0 cannot
+draw; level 30 with minimum 10 gives 10000 ms). The formula did not change.
 
-## 8. Parada (volta 3): fiação no `session/` não feita
+## 8. Stop (round 3): wiring in `session/` not done
 
-A ação `GA500` ainda cai no `_ => Reply::default()` de `session/` (linha 290 no ramo de mensagens de jogo), então o
-cliente não recebe nada. Para ligar a coleta falta, nesta ordem:
+The `GA500` action still falls into `_ => Reply::default()` of `session/` (line 290 in the game-message branch), so the
+client receives nothing. To connect gathering, the following is missing, in this order:
 
-1. **Tabela de perícias de coleta** (gerador fora do repositório, a partir dos dados dos ofícios): por perícia, id,
-   ofício, id do objeto (ou gráfico), nível mínimo, id do item, XP, reaparecimento mínimo e máximo (hoje só `skills`
-   e `interactiveobjects` vêm da linguagem do cliente).
-2. **Ferramenta por ofício**: tipo (19 lenhador, 21 mineiro, 22 fazendeiro) ou lista de ids (alquimista, pescador; ler
-   os dados do alquimista e do pescador antes).
-3. **Tempos da animação por gráfico**: duração de `in_use` e de `readying` (tabela de animações); sem eles o objeto não
-   volta sozinho para `notready`.
-4. **Tabela de XP dos ofícios** (`ExperienceTables.jobs`, do banco): hoje só temos a de
-   personagem (`experiencia.txt`).
-5. **Agendador por mapa**: o jogo espera 12 s (menos o que o nível tira) e depois 6 a 10 s; o servidor em Rust não tem fila de tempo para isso. Não é do ofício, é da casa dos mapas: pendente de quem cuida do
-   mapa.
-6. **Estado do objeto no mapa** (`LOCKED`, `IN_USE`, `NOT_READY`, `READYING`, `READY`) guardado por célula, com `GDF` a
-   cada troca. O tipo do `GDF` existe (`map.rs` 318-353); falta quem guarde o estado.
-7. **Pontes do personagem**: `addItem` com o pacote de objeto novo (não fechado), `IQ` e `JX`.
+1. **Gathering skill table** (generator outside the repository, from the trade data): per skill, id,
+   trade, object id (or graphic), minimum level, item id, XP, minimum and maximum reappearance (today only `skills`
+   and `interactiveobjects` come from the client's language).
+2. **Tool per trade**: type (19 woodcutter, 21 miner, 22 farmer) or list of ids (alchemist, fisherman; read
+   the alchemist's and fisherman's data first).
+3. **Animation times per graphic**: duration of `in_use` and of `readying` (animation table); without them the object does not
+   return by itself to `notready`.
+4. **Trade XP table** (`ExperienceTables.jobs`, from the database): today we only have the
+   character's (`experiencia.txt`).
+5. **Scheduler per map**: the game waits 12 s (minus what the level takes) and then 6 to 10 s; the Rust server has no time queue for that. It is not the trade's, it is the map house's: pending for whoever looks after the
+   map.
+6. **Object state on the map** (`LOCKED`, `IN_USE`, `NOT_READY`, `READYING`, `READY`) kept per cell, with `GDF` at
+   each swap. The `GDF` type exists (`map.rs` 318-353); what keeps the state is missing.
+7. **Character bridges**: `addItem` with the new object packet (not closed), `IQ` and `JX`.
 
-Com 1 a 4 prontos, a volta 3 liga `GA500` em `session/` com teste de integração (um personagem, um mapa sintético, um
-objeto, tempo passado pelo relógio de teste). Com 5 e 6 faltando, a volta 3 fica no lado da regra e não fecha a coleta.
+With 1 to 4 ready, round 3 wires `GA500` in `session/` with an integration test (one character, a synthetic map, an
+object, time passed by the test clock). With 5 and 6 missing, round 3 stays on the rule side and does not close gathering.
 
-Pendência extra: a perícia 161 aparece duas vezes no mineiro (§6). Qualquer tabela gerada tem que dizer
-qual das duas vale (a última registrada) ou deixar a Bauxita de fora, com aviso.
+Extra pending item: skill 161 appears twice in the miner's list (§6). Any generated table has to say
+which of the two counts (the last recorded) or leave Bauxita out, with a warning.
 
-## 9. Dados de ofício do jogo (volta 2 do imp2)
+## 9. Game trade data (round 2 of imp2)
 
-**Fonte e método.** Os números desta seção vêm das tabelas de ofício do jogo, lidas pelo leitor da spec 46 §7
-(sem executar nada). O importador escreve os arquivos da spec 46 §8. Nada disso entra no repositório.
+**Source and method.** The numbers of this section come from the game's trade tables, read by the reader of spec 46 §7
+(without running anything). The importer writes the files of spec 46 §8. None of this goes into the repository.
 
-**Objeto ligado à perícia pela lista do próprio objeto.** No jogo, a perícia de coleta não aponta para o
-objeto pela tabela do ofício (o campo `obj` só dá o nome). Quem decide é a lista de perícias de cada objeto interativo.
-Por isso o importador procura, para cada perícia, os objetos de recurso que a trazem. Um campo `obj` que aponta para outro
-objeto (o fazendeiro tem o trigo redefinido com lista vazia) não muda o resultado.
+**Object tied to the skill by the object's own list.** In the game, the gathering skill does not point to the
+object through the trade table (the `obj` field only gives the name). The decision is made by the skill list of each interactive object.
+So the importer looks, for each skill, for the resource objects that carry it. An `obj` field that points to another
+object (the farmer has wheat redefined with an empty list) does not change the result.
 
-**Regras confirmadas pela leitura** (o que o gerador faz e o que o jogo confere):
-- Perícia repetida no mesmo ofício: vale a última registrada (é o que a tabela de perícias do jogo guarda). Só a
-  perícia 161 é repetida (mineiro); a última é a Dolomita (nível 100, item 7033, XP 50). A Bauxita, de nível 70, não
-  tem objeto com a perícia 161 e não entra. Isso fecha a pendência P5 da spec 46 pelo lado do gerador.
-- Ferramenta: lenhador tipo 19, mineiro tipo 21, fazendeiro tipo 22. O alquimista passa uma lista de ids, mas a
-  coleta só copia `toolType` e um campo `toolID` (singular) para a regra, que o alquimista não preenche. Então a
-  coleta do alquimista não confere ferramenta. O craft confere a lista (outra regra, fora desta spec).
-- Duração, quantidade e reaparecimento: valem as fórmulas da §3 (duração calculada no início da ação, quantidade no fim). Os valores de reaparecimento de todas as perícias de lenhador, mineiro, fazendeiro e
-  alquimista são `6000` a `10000`.
-- Tempos de animação: troca para `inuse` de 633 ms (minérios, plantas e cereais) e 1033 ms (árvores); troca para
-  `readying` de 1000 ms (minérios, plantas e cereais) e 1033 ms (árvores). Os gráficos e seus objetos estão em
+**Rules confirmed by the reading** (what the generator does and what the game checks):
+- Repeated skill in the same trade: the last one recorded counts (that is what the game's skill table keeps). Only
+  skill 161 is repeated (miner); the last is Dolomita (level 100, item 7033, XP 50). Bauxita, of level 70, has no
+  object with skill 161 and does not enter. This closes pending item P5 of spec 46 from the generator's side.
+- Tool: woodcutter type 19, miner type 21, farmer type 22. The alchemist passes a list of ids, but
+  gathering only copies `toolType` and a field `toolID` (singular) for the rule, which the alchemist does not fill. So the
+  alchemist's gathering does not check the tool. The craft checks the list (another rule, outside this spec).
+- Duration, quantity and reappearance: the formulas of §3 apply (duration calculated at the start of the action, quantity at the end). The reappearance values of all the skills of woodcutter, miner, farmer and
+  alchemist are `6000` to `10000`.
+- Animation times: swap to `inuse` of 633 ms (ores, plants and cereals) and 1033 ms (trees); swap to
+  `readying` of 1000 ms (ores, plants and cereals) and 1033 ms (trees). The graphics and their objects are in
   `animacoes-coleta.txt`.
-- Tabela de XP de ofício: uma lista de 100 valores, com o nível 1 em `0`. Vira `experiencia-oficios.txt`.
+- Trade XP table: a list of 100 values, with level 1 at `0`. It becomes `experiencia-oficios.txt`.
 
-**Pescador (fora desta volta).** As perícias do pescador não passam pela coleta comum: têm chance de sucesso (40% abaixo
-do nível 30; 100% em certas horas; 66,6% no resto; 100% para uma perícia fixa), tempo pela metade no acerto, e o item
-é escolhido ao acaso entre uma lista. Não portado: fica para depois (spec 46 §8, P12). O sorteio com a mesma chance
-e a mesma escolha é regra do jogo, então entra junto com o relógio do jogo.
+**Fisherman (outside this round).** The fisherman's skills do not go through the common gathering: they have a chance of success (40% below
+level 30; 100% at certain hours; 66.6% in the rest; 100% for a fixed skill), time halved on success, and the item
+is chosen at random from a list. Not ported: it stays for later (spec 46 §8, P12). The draw with the same chance
+and the same choice is a game rule, so it comes in together with the game's clock.
 
-**Pesquisa em fontes da comunidade.** Guias de jogo de versões mais novas descrevem a coleta de forma diferente do que as
-tabelas trazem. Elas dizem que a coleta leva 3 segundos sem depender do nível, que o ofício vai até o nível 200, que o
-lenhador não precisa de ferramenta, e que os níveis de cada recurso são outros (o freixo abre no nível 1, o carvalho
-no 60). As tabelas trazem: 12 segundos menos 100 ms por nível acima do mínimo, nível máximo 100, ferramenta obrigatória.
-Quando as duas divergem, vale o que as tabelas trazem. A divergência fica como pendência (abaixo), e não muda nada no código.
+**Research in community sources.** Guides of newer versions describe gathering differently from what the tables bring.
+They say gathering takes 3 seconds regardless of level, that the trade goes up to level 200, that the woodcutter
+needs no tool, and that the levels of each resource are different (the ash tree opens at level 1, the oak
+at 60). The tables bring: 12 seconds minus 100 ms per level above the minimum, maximum level 100, tool required.
+When the two diverge, what the tables bring counts. The divergence stays as a pending item (below), and changes nothing in the code.
 
-**Pendências (desta volta)**
-1. **Alquimista sem conferência de ferramenta na coleta** (spec 46 P10): a lista de ids do alquimista não chega à regra
-   da coleta, embora o dado pareça querer conferi-la. Seguimos o que as tabelas trazem. Confirmar no jogo.
-2. **Reaparecimento e recompensa do lenhador**: o próprio dado traz um aviso de "corrigir os tempos". Os valores saem como
-   estão. Confirmar no jogo.
-3. **Pescador** fora da tabela (ver acima).
-4. **Divergência com a comunidade** (duração fixa, nível máximo 200, lenhador sem ferramenta, níveis de recurso). Vale a
-   tabela. Confirmar no jogo antes de mudar.
-5. **Perícia 161** (spec 46 P5): o gerador escolhe a última registrada. Confirmar no jogo se a Bauxita deve existir.
-6. **Nome do objeto diferente da lista de perícias** (dez casos no mineiro e um no fazendeiro): a lista do ofício
-   nomeia um objeto, mas a perícia está na lista de outro objeto. Por exemplo, a perícia do cobre está na lista do
-   objeto de id 53, que o dado chama de cobre, e a perícia da prata está na lista do objeto 24. O gerador segue a lista
-   do objeto (é o que o jogo faz). O aviso do gerador lista cada caso. Conferir no jogo qual objeto é qual antes de
-   usar a tabela. No fazendeiro, o trigo tem dois objetos com esse nome; o segundo não traz perícia.
-7. **Objeto sem animação**: o objeto 39 (a lista de perícias do fazendeiro o traz) não tem tempo de animação no
-   dado. Sem ele, a troca não volta sozinha. Pendente: o que o jogo faz nesse caso.
+**Pending items (of this round)**
+1. **Alchemist without tool check in gathering** (spec 46 P10): the alchemist's list of ids does not reach the
+   gathering rule, although the data seems to want it checked. We follow what the tables bring. Confirm in the game.
+2. **Woodcutter's reappearance and reward**: the data itself carries a warning to "fix the times". The values come out as
+   they are. Confirm in the game.
+3. **Fisherman** outside the table (see above).
+4. **Divergence with the community** (fixed duration, maximum level 200, woodcutter without tool, resource levels). The
+   table counts. Confirm in the game before changing anything.
+5. **Skill 161** (spec 46 P5): the generator picks the last recorded. Confirm in the game whether Bauxita should exist.
+6. **Object name different from the skill list** (ten cases in the miner's and one in the farmer's): the trade's list
+   names an object, but the skill is in the list of another object. For example, the copper skill is in the list of the
+   object of id 53, which the data calls copper, and the silver skill is in the list of object 24. The generator follows the list
+   of the object (which is what the game does). The generator's warning lists each case. Check in the game which object is which before
+   using the table. In the farmer's, wheat has two objects with that name; the second brings no skill.
+7. **Object without animation**: object 39 (the farmer's skill list brings it) has no animation time in the
+   data. Without it, the swap does not return by itself. Pending: what the game does in that case.
 
-## 10. Volta 3 do imp2: tabelas da coleta no servidor (parcial)
+## 10. Round 3 of imp2: gathering tables in the server (partial)
 
-**O que esta volta faz.** O servidor lê as quatro tabelas da spec 46 §8 (`coleta-pericias.txt`, `ferramentas-oficios.txt`,
-`animacoes-coleta.txt` e `experiencia-oficios.txt`) e responde às consultas que a regra precisa: a perícia de um objeto,
-o tipo de ferramenta de um ofício, os tempos de um gráfico e a XP de um nível de ofício. Os leitores são funções puras de
-texto, com o número da linha no erro, como os outros arquivos do servidor.
+**What this round does.** The server reads the four tables of spec 46 §8 (`coleta-pericias.txt`, `ferramentas-oficios.txt`,
+`animacoes-coleta.txt` and `experiencia-oficios.txt`) and answers the queries the rule needs: the skill of an object,
+the tool type of a trade, the times of a graphic and the XP of a trade level. The readers are pure functions of
+text, with the line number in the error, like the server's other files.
 
-**O que não faz, e por quê.** A ação `GA500` continua caindo no caminho padrão de `session/`. Ligar a coleta de fato
-depende de dois itens desta seção que o servidor ainda não tem (§8, itens 5 e 6):
-- **Estado do objeto por célula.** O mapa do servidor guarda, por célula, só se o objeto é interativo (`grid.rs`); não
-  guarda o gráfico nem o número do objeto. Sem isso, o servidor não sabe qual perícia a célula aceita nem qual animação
-  usar.
-- **Agendador de tempo.** A troca de animação e o reaparecimento precisam de um relógio que mande `GDF` sem o cliente
-  pedir. Há `world.now` para os grupos de monstro, mas nenhum agendador por mapa.
-Com essas duas partes, a ligação em `session/` é pequena; sem elas, qualquer ligação inventaria a regra do tempo.
+**What it does not do, and why.** The action `GA500` still falls into the default path of `session/`. Actually wiring
+gathering depends on two items of this section that the server does not yet have (§8, items 5 and 6):
+- **Object state per cell.** The server's map keeps, per cell, only whether the object is interactive (`grid.rs`);
+  it does not keep the graphic nor the object number. Without that, the server does not know which skill the cell accepts nor which animation
+  to use.
+- **Time scheduler.** The animation swap and the reappearance need a clock that sends `GDF` without the client
+  asking. There is `world.now` for the monster groups, but no scheduler per map.
+With these two parts, the wiring in `session/` is small; without them, any wiring would invent the time rule.
 
-**Regras que a volta fixa** (todas vindas da spec 45 §2 a §3 e §9):
-- Consulta da perícia: a chave é o par (perícia, objeto). Uma perícia sem linha para o objeto não é de coleta.
-- Ferramenta: `type:N` confere o tipo da arma; `none` não confere nada. Sem arma, `type:N` não bate (já é a regra de
+**Rules that the round fixes** (all coming from spec 45 §2 to §3 and §9):
+- Skill query: the key is the pair (skill, object). A skill with no line for the object is not a gathering skill.
+- Tool: `type:N` checks the weapon's type; `none` checks nothing. Without a weapon, `type:N` does not match (it is already the rule of
   `tool_matches`).
-- Animação: a chave é o gráfico. A linha só existe para gráficos de objetos que têm perícia.
-- XP de ofício: nível 1 é a primeira linha. Nível fora da tabela não tem XP (a tabela tem 100 níveis).
+- Animation: the key is the graphic. The line only exists for graphics of objects that have a skill.
+- Trade XP: level 1 is the first line. A level outside the table has no XP (the table has 100 levels).
 
-**Testes desta volta**: os leitores das quatro tabelas, com texto sintético (linha boa, linha com campo ruim, linha
-repetida, faltando campo); as consultas (perícia de um objeto, ferramenta de um ofício, tempo de um gráfico, XP por
-nível); a regra de ferramenta com `none`.
+**Tests of this round**: the readers of the four tables, with synthetic text (good line, line with a bad field, repeated line,
+missing field); the queries (skill of an object, tool of a trade, time of a graphic, XP per
+level); the tool rule with `none`.
 
-**Pendências que continuam**
-- Ligação em `session/` (`GA500`), recusa sem pacote (spec 45 §6), e os pacotes `GA0;501` e `GDF`: dependem dos
-  itens 5 e 6 acima.
-- Pescador (spec 46 §8, P12).
-- As pendências da spec 45 §9 (nomes de objeto, animação ausente, alquimista).
+**Pending items that continue**
+- Wiring in `session/` (`GA500`), refusal with no packet (spec 45 §6), and the packets `GA0;501` and `GDF`: they depend on
+  items 5 and 6 above.
+- Fisherman (spec 46 §8, P12).
+- The pending items of spec 45 §9 (object names, missing animation, alchemist).
 
-## 11. Pesca (volta 1 do pescador): regras puras
+## 11. Fishing (round 1 of the fisherman): pure rules
 
-**Por que é outra regra.** O pescador (ofício 36) não segue a coleta comum das §2 e §3. Cada perícia de pesca tem
-tempo base, sorte, escolha de item e ferramenta próprios. A coleta comum continua igual.
+**Why it is another rule.** The fisherman (trade 36) does not follow the common gathering of §2 and §3. Each fishing skill has its
+own base time, luck, item choice and tool. The common gathering stays the same.
 
-**O que o jogo faz (nossas palavras).**
-- **Tempo base**: 16 segundos, menos 100 ms por nível acima do mínimo da perícia. (A coleta comum usa 12 s.)
-- **Sorte**: no início da ação o jogo sorteia se a pesca dá certo. A chance, em porcentagem:
-  - 100% na perícia do peixe certo (a única que não erra);
-  - 40% quando o ofício está abaixo do nível 30;
-  - 100% em certas horas do relógio do servidor: das 23h às 2h59, das 6h às 8h59 e das 18h às 20h59;
-  - 66,6% no resto.
-- **Tempo com acerto**: o tempo cai pela metade. Sem acerto, o tempo fica cheio e vai de 6 s a 16 s; com acerto, vai de
-  3 s a 8 s.
-- **Falha**: a ação dura o tempo cheio e termina sem item e sem XP.
-- **Acerto, item**: o jogo escolhe ao acaso, com a mesma chance para cada item, entre a lista de itens da perícia.
-- **Acerto, quantidade**: a mesma da coleta comum (§3): de 1 a `2 + diferença / 5`, com o nível do fim da ação.
-- **Acerto, XP**: fixo por perícia.
-- **Ferramenta**: a vara. As perícias de pesca usam a lista de varas do jogo; a perícia do peixe certo aceita só uma vara.
-  Sem vara, a ação não passa (como na §2, passo 4).
-- **Nível**: o ofício precisa estar aprendido e chegar ao mínimo da perícia (§7).
-- **Reaparecimento**: 6 a 10 s, como na §3.
-- **Sorteio**: a sorte é sorteada no início da ação e o item e a quantidade no fim, com as sementes de quem chama.
+**What the game does (our words).**
+- **Base time**: 16 seconds, minus 100 ms per level above the skill's minimum. (Common gathering uses 12 s.)
+- **Luck**: at the start of the action the game draws whether the fishing succeeds. The chance, in percentage:
+  - 100% on the skill of the right fish (the only one that does not miss);
+  - 40% when the trade is below level 30;
+  - 100% at certain hours of the server's clock: from 23h to 2h59, from 6h to 8h59 and from 18h to 20h59;
+  - 66.6% in the rest.
+- **Time with success**: the time is halved. Without success, the time stays full and goes from 6 s to 16 s; with success, it goes from
+  3 s to 8 s.
+- **Failure**: the action lasts the full time and ends with no item and no XP.
+- **Success, item**: the game chooses at random, with the same chance for each item, among the skill's item list.
+- **Success, quantity**: the same as common gathering (§3): from 1 to `2 + difference / 5`, with the level of the end of the action.
+- **Success, XP**: fixed per skill.
+- **Tool**: the rod. The fishing skills use the game's list of rods; the skill of the right fish accepts only one rod.
+  Without a rod, the action does not go through (as in §2, step 4).
+- **Level**: the trade must be learned and reach the skill's minimum (§7).
+- **Reappearance**: 6 to 10 s, as in §3.
+- **Drawing**: the luck is drawn at the start of the action and the item and the quantity at the end, with the seeds of the caller.
 
-**Pesquisa em fontes da comunidade.** O guia de pescador consultado descreve a tabela de peixes por nível (goujon no
-nível 1, truta no 20, enguia no 100, poisskaille no 200), com raros que caem em 0,5% dos recursos protegidos. Diverge do
-dado do jogo em três pontos, e vale o dado do jogo: (a) o guia diz que pescar não pede ferramenta, e o dado pede vara;
-(b) os níveis dos peixes são outros; (c) o guia não descreve a chance de acerto nem as horas, e por isso essas regras
-vêm só do dado do jogo. O guia não descreve o tempo com acerto.
+**Research in community sources.** The fisherman guide consulted describes the fish table by level (goujon at
+level 1, trout at 20, eel at 100, poisskaille at 200), with rare ones that fall in 0.5% of the protected resources. It diverges from the
+game's data at three points, and the game's data counts: (a) the guide says fishing needs no tool, and the data asks for a rod;
+(b) the fish levels are different; (c) the guide does not describe the chance of success nor the hours, and so these rules
+come only from the game's data. The guide does not describe the time with success.
 
-**Pendências desta volta** (não confirmadas no jogo; ficam de fora ou seguem o dado com aviso):
-1. **Hora do servidor**: o dado lê o relógio do computador onde o servidor roda, no fuso desse computador. Não sabemos
-   qual fuso o jogo oficial usava. A regra recebe a hora de quem chama; o fuso fica para a volta do relógio do jogo.
-2. **Chance de 40% e de 66,6%**: o dado traz um aviso de "achar a chance oficial". Os valores saem como estão.
-3. **Peixe raro (0,5% na comunidade)**: o dado declara a constante, mas não a usa. Não portado.
-4. **Distância da vara**: um caminho antigo do jogo confere se o pescador está a até uma certa distância da célula, pelo
-   tipo da vara. A §2 dizia que não há checagem de distância; o caminho que traz as perícias de pesca não confere. Não
-   portado: a distância fica para depois de confirmar qual caminho vale.
-5. **Tabela de peixes por nível**: o dado e o guia não batem (ver acima). Vale o dado.
-6. **Mensagem de falha**: pendente (igual à §2, passo 4).
-7. **Ordem de leitura do dado**: a tabela de pesca usa nomes locais que outros ofícios também usam. O importador
-   (spec 46 §9) só lê a pesca se o arquivo dela vier por último entre os que definem os mesmos nomes; ver spec 46 P16.
-## 12. Volta 4 (g1): estado do objeto por célula, temporizador e `GA500` no servidor
+**Pending items of this round** (not confirmed in the game; they stay out or follow the data with a warning):
+1. **Server hour**: the data reads the clock of the computer where the server runs, in that computer's time zone. We do not know
+   which time zone the official game used. The rule receives the hour from the caller; the time zone waits for the game clock round.
+2. **40% and 66.6% chance**: the data carries a warning to "find the official chance". The values come out as they are.
+3. **Rare fish (0.5% in the community)**: the data declares the constant, but does not use it. Not ported.
+4. **Rod distance**: an old path of the game checks whether the fisherman is within a certain distance of the cell, by the
+   rod's type. §2 said there is no distance check; the path that brings the fishing skills does not check. Not
+   ported: the distance waits until we confirm which path counts.
+5. **Fish table by level**: the data and the guide do not match (see above). The data counts.
+6. **Failure message**: pending (same as §2, step 4).
+7. **Reading order of the data**: the fishing table uses local names that other trades also use. The importer
+   (spec 46 §9) only reads fishing if its file comes last among those that define the same names; see spec 46 P16.
+## 12. Round 4 (g1): object state per cell, timer and `GA500` in the server
 
-Estado em 27/11/2026. Esta volta liga a coleta no servidor: o objeto de cada célula tem um estado, um temporizador
-do mapa troca esse estado sozinho e manda `GDF` a quem está no mapa, e `GA500` roda do início ao fim (item, XP,
-reaparecimento). Regras do jogo, em palavras nossas; onde o jogo não está claro, fica na lista de pendências (§12.8).
+State as of 27/11/2026. This round wires gathering into the server: the object of each cell has a state, a map timer changes this
+state by itself and sends `GDF` to whoever is on the map, and `GA500` runs from start to end (item, XP,
+reappearance). Game rules, in our words; where the game is not clear, it stays in the pending list (§12.8).
 
-### 12.1 Partes
+### 12.1 Parts
 
-- `timers.rs`: fila de eventos por instante, em milissegundos. Recebe o instante de quem chama (relógio do
-  servidor ou relógio falso dos testes). Sai em ordem de instante e, em empate, na ordem de entrada.
-- `objects.rs`: estado de cada célula interativa de cada mapa (a fase, o gráfico, e os tempos da animação do gráfico).
-  Não sabe de pacotes: devolve os eventos que pediu.
-- `gather.rs`: as checagens de `GA500`, a recompensa, a XP por ofício (tabela de `GatherTable`), a fila e a troca de fases
-  com os pacotes. Usa `jobs.rs` só pelas funções de regra (`meets_level`, `gather_time_ms`, `gather_quantity`,
+- `timers.rs`: event queue per instant, in milliseconds. Receives the instant from the caller (the server's clock or the
+  test's fake clock). Comes out in instant order and, on a tie, in entry order.
+- `objects.rs`: state of each interactive cell of each map (the phase, the graphic, and the times of the graphic's animation).
+  It knows nothing of packets: it returns the events that were asked of it.
+- `gather.rs`: the checks of `GA500`, the reward, the XP per trade (`GatherTable` table), the queue and the phase swap
+  with the packets. It uses `jobs.rs` only for the rule functions (`meets_level`, `gather_time_ms`, `gather_quantity`,
   `respawn_ms`, `tool_matches`).
-- `session/`: `GA500` chama `gather.rs`; o mapa, ao ser pedido (`GI`), manda o `GDF` das células fora de pronto.
-- `net.rs`: uma tarefa de 1 em 1 segundo chama o disparo da fila com o relógio do servidor (como faz com os grupos).
-- `main.rs`: a opção `--gather DIR` carrega as quatro tabelas da coleta (fora do repositório, §9). Sem a opção, as
-  tabelas ficam vazias e `GA500` não acha nenhuma perícia: nenhuma coleta acontece.
+- `session/`: `GA500` calls `gather.rs`; the map, when asked (`GI`), sends the `GDF` of the cells not ready.
+- `net.rs`: a task every 1 second calls the queue's trigger with the server's clock (as it does with the groups).
+- `main.rs`: the option `--gather DIR` loads the four gathering tables (outside the repository, §9). Without the option, the
+  tables stay empty and `GA500` finds no skill: no gathering happens.
 
-### 12.2 Máquina de estados do objeto
+### 12.2 Object state machine
 
-Fases, com o número do quadro do `GDF` (`retro-protocol`, `object_state`):
+Phases, with the frame number of `GDF` (`retro-protocol`, `object_state`):
 
-| Fase | Quadro | Quando |
+| Phase | Frame | When |
 |---|---|---|
-| pronto (`READY`) | 1 | estado inicial de toda célula interativa |
-| bloqueado (`LOCKED`) | 2 | o início da coleta foi aceito |
-| em uso (`IN_USE`) | 3 | a coleta terminou e deu a recompensa |
-| não pronto (`NOT_READY`) | 4 | o tempo `in_use` do gráfico passou (sozinho) |
-| reaparecendo (`READYING`) | 5 | o reaparecimento sorteado passou, e a célula ainda está não pronta |
+| ready (`READY`) | 1 | initial state of every interactive cell |
+| locked (`LOCKED`) | 2 | the start of gathering was accepted |
+| in use (`IN_USE`) | 3 | gathering ended and gave the reward |
+| not ready (`NOT_READY`) | 4 | the graphic's `in_use` time passed (by itself) |
+| reappearing (`READYING`) | 5 | the drawn reappearance passed, and the cell is still not ready |
 
-Transições (todas sozinhas, sem pedido do cliente, exceto a primeira):
+Transitions (all by themselves, with no request from the client, except the first):
 
-1. pronto -> bloqueado: `GA500` aceito (§12.4).
-2. bloqueado -> em uso: fim da duração da coleta; a recompensa sai antes da troca (§12.5).
-3. em uso -> não pronto: `in_use_ms` do gráfico depois da recompensa.
-4. não pronto -> reaparecendo: o reaparecimento sorteado (6000 a 10000 ms) contado da recompensa. Só troca se a
-   célula ainda estiver não pronta; se não estiver, nada acontece.
-5. reaparecendo -> pronto: `readying_ms` do gráfico depois da troca para reaparecendo.
+1. ready -> locked: `GA500` accepted (§12.4).
+2. locked -> in use: end of the gathering duration; the reward leaves before the swap (§12.5).
+3. in use -> not ready: the graphic's `in_use_ms` after the reward.
+4. not ready -> reappearing: the drawn reappearance (6000 to 10000 ms) counted from the reward. It only swaps if the
+   cell is still not ready; if it is not, nothing happens.
+5. reappearing -> ready: the graphic's `readying_ms` after the swap to reappearing.
 
-Cada troca manda `GDF` a todos do mapa. O tempo de cada quadro vem da linha de animação do gráfico
-(`animacoes-coleta.txt`, §9). Sem essa linha o gráfico não tem tempo e a célula não coleta (§12.4, item 2).
+Each swap sends `GDF` to everyone on the map. The time of each frame comes from the graphic's animation line
+(`animacoes-coleta.txt`, §9). Without that line the graphic has no time and the cell does not gather (§12.4, item 2).
 
-### 12.3 Temporizador
+### 12.3 Timer
 
-- A fila é uma só no servidor e cada evento leva o mapa e a célula. Assim o tempo fica por mapa sem uma fila por mapa.
-- Eventos: `Frame` (troca de quadro do objeto), `Harvest` (fim da duração, com a recompensa) e `Respawn` (fim do
-  reaparecimento sorteado).
-- O disparo acontece em instantes de 1 segundo no servidor, como o reaparecimento dos grupos: um evento pode atrasar
-  até 1 segundo. O jogo usa relógio de milissegundos; a precisão fica na pendência §12.8.
-- Os testes usam um relógio falso: o instante é passado a cada chamada, então o resultado é o mesmo a cada execução.
+- The queue is one only on the server and each event carries the map and the cell. Thus the time is per map without a queue per map.
+- Events: `Frame` (object frame change), `Harvest` (end of the duration, with the reward) and `Respawn` (end of the
+  wakes the reappearance drawn).
+- The trigger happens at 1-second instants on the server, as the reappearance of the groups does: an event can be delayed
+  by up to 1 second. The game uses a millisecond clock; the precision stays in the pending item §12.8.
+- The tests use a fake clock: the instant is passed on each call, so the result is the same on each run.
 
-### 12.4 `GA500` aceito (ordem dos pacotes)
+### 12.4 `GA500` accepted (packet order)
 
-Quando o cliente manda `GA500<célula>;<perícia>`, o servidor só aceita se tudo abaixo vale. Qualquer falha: nenhum
-pacote (pendência §6, recusa).
+When the client sends `GA500<célula>;<perícia>`, the server only accepts if everything below holds. Any failure: no
+packet (pending item §6, refusal).
 
-1. O personagem tem lugar (mapa e célula) e não está em luta.
-2. A célula tem objeto interativo cujo gráfico tem linha de animação, e o objeto dessa linha tem a perícia na tabela
-   `coleta-pericias.txt` (par perícia, objeto).
-3. O ofício é conhecido (nível maior que zero) e o nível atinge o mínimo da perícia (`meets_level`).
-4. A ferramenta confere com o ofício (`tool_matches`; ofício sem checagem não pede ferramenta).
-5. A célula está pronta. Se não, nenhum pacote (o jogo registra "OBJECT NOT READY" e sai).
+1. The character has a place (map and cell) and is not in a fight.
+2. The cell has an interactive object whose graphic has an animation line, and the object of that line has the skill in the
+   table `coleta-pericias.txt` (pair skill, object).
+3. The trade is known (level greater than zero) and the level reaches the skill's minimum (`meets_level`).
+4. The tool matches the trade (`tool_matches`; a trade with no check does not ask for a tool).
+5. The cell is ready. If not, no packet (the game records "OBJECT NOT READY" and leaves).
 
-Aceito: a duração sai da regra de §3 com o nível do início (`gather_time_ms`). Então, nesta ordem:
+Accepted: the duration comes from the rule of §3 with the level at the start (`gather_time_ms`). Then, in this order:
 
-1. A célula vai para bloqueado e o servidor manda `GDF|<célula>;2` a todos do mapa, o ator incluso.
-2. O servidor manda `GA0;501;<ator>;<célula>,<duração>` a todos do mapa, o ator incluso.
-3. Agenda o `Harvest` para depois da duração.
+1. The cell goes to locked and the server sends `GDF|<célula>;2` to everyone on the map, the actor included.
+2. The server sends `GA0;501;<ator>;<célula>,<duração>` to everyone on the map, the actor included.
+3. Schedules the `Harvest` for after the duration.
 
-O `GKK` que o cliente manda depois do `GA501` não tem efeito nesta volta (o jogo também não faz nada nele, §6).
+The `GKK` that the client sends after `GA501` has no effect in this round (the game does nothing with it either, §6).
 
-### 12.5 Fim da duração (recompensa, nesta ordem)
+### 12.5 End of the duration (reward, in this order)
 
-1. A quantidade sai da regra de §3 com o nível do fim da ação (`gather_quantity`), e o item vai para a bolsa do
-   personagem (`Inventories::add`). `IQ<ator>|<quantidade>` vai a todos do mapa.
-2. Se a perícia dá XP, ela soma ao ofício. `JX` vai ao personagem sempre que a XP é maior que zero; se o nível subiu,
-   `JN<ofício>|<nível>` também.
-3. A célula vai para em uso: `GDF|<célula>;3` a todos do mapa.
-4. Agenda `Frame` para não pronto, depois de `in_use_ms`; e agenda `Respawn`, depois de `respawn_ms` sorteado.
+1. The quantity comes from the rule of §3 with the level at the end of the action (`gather_quantity`), and the item goes to the
+   character's bag (`Inventories::add`). `IQ<ator>|<quantidade>` goes to everyone on the map.
+2. If the skill gives XP, it adds to the trade. `JX` goes to the character whenever the XP is greater than zero; if the level rose,
+   `JN<ofício>|<nível>` too.
+3. The cell goes to in use: `GDF|<célula>;3` to everyone on the map.
+4. Schedules `Frame` for not ready, after `in_use_ms`; and schedules `Respawn`, after the drawn `respawn_ms`.
 
-Sobre a XP do ofício: o nível sobe enquanto a XP for maior ou igual ao limiar do nível seguinte da tabela
-`experiencia-oficios.txt` (§9), e para no fim da tabela. O limiar do nível atual é a base da barra em `JX`; no último
-nível o teto é o próprio limiar.
+About the trade's XP: the level rises while the XP is greater than or equal to the threshold of the next level in the table
+`experiencia-oficios.txt` (§9), and it stops at the end of the table. The threshold of the current level is the base of the bar in `JX`; at the last
+level the ceiling is the threshold itself.
 
-### 12.6 Reaparecimento
+### 12.6 Reappearance
 
-- `Respawn` disparado: se a célula não estiver em não pronto, nada. Se estiver, vai para reaparecendo (`GDF|<célula>;5`)
-  e agenda o `Frame` para pronto depois de `readying_ms`.
-- `Frame` para pronto: `GDF|<célula>;1` a todos do mapa.
+- `Respawn` fired: if the cell is not in not ready, nothing. If it is, it goes to reappearing (`GDF|<célula>;5`)
+  and schedules the `Frame` for ready after `readying_ms`.
+- `Frame` for ready: `GDF|<célula>;1` to everyone on the map.
 
-### 12.7 Mapa que o personagem entra
+### 12.7 Map the character enters
 
-Quando o personagem recebe o conteúdo do mapa, o servidor manda `GDF` com as células que não estão prontas (como o
-jogo faz para quem entra num mapa com objetos fora do estado inicial). As células prontas não entram no pacote.
+When the character receives the map's content, the server sends `GDF` with the cells that are not ready (as the
+game does for whoever enters a map with objects outside the initial state). The ready cells do not enter the packet.
 
-### 12.8 Pendências desta volta
+### 12.8 Pending items of this round
 
-- **Interrupção e saída do mapa**: `GKE` e a troca de mapa no meio da coleta não são tratados. A recompensa sai mesmo
-  assim, e o pacote só chega a quem estiver no mapa.
-- **Inventário cheio**: o jogo não dá a recompensa quando não há peso livre (dado de comunidade, não confirmado no
-  jogo oficial). Não tratado aqui; hoje a recompensa entra sem checagem.
-- **Pacote do item novo**: o servidor só põe o item na bolsa. O pacote que o cliente usa para mostrar o objeto novo
-  (`OAKO` ou outro, §6) não é mandado.
-- **Subida de nível**: `JS`, `STATS`, `Ow` e `JO` (§2, passo 10) não são mandados; o servidor não tem as habilidades
-  do ofício nem o estado de estatísticas de ofício.
-- **Bandeira interativa**: o `GDF` sai como `célula;quadro`, sem a bandeira do quadro. A tabela de animações não traz
-  a bandeira de cada quadro. Confirmar no jogo se o cliente precisa dela.
-- **Aprender o ofício**: feito pelo diálogo (§16). Os testes de coleta ainda põem o ofício direto na tabela de ofícios.
-- **Estado fora da memória**: o estado das células e a fila vivem na memória. Reiniciar o servidor volta todas as
-  células a pronto. O jogo não se pronunciou sobre isso.
-- **Precisão do disparo**: 1 segundo (§12.3).
-- **Comunidade**: fontes de comunidade dizem que a coleta leva 3 segundos e que a ferramenta não é exigida no
-  lenhador, e não falam de esgotamento ou reaparecimento. Seguimos a tabela, como em §9. A divergência continua
-  pendente de confirmação no jogo oficial.
-- **Gráfico sem linha de animação** (§9, item 7): recusado, sem pacote, como o jogo faz (sem animação não há estado
-  para trocar).
+- **Interruption and leaving the map**: `GKE` and the map change in the middle of gathering are not handled. The reward still comes out
+  like that, and the packet only reaches whoever is on the map.
+- **Full bag**: the game does not give the reward when there is no free weight (community data, not confirmed in the
+  official game). Not handled here; today the reward enters without a check.
+- **Packet of the new item**: the server only puts the item in the bag. The packet the client uses to show the new object
+  (`OAKO` or another, §6) is not sent.
+- **Level-up**: `JS`, `STATS`, `Ow` and `JO` (§2, step 10) are not sent; the server does not have the trade's abilities
+  nor the trade stats state.
+- **Interactive flag**: the `GDF` comes out as `célula;quadro`, without the frame's flag. The animation table does not bring
+  the flag of each frame. Confirm in the game whether the client needs it.
+- **Learning the trade**: done through the dialogue (§16). The gathering tests still put the trade directly in the trades table.
+- **State outside memory**: the state of the cells and the queue live in memory. Restarting the server returns all the
+  cells to ready. The game has not said anything about this.
+- **Precision of the trigger**: 1 second (§12.3).
+- **Community**: community sources say gathering takes 3 seconds and that the tool is not required for the
+  woodcutter, and do not talk about exhaustion or reappearance. We follow the table, as in §9. The divergence remains
+  pending confirmation in the official game.
+- **Graphic with no animation line** (§9, item 7): refused, with no packet, as the game does (without animation there is no state
+  to change).
 
-## 13. Volta 5 (g2): pacotes da recompensa, subida de ofício e interrupção
+## 13. Round 5 (g2): reward packets, trade level-up and interruption
 
-Estado em 27/11/2026. Regras do jogo de referência (ordem dos pacotes e checagens), em palavras nossas. Esta seção
-corrige dois pontos de §12: (a) o `IQ` vai só ao personagem que colheu, não a todo o mapa (§13.1); (b) o jogo não
-recusa a recompensa por falta de peso ou de bolsa (§13.5). A aprendizagem do ofício (§13.6) continua fora.
+State as of 27/11/2026. Rules of the reference game (packet order and checks), in our words. This section
+corrects two points of §12: (a) the `IQ` goes only to the character who gathered, not to the whole map (§13.1); (b) the game
+does not refuse the reward for lack of weight or bag (§13.5). Learning the trade (§13.6) stays out.
 
-### 13.1 Recompensa: pacotes do item (ordem do jogo)
+### 13.1 Reward: item packets (game order)
 
-Quando a colheita termina (§12.5, item 1), o jogo põe o item na bolsa e manda, só ao personagem e nesta ordem:
+When gathering ends (§12.5, item 1), the game puts the item in the bag and sends, only to the character and in this order:
 
-1. Se já há uma pilha do mesmo modelo, sem efeitos e fora dos equipamentos, a pilha cresce e vai `OQ<id>|<total>`.
-   Se não há, o objeto novo vai `OAKO<objeto>`.
-2. Só na pilha: `Ow<peso>|<máximo>` (o jogo não manda `Ow` quando o objeto é novo; seguimos assim, §13.7).
-3. `Im021;<quantidade>~<modelo>` (aviso de item recebido).
-4. `IQ<personagem>|<quantidade>` (o número que sobe sobre o personagem).
-5. Depois, a XP do ofício (§13.2).
+1. If there is already a stack of the same model, with no effects and outside the equipment, the stack grows and goes `OQ<id>|<total>`.
+   If there is none, the new object goes `OAKO<objeto>`.
+2. Only on the stack: `Ow<peso>|<máximo>` (the game does not send `Ow` when the object is new; we follow this, §13.7).
+3. `Im021;<quantidade>~<modelo>` (received item notice).
+4. `IQ<personagem>|<quantidade>` (the number that rises over the character).
+5. Then, the trade's XP (§13.2).
 
-Os pacotes vão à conexão do personagem, mesmo que ele tenha trocado de mapa (§13.3). Sem conexão aberta, nada sai e a
-bolsa é atualizada do mesmo jeito.
+The packets go to the character's connection, even if it has changed map (§13.3). Without an open connection, nothing goes out and the
+bag is updated the same way.
 
-### 13.2 Subida de nível e XP (ordem do jogo)
+### 13.2 Level-up and XP (game order)
 
-- Quando a XP soma e o nível sobe, o jogo manda, nesta ordem: `JS` (habilidades do ofício), `JN<ofício>|<nível>`,
-  `STATS` (ficha), `Ow` (peso e pods), `JO` (opções do ofício). `JS` e `JO` ficam pendentes (§13.7).
-- Depois, sempre que a colheita dá XP, `JX<ofício>;<nível>;<piso>;<XP>;<teto>` vai ao personagem, mesmo sem subida.
-- Nível 100 é o teto: um ofício que já está no nível 100 não soma XP (o jogo sai antes de somar). `JX` ainda sai,
-  com os mesmos números.
+- When the XP adds up and the level rises, the game sends, in this order: `JS` (trade abilities), `JN<ofício>|<nível>`,
+  `STATS` (sheet), `Ow` (weight and pods), `JO` (trade options). `JS` and `JO` stay pending (§13.7).
+- Then, whenever gathering gives XP, `JX<ofício>;<nível>;<piso>;<XP>;<teto>` goes to the character, even without a level-up.
+- Level 100 is the ceiling: a trade that is already at level 100 does not add XP (the game leaves before adding). `JX` still goes out,
+  with the same numbers.
 
-### 13.3 Interrupção e troca de mapa
+### 13.3 Interruption and map change
 
-- `GKE` (o cliente cancela) durante a colheita não tem efeito: o jogo tira só a ação pendente da lista; o temporizador
-  segue. A recompensa, a XP e os quadros do objeto saem como se nada tivesse acontecido.
-- Troca de mapa durante a colheita: a colheita segue. Os pacotes do personagem (§13.1, §13.2) vão à conexão dele, no
-  mapa novo. O `GDF` do objeto vai só aos que estão no mapa onde o objeto está.
-- Desconexão: a colheita segue e a recompensa entra na bolsa (sem pacote, pois não há conexão).
+- `GKE` (the client cancels) during gathering has no effect: the game only removes the pending action from the list; the timer
+  goes on. The reward, the XP and the object's frames come out as if nothing had happened.
+- Map change during gathering: gathering goes on. The character's packets (§13.1, §13.2) go to its connection, on the
+  new map. The object's `GDF` goes only to those who are on the map where the object is.
+- Disconnection: gathering goes on and the reward enters the bag (with no packet, since there is no connection).
 
-### 13.4 Duas colheitas ao mesmo tempo (pendente)
+### 13.4 Two gatherings at the same time (pending)
 
-No jogo de referência a segunda colheita começa mesmo com a primeira em curso (a ação de troca só é marcada se o
-personagem não tem outra). Ao fim da primeira, a limpeza da ação falha. Não portamos esse comportamento: não se sabe
-se o jogo oficial deixa a segunda começar (§13.7).
+In the reference game the second gathering starts even with the first one in progress (the swap action is only marked if the
+character has no other). At the end of the first, the cleanup of the action fails. We do not port this behavior: it is not known
+whether the official game lets the second one start (§13.7).
 
-### 13.5 Bolsa cheia e peso
+### 13.5 Full bag and weight
 
-O jogo de referência não tem checagem de peso nem de bolsa na recompensa: o item entra sempre. Nossa regra segue isso.
-Uma fonte da comunidade diz o contrário (a colheita se perde quando não há pods livres, com aviso no chat). A
-referência manda e a divergência fica em §13.7.
+The reference game has no weight or bag check on the reward: the item always enters. Our rule follows this.
+A community source says the opposite (gathering is lost when there are no free pods, with a warning in the chat). The
+reference counts, and the divergence stays in §13.7.
 
-### 13.6 Aprender o ofício
+### 13.6 Learning the trade
 
-Não portado. O jogo aprende o ofício num diálogo com um NPC (uma ação do diálogo), com limites: no máximo 6
-ofícios, o ofício novo pede que todos os ofícios atuais estejam em 30 ou mais, e o ofício de magia pede que o
-ofício base esteja em 65 ou mais. Os pacotes seriam `Im02;<ofício>`, `JS`, `JX`, `JO` e `OT` (se a arma é a
-ferramenta). O sistema de diálogo (`dialogs.rs`) só tem `Ask` e `Close`: não carrega "aprender" nem as checagens. Sem
-mudar o diálogo, esta volta não aprende ofício. O motivo exato: o tipo `Action` do diálogo só tem perguntar e fechar; falta uma variante que aprenda o ofício.
+Not ported. The game learns the trade in a dialogue with an NPC (a dialogue action), with limits: at most 6
+trades, the new trade requires that all current trades are at 30 or more, and the magic trade requires that the
+base trade is at 65 or more. The packets would be `Im02;<ofício>`, `JS`, `JX`, `JO` and `OT` (if the weapon is the
+tool). The dialogue system (`dialogs.rs`) only has `Ask` and `Close`: it does not load "learn" nor the checks. Without
+changing the dialogue, this round does not learn a trade. The exact reason: the dialogue's `Action` type only has ask and close; a variant that learns the trade is missing.
 
-### 13.7 Pendências desta volta
+### 13.7 Pending items of this round
 
-- **Habilidades por nível (`JS`, `JO`)**: o jogo monta a lista de habilidades do ofício por nível numa tabela própria,
-  com quantidade mínima e máxima e tempo. Nossa tabela de coleta (§9) só tem o nível mínimo de cada perícia. Não
-  inventamos os números. Além disso, a tabela do jogo e os registros dos scripts concordam nos níveis mínimos da pesca,
-  mas não na duração (a tabela dá 12000 ms menos 100 por nível do personagem; os scripts dão 16000 ms menos 100 por
-  nível acima do mínimo) nem na quantidade (a tabela dá 0 a 1; os scripts dão 1 a 2 mais a diferença sobre 5). Seguimos
-  os scripts (§12.4).
-- **`Ow` no objeto novo**: o jogo não manda `Ow` quando a recompensa é um objeto novo, só na pilha. Seguimos; confirmar
-  no jogo oficial, porque o peso muda nos dois casos.
-- **Peso e bolsa cheia**: a referência não recusa (§13.5). Uma fonte da comunidade (guia do Dofus, sobre versão mais
-  nova) diz que a colheita se perde com o inventário cheio e manda um aviso. Divergência: a referência manda; fica
-  pendente de confirmação no jogo oficial.
-- **Duas colheitas ao mesmo tempo** (§13.4).
-- **Movimento durante a colheita**: a referência não bloqueia a caminhada no servidor durante a colheita. Não
-  confirmado se o cliente oficial bloqueia; nosso servidor também não bloqueia.
-- **Nível máximo de ofício**: a referência usa 100. A comunidade cita 200 (versão mais nova). Seguimos 100.
-- **Duração da colheita**: a comunidade cita 3 segundos; a tabela de §9 e a referência seguem outra conta (§12.8).
-- **Aprender o ofício**: §13.6.
+- **Abilities per level (`JS`, `JO`)**: the game builds the trade's list of abilities per level in its own table,
+  with minimum and maximum quantity and time. Our gathering table (§9) only has the minimum level of each skill. We do not
+  invent the numbers. Also, the game's table and the script records agree on the minimum levels of fishing,
+  but not on the duration (the table gives 12000 ms minus 100 per character level; the scripts give 16000 ms minus 100 per
+  level above the minimum) nor on the quantity (the table gives 0 to 1; the scripts give 1 to 2 plus the difference over 5). We follow
+  the scripts (§12.4).
+- **`Ow` on the new object**: the game does not send `Ow` when the reward is a new object, only on the stack. We follow it; confirm
+  in the official game, because the weight changes in both cases.
+- **Weight and full bag**: the reference does not refuse (§13.5). A community source (Dofus guide, about a newer version)
+  says gathering is lost with the inventory full and sends a warning. Divergence: the reference counts; it stays
+  pending confirmation in the official game.
+- **Two gatherings at the same time** (§13.4).
+- **Movement during gathering**: the reference does not block walking on the server during gathering. Not
+  confirmed whether the official client blocks; our server does not block either.
+- **Maximum trade level**: the reference uses 100. The community cites 200 (newer version). We follow 100.
+- **Gathering duration**: the community cites 3 seconds; the table of §9 and the reference follow another count (§12.8).
+- **Learning the trade**: §13.6.
 
-## 14. Volta fish2: pesca pelo `GA500` (mesmo caminho da coleta)
+## 14. Fish2 round: fishing through `GA500` (same path as gathering)
 
-**Por que.** A pesca usa a mesma ação de objeto da coleta (`GA500`, §12.4). Antes só a coleta comum passava por ele.
-As regras puras da pesca (§11) já existem em `jobs.rs`; esta volta as liga ao caminho da coleta.
+**Why.** Fishing uses the same object action as gathering (`GA500`, §12.4). Before, only common gathering went through it.
+The pure fishing rules (§11) already exist in `jobs.rs`; this round connects them to the gathering path.
 
-**Ordem de um `GA500` de pesca.** A mesma da coleta (§12.4), com estas diferenças:
-1. A perícia é de pesca (`fish` ou `fish-sure`, da tabela de perícias). O ofício precisa estar aprendido (nível acima
-   de 0) e chegar ao mínimo da perícia (§7).
-2. A vara: a arma na mão precisa estar na lista de varas da própria perícia. A perícia do peixe certo aceita só a vara
-   dela (o dado traz uma vara só). A lista de varas vem da tabela; sem lista própria, vale a ferramenta do ofício.
-3. Objeto pronto: como na coleta. Se não estiver pronto, nada é enviado.
-4. Sorteio de sucesso, no início da ação. A chance vem do nível do ofício e da hora (§11). A semente é a do instante de
-   início, do personagem e de um sal próprio da pesca.
-5. Duração: a cheia da pesca (16 s menos 100 ms por nível acima do mínimo) se falhar; a metade se acertar.
-6. O objeto vai a bloqueado e o pacote da ação sai com a célula e a duração, como em §12.4.
+**Order of a fishing `GA500`.** The same as gathering (§12.4), with these differences:
+1. The skill is a fishing one (`fish` or `fish-sure`, from the skills table). The trade must be learned (level above
+   0) and reach the skill's minimum (§7).
+2. The rod: the weapon in hand must be in the list of rods of the skill itself. The skill of the right fish accepts only its
+   rod (the data brings only one rod). The rod list comes from the table; without its own list, the trade's tool counts.
+3. Object ready: as in gathering. If it is not ready, nothing is sent.
+4. Success draw, at the start of the action. The chance comes from the trade's level and the hour (§11). The seed is that of the
+   instant of the start, of the character and of a fishing-specific salt.
+5. Duration: the full fishing time (16 s minus 100 ms per level above the minimum) if it fails; half if it succeeds.
+6. The object goes to locked and the action packet goes out with the cell and the duration, as in §12.4.
 
-**Fim da ação.**
-- Acerto: um item sorteado com a mesma chance entre a lista de itens da perícia; quantidade pela regra da coleta
-  (1 a `2 + diferença / 5`, com o nível do fim); XP fixo da perícia. Os pacotes são os de §13.1 e §13.2.
-- Falha: nada vai à bolsa, nada de XP. O objeto passa pelas mesmas duas mudanças de §12.5 (em uso, depois não pronto) e
-  reaparece no tempo da perícia (§12.6).
+**End of the action.**
+- Success: an item drawn with the same chance among the skill's item list; quantity by the gathering rule
+  (1 to `2 + difference / 5`, with the level at the end); fixed XP of the skill. The packets are those of §13.1 and §13.2.
+- Failure: nothing goes to the bag, no XP. The object goes through the same two changes of §12.5 (in use, then not ready) and
+  reappears at the skill's time (§12.6).
 
-**Hora.** A chance de pesca depende da hora do relógio do servidor. Esta volta usa a hora em UTC, obtida do relógio
-em milissegundos do servidor (§14, pendência 1).
+**Hour.** The fishing chance depends on the server's clock hour. This round uses the hour in UTC, obtained from the server's
+millisecond clock (§14, item 1).
 
-**Mensagem de falha.** A referência não envia mensagem quando a pesca falha, nem quando o objeto não está pronto ou a
-ferramenta está errada (os avisos ali são comentários de "a fazer"). Um guia da comunidade sobre a pesca também não
-descreve mensagem de falha. Por isso a falha não manda nada além da ação. Confirmar no jogo oficial.
+**Failure message.** The reference does not send a message when fishing fails, nor when the object is not ready or the
+tool is wrong (the warnings there are "to do" comments). A community guide on fishing also does not
+describe a failure message. So the failure sends nothing beyond the action. Confirm in the official game.
 
-**Pendências desta volta**
-1. **Fuso da hora**: a referência lê a hora do computador onde o servidor roda (fuso local). Esta volta usa UTC. Falta
-   confirmar qual fuso o jogo oficial usava.
-2. **Peixe raro (10%)**: a referência declara a constante, mas não a usa (anotada como "a fazer"). Não portado.
-3. **Chances de 40% e de 66,6%**: a referência marca como "a achar a chance oficial". Os valores ficam como estão (§11).
-4. **Distância da vara**: continua pendente (§11, pendência 4).
-5. **Mensagem de falha**: a referência não manda; confirmar no jogo oficial (acima).
-6. **Duração**: a referência tem duas contas. A tabela de habilidades (§15) dá 12 s menos 100 ms por nível do personagem;
-   a regra de execução da pesca dá 16 s menos 100 ms por nível acima do mínimo. Seguimos a de execução (§13.7).
+**Pending items of this round**
+1. **Time zone of the hour**: the reference reads the hour of the computer where the server runs (local time zone). This round uses UTC. It is
+   still necessary to confirm which time zone the official game used.
+2. **Rare fish (10%)**: the reference declares the constant, but does not use it (noted as "to do"). Not ported.
+3. **Chances of 40% and 66.6%**: the reference marks them as "to find the official chance". The values stay as they are (§11).
+4. **Rod distance**: still pending (§11, item 4).
+5. **Failure message**: the reference does not send one; confirm in the official game (above).
+6. **Duration**: the reference has two counts. The skills table (§15) gives 12 s minus 100 ms per character level;
+   the fishing execution rule gives 16 s minus 100 ms per level above the minimum. We follow the execution one (§13.7).
 
-## 15. Volta fish2: pacotes das habilidades de ofício (`JS`) e das opções (`JO`)
+## 15. Fish2 round: trade skill packets (`JS`) and options (`JO`)
 
-**O que o jogo manda.** Três pacotes do ofício:
-- `JS`: as habilidades de cada ofício, com o nível atual. Cada entrada tem a habilidade, a quantidade mínima e máxima
-  (ou o número de vagas e 0, na criação), o tempo (ou a chance de acerto, na criação). No formato do jogo: `JS` seguido
-  de `|ofício;habilidade~a~b~0~d,...`.
-- `JX`: nível e XP de cada ofício (§13.2).
-- `JO`: opções e vagas públicas de um ofício, na posição (vaga) dele: `JO<vaga>|<opções>|<vagas>`.
+**What the game sends.** Three packets of the trade:
+- `JS`: the abilities of each trade, with the current level. Each entry has the ability, the minimum and maximum quantity
+  (or the number of slots and 0, at creation), the time (or the chance of success, at creation). In the game's format: `JS` followed
+  by `|ofício;habilidade~a~b~0~d,...`.
+- `JX`: level and XP of each trade (§13.2).
+- `JO`: options and public slots of a trade, at its position (slot): `JO<vaga>|<opções>|<vagas>`.
 
-**Quando o jogo manda, pela referência.**
-- Ao entrar no jogo: `JS` com todos os ofícios que o personagem tem, depois `JX` e `JO` de cada um.
-- Ao subir de nível: `JS` só do ofício que subiu, depois `JN` (o aviso de nível), depois `STATS` e `Ow`, depois `JO` do
-  ofício. A ordem do XP (§13.2) continua com o `JX` no fim.
+**When the game sends, per the reference.**
+- On entering the game: `JS` with all the trades the character has, then `JX` and `JO` of each one.
+- On leveling up: `JS` only of the trade that rose, then `JN` (the level notice), then `STATS` and `Ow`, then `JO` of the
+  trade. The XP order (§13.2) keeps `JX` at the end.
 
-**Lista de habilidades por nível (a conta do jogo).** Para cada ofício, a lista que o jogo monta depende do nível:
-- Colheita (lenhador, mineiro, alquimista, camponês): cada habilidade aparece a partir de um nível. A quantidade
-  mínima é 1, ou 6 no nível 100 (o jogo soma 5 ao mínimo no topo). A quantidade máxima é uma constante da habilidade
-  mais `nível / 5`. O tempo é 12 000 ms menos 100 por nível (no nível do personagem, não acima do mínimo).
-- Pesca: as habilidades aparecem em níveis fixos (ver §11). A quantidade é 0 a 1, e o peixe certo 1 a 1. O tempo é o mesmo
-  da colheita.
-- Criação (as perícias de "criar" do ofício, como a de esvaziar o peixe no pescador): vagas = 2 até o nível 9; depois
-  `nível / 20 + 3`; no nível 100, 9. A chance é 50 até o nível 9; depois `54 + (nível / 10 - 1) * 5`; no nível 100, 99.
-- Camponês tem uma perícia de "egrenar" com 1 vaga e chance de 100, sempre.
+**List of abilities per level (the game's count).** For each trade, the list the game builds depends on the level:
+- Gathering (woodcutter, miner, alchemist, farmer): each ability appears from a level on. The minimum quantity
+  is 1, or 6 at level 100 (the game adds 5 to the minimum at the top). The maximum quantity is a constant of the ability
+  plus `level / 5`. The time is 12 000 ms minus 100 per level (at the character's level, not above the minimum).
+- Fishing: the abilities appear at fixed levels (see §11). The quantity is 0 to 1, and the right fish 1 to 1. The time is the same
+  as gathering.
+- Crafting (the trade's "create" skills, like emptying the fish for the fisherman): slots = 2 up to level 9; then
+  `level / 20 + 3`; at level 100, 9. The chance is 50 up to level 9; then `54 + (level / 10 - 1) * 5`; at level 100, 99.
+- Farmer has a "thresh" skill with 1 slot and a chance of 100, always.
 
-**Ofícios cobertos.** Esta volta porta a lista de cinco ofícios: lenhador (2), mineiro (24), alquimista (26),
-camponês (28) e pescador (36); o sapateiro (15), que o NPC de Astrub ensina, entra com as duas perícias de criação, botas (13) e cinto (14). Ofício fora dessa lista não entra no `JS`, mas entra no `JX` e no `JO` (ver pendências).
+**Trades covered.** This round ports the list of five trades: woodcutter (2), miner (24), alchemist (26),
+farmer (28) and fisherman (36); the cobbler (15), whom the Astrub NPC teaches, comes in with the two creation skills, boots (13) and belt (14). A trade outside this list does not enter the `JS`, but does enter the `JX` and the `JO` (see pending items).
 
-**Vaga do ofício (`JO`).** A referência põe cada ofício numa vaga. Para ofícios comuns a vaga é a menor livre entre
-0, 1 e 2. Para ofícios de magia (identificadores 43 a 50 e 62 a 64) é a menor livre entre 3, 4 e 5. A vaga é dada
-quando o ofício é aprendido e não muda depois.
+**Trade slot (`JO`).** The reference puts each trade in a slot. For common trades the slot is the lowest free one among
+0, 1 and 2. For magic trades (identifiers 43 to 50 and 62 to 64) it is the lowest free one among 3, 4 and 5. The slot is given
+when the trade is learned and does not change afterwards.
 
-**Opções.** Esta volta manda `JO` com opções 0 e vagas públicas 0 (o padrão da referência). O jogo guarda essas opções
-por ofício e o cliente pode mudá-las (a referência responde a uma mudança de opção com `JO`). Não portado: sem
-persistência de opções.
+**Options.** This round sends `JO` with options 0 and public slots 0 (the reference default). The game keeps these options
+per trade and the client can change them (the reference answers an option change with `JO`). Not ported: no
+persistence of options.
 
-**Pendências desta volta**
-1. **Ofícios fora da lista**: o `JS` não traz os ofícios que ainda não têm lista portada (fabricação de ofícios de
-   armas, de ferramentas e outros). Eles aparecem no `JX` e no `JO`. Porta-se a lista deles em outra volta.
-2. **Nível que a lista mostra e o nível que a tabela de coleta exige**: a lista da referência começa algumas perícias
-   em outro nível do que a tabela do dado de scripts (§9). Exemplo: a perícia 55 do mineiro começa no nível 50 na
-   lista e no 40 na tabela. A execução segue a tabela (§12.4); o `JS` segue a lista. Divergência entre dados do jogo;
-   confirmar no jogo oficial.
-3. **Quantidade da colheita**: a lista dá mínimo 1 (6 no nível 100) e máximo pela constante mais `nível / 5`; a execução
-   (§12, §13.1) dá 1 a `2 + diferença / 5`. Seguimos a lista no `JS` e a execução na colheita. Confirmar.
-4. **Opções e vagas públicas**: sem persistência (acima).
-5. **`JX` no login**: a referência manda; esta volta também manda, no mesmo lugar do `JS`.
+**Pending items of this round**
+1. **Trades outside the list**: the `JS` does not bring the trades that do not yet have a ported list (crafting of weapon trades,
+   tools and others). They appear in the `JX` and the `JO`. Their list will be ported in another round.
+2. **Level that the list shows and level that the gathering table requires**: the reference list starts some skills
+   at a different level from the script data table (§9). Example: skill 55 of the miner starts at level 50 in the
+   list and at 40 in the table. The execution follows the table (§12.4); the `JS` follows the list. A divergence between the game's data;
+   confirm in the official game.
+3. **Gathering quantity**: the list gives a minimum of 1 (6 at level 100) and a maximum by the constant plus `level / 5`; the execution
+   (§12, §13.1) gives 1 to `2 + difference / 5`. We follow the list in the `JS` and the execution in gathering. Confirm.
+4. **Options and public slots**: no persistence (above).
+5. **`JX` at login**: the reference sends it; this round also sends it, in the same place as the `JS`.
 
-## 16. Aprender o ofício pelo diálogo (volta dlg)
+## 16. Learning the trade through the dialogue (dlg round)
 
-Fecha a pendência §13.6. O ofício é aprendido por uma resposta de diálogo com ação `J` (tabela em `46-formato-de-dados.md`
-§6.16). Regras do jogo, em palavras nossas:
+Closes the pending item §13.6. The trade is learned by a dialogue answer with action `J` (table in `46-formato-de-dados.md`
+§6.16). Game rules, in our words:
 
-### 16.1 Quais ofícios
+### 16.1 Which trades
 
-- Ofícios básicos: 2, 11, 13, 14, 15, 16, 17, 18, 19, 20, 24, 25, 26, 27, 28, 31, 36, 41, 56, 58, 60, 65.
-- Ofícios de magia (especialização), com o ofício base de cada um: 43 (17), 44 (11), 45 (14), 46 (20), 47 (31), 48 (13),
+- Basic trades: 2, 11, 13, 14, 15, 16, 17, 18, 19, 20, 24, 25, 26, 27, 28, 31, 36, 41, 56, 58, 60, 65.
+- Magic trades (specialization), with the base trade of each: 43 (17), 44 (11), 45 (14), 46 (20), 47 (31), 48 (13),
   49 (19), 50 (18), 62 (15), 63 (16), 64 (27).
-- Um ofício fora dessas listas não é aprendido pelo diálogo; nada é mandado. O servidor não lê a tabela de ofícios do
-  jogo, então a lista é a do próprio jogo.
+- A trade outside these lists is not learned through the dialogue; nothing is sent. The server does not read the game's trade
+  table, so the list is the game's own.
 
-### 16.2 Checagens, na ordem
+### 16.2 Checks, in order
 
-1. **Já conhece** o ofício: `Im111`, o diálogo fecha.
-2. **Teto de ofícios básicos**: com três ofícios básicos, `Im19`, fecha. A checagem vale para qualquer ofício, inclusive o de
-   magia (é o que o jogo faz).
-3. **Nível**: todos os ofícios que o personagem tem, básicos e de magia, precisam estar em 30 ou mais. Abaixo disso:
-   se a resposta tem pergunta de falha, ela é mostrada; se não tem, `Im18;30` e o diálogo fecha.
-4. **Ofício de magia**: com três ofícios de magia, `Im19`, fecha. O ofício base precisa estar aprendido e em 65 ou mais;
-   senão `Im111`, fecha.
-5. **Aprende**: entra no nível 1 com 0 de experiência. A posição no personagem é a do jogo: básicos nas posições 0 a 2,
-   magia nas posições 3 a 5 (o teto de seis).
+1. **Already knows** the trade: `Im111`, the dialogue closes.
+2. **Basic trade ceiling**: with three basic trades, `Im19`, closes. The check holds for any trade, including the magic one (this is
+   what the game does).
+3. **Level**: all the trades the character has, basic and magic, must be at 30 or more. Below that:
+   if the answer has a failure question, it is shown; if it does not, `Im18;30` and the dialogue closes.
+4. **Magic trade**: with three magic trades, `Im19`, closes. The base trade must be learned and at 65 or more;
+   otherwise `Im111`, closes.
+5. **Learns**: enters at level 1 with 0 experience. The position in the character is the game's: basic ones in positions 0 to 2,
+   magic in positions 3 to 5 (the ceiling of six).
 
-O teto é seis no total: três básicos e três de magia. Um guia da comunidade sobre o Dofus Retro 1.29 descreve o mesmo
-teto; o nível 30 e o 65 não aparecem nele.
+The ceiling is six in total: three basic and three magic. A community guide on Dofus Retro 1.29 describes the same
+ceiling; level 30 and 65 do not appear in it.
 
-### 16.3 Pacotes de um ofício aprendido
+### 16.3 Packets of a learned trade
 
-Na ordem: `Im02;<ofício>`, `JS` (habilidades do ofício no nível 1, pela lista de §15), `JX<ofício>;1;<piso>;0;<teto>` (o
-progresso, pela tabela de experiência), `JO` (a posição do ofício, sem opções), e `OT<ofício>` só se a arma na mão é a
-ferramenta do ofício. Depois a pergunta de sucesso, se houver; senão o diálogo fecha.
+In order: `Im02;<ofício>`, `JS` (the trade's abilities at level 1, by the list of §15), `JX<ofício>;1;<piso>;0;<teto>` (the
+progress, by the experience table), `JO` (the trade's position, without options), and `OT<ofício>` only if the weapon in hand is the
+trade's tool. Then the success question, if there is one; otherwise the dialogue closes.
 
-### 16.4 Pendências desta volta
+### 16.4 Pending items of this round
 
-- **Ofício fora da lista**: um ofício que o administrador deu pelo comando entra na conta do nível mínimo do jogo, mas não
-  é visto pelo diálogo; a checagem de nível só olha os ofícios da lista (§16.1).
-- **Ofício de magia com três básicos**: o jogo, pelo que a referência mostra, recusa com `Im19`; a comunidade não cita
-  isso. Seguimos a referência e deixamos a divergência em aberto.
-- **Nível 30 sem pergunta de falha**: a referência tem dois caminhos (o de respostas manda `Im18;30`; o de scripts não
-  manda nada). Seguimos o de respostas.
-- **Ofício de magia pelo caminho de respostas**: o caminho de respostas do jogo só aprende os básicos; o de magia está
-  nos scripts. Aqui os dois valem, com as checagens de §16.2.
-- **Persistência**: feita na volta jobs; o ofício é gravado com o personagem (§17).
+- **Trade outside the list**: a trade that the administrator gave by command enters the account at the game's minimum level, but is not
+  seen by the dialogue; the level check only looks at the trades of the list (§16.1).
+- **Magic trade with three basic ones**: the game, as the reference shows, refuses with `Im19`; the community does not cite
+  this. We follow the reference and leave the divergence open.
+- **Level 30 with no failure question**: the reference has two paths (the answers path sends `Im18;30`; the scripts path
+  sends nothing). We follow the answers path.
+- **Magic trade through the answers path**: the game's answers path only learns the basic ones; the magic one is
+  in the scripts. Here both count, with the checks of §16.2.
+- **Persistence**: done in the jobs round; the trade is saved with the character (§17).
 
-## 17. Volta jobs: ofícios gravados com o personagem
+## 17. Jobs round: trades saved with the character
 
-Fecha a pendência de persistência de §16.4 e a de §12.8 sobre o ofício que se perde. Regras do jogo, em palavras nossas.
-A referência grava os ofícios de cada personagem no momento em que o jogo guarda o personagem.
+Closes the persistence pending item of §16.4 and the one of §12.8 about the trade that is lost. Game rules, in our words.
+The reference saves each character's trades at the moment the game saves the character.
 
-### 17.1 O que o jogo guarda
+### 17.1 What the game saves
 
-- Para cada ofício que o personagem conhece: o identificador do ofício e a experiência total dele. Nada mais.
-- O nível não é gravado. Ao entrar, o nível sai da experiência pela tabela de ofícios (§13.2): o jogo começa no nível 1
-  com 0 de experiência e soma a experiência gravada, subindo de nível quando ela alcança o piso do nível seguinte.
-- A vaga do ofício (§15) não é gravada. Ao entrar, os ofícios são aprendidos na ordem em que estavam, e cada um pega a
-  menor vaga livre do seu grupo (comuns 0 a 2, magia 3 a 5), como na aprendizagem.
-- As opções do ofício e as vagas públicas (`JO`, §15) não são gravadas. O jogo volta com o padrão (opção 0, vagas 0),
-  como o `JO` da entrada já manda hoje.
+- For each trade the character knows: the trade identifier and its total experience. Nothing more.
+- The level is not saved. On entering, the level comes out of the experience by the trade table (§13.2): the game starts at level 1
+  with 0 experience and adds the saved experience, rising a level when it reaches the floor of the next level.
+- The trade's slot (§15) is not saved. On entering, the trades are learned in the order they were in, and each one takes the
+  lowest free slot of its group (common 0 to 2, magic 3 to 5), as in learning.
+- The trade's options and the public slots (`JO`, §15) are not saved. The game comes back with the default (option 0, slots 0),
+  as the entry `JO` already sends today.
 
-### 17.2 Formato no arquivo de personagens
+### 17.2 Format in the character file
 
-- Um campo a mais, sempre o último da linha: `j<ofício>,<experiência>;<ofício>,<experiência>`. Campo começa por `j`,
-  o que o separa dos campos de lugar e de experiência, que são números.
-- Sem o campo, o personagem não tem ofício: as linhas antigas leem igual, e nenhuma linha antiga precisa mudar.
-- Com ou sem lugar e experiência, o campo vem depois deles. Uma linha sem lugar e com ofício fica
+- One more field, always the last of the line: `j<ofício>,<experiência>;<ofício>,<experiência>`. The field starts with `j`,
+  which sets it apart from the place and experience fields, which are numbers.
+- Without the field, the character has no trade: old lines read the same, and no old line needs to change.
+- With or without place and experience, the field comes after them. A line with no place and with a trade stays
   `...:cor3:j<ofício>,<experiência>`.
-- Os ofícios saem na ordem de vaga, para a leitura conservar as vagas.
+- The trades come out in slot order, so that reading keeps the slots.
 
-### 17.3 Quando grava
+### 17.3 When it saves
 
-- Quando a conexão do personagem fecha, luta ou não, o jogo grava o personagem nesse momento (a referência faz a
-  gravação na saída, também quando há luta).
-- Junto com as gravações que já existiam (troca de mapa, fim de caminhada, fim de luta, compra e venda). Cada uma
-  grava também os ofícios.
+- When the character's connection closes, in a fight or not, the game saves the character at that moment (the reference saves on exit,
+  also when there is a fight).
+- Together with the saves that already existed (map change, end of walk, end of fight, buying and selling). Each one
+  also saves the trades.
 
-### 17.4 Ao iniciar o servidor
+### 17.4 On server start
 
-- Cada ofício lido é aprendido e recebe a experiência gravada pela mesma soma que o jogo faz ao carregar. Quando a
-  tabela de coleta não foi dada (`--gather` ausente), o nível fica 1 e a experiência fica guardada para quando a tabela
-  existir.
+- Each trade read is learned and receives the saved experience by the same sum the game makes when loading. When the
+  gathering table was not given (`--gather` absent), the level stays 1 and the experience stays saved for when the table
+  exists.
 
-### 17.5 Pendências desta volta
+### 17.5 Pending items of this round
 
-- **Opções e vagas públicas não gravadas**: a referência não as grava; seguimos. O pedido de gravar opções fica em
-  aberto até o jogo oficial mostrar o contrário.
-- **Colheita que termina depois da saída**: a experiência do fim da colheita entra no ofício, mas só é gravada na
-  próxima gravação (por exemplo, a próxima troca de mapa). Não há gravação no fim da colheita.
-- **Limite de seis ofícios no arquivo escrito à mão**: a leitura não recusa um sétimo ofício; o jogo recusa a
-  aprendizagem, e o arquivo gravado pelo servidor nunca passa de seis.
-- **Ofício dado pelo comando de administrador**: entra no arquivo como os demais.
-- **Comunidade**: a busca de fontes de comunidade sobre o sistema de ofícios do Dofus Retro não trouxe o detalhe de
-  gravação; a regra segue só a referência.
+- **Options and public slots not saved**: the reference does not save them; we follow. The request to save options stays
+  open until the official game shows otherwise.
+- **Gathering that ends after leaving**: the experience from the end of gathering enters the trade, but is only saved at the
+  next save (for example, the next map change). There is no save at the end of gathering.
+- **Six-trade limit in the hand-written file**: the read does not refuse a seventh trade; the game refuses the
+  learning, and the file saved by the server never goes past six.
+- **Trade given by the administrator command**: enters the file like the others.
+- **Community**: the search of community sources on the Dofus Retro trade system did not bring the
+  saving detail; the rule follows only the reference.
 
-## 18. Criação de objetos (volta craft)
+## 18. Item crafting (craft round)
 
-Criar um objeto numa oficina: o personagem usa a habilidade de criação num objeto interativo do mapa, põe ingredientes
-na janela, o jogo sorteia o resultado e entrega o objeto e a experiência do ofício. Mensagens em `retro-protocol`
-(`CraftStarted`, `CraftResult`, `TradeItem`), regra em `crates/game-server/src/crafting.rs`, ligação em `session/`.
-As receitas vêm da tabela `receitas.txt` (spec 46, §10).
+Craft an object in a workshop: the character uses the crafting skill on an interactive object of the map, puts ingredients
+in the window, the game draws the result and delivers the object and the trade's experience. Messages in `retro-protocol`
+(`CraftStarted`, `CraftResult`, `TradeItem`), rule in `crates/game-server/src/crafting.rs`, wiring in `session/`.
+The recipes come from the table `receitas.txt` (spec 46, §10).
 
-### 18.1 O que o jogo tem por ofício
+### 18.1 What the game has per trade
 
-- Cada ofício tem uma lista de habilidades de criação (a linha `JS`, a mesma usada na coleta; spec 45 §15). A
-  criação tem o número de espaços de ingrediente (`a`) e a chance em porcentagem (`d`), que mudam com o nível.
-- Espaços: 2 nos níveis 1 a 9; `nível ÷ 20 + 3` nos níveis 10 a 99; 9 no nível 100.
-- A chance de base: 50 no nível 1 a 9; `54 + (nível ÷ 10 − 1) × 5` entre os níveis 10 e 99; 99 no nível 100.
-- Para criar, o personagem precisa conhecer o ofício (nível 1 ou mais). A habilidade não tem nível mínimo próprio.
+- Each trade has a list of crafting skills (the `JS` line, the same one used in gathering; spec 45 §15). Crafting
+  has the number of ingredient slots (`a`) and the chance in percentage (`d`), which change with the level.
+- Slots: 2 at levels 1 to 9; `level ÷ 20 + 3` at levels 10 to 99; 9 at level 100.
+- The base chance: 50 at level 1 to 9; `54 + (level ÷ 10 − 1) × 5` between levels 10 and 99; 99 at level 100.
+- To craft, the character must know the trade (level 1 or more). The skill has no minimum level of its own.
 
-### 18.2 Receita
+### 18.2 Recipe
 
-- Uma receita diz: o ofício, a habilidade, o objeto criado e a lista de ingredientes (modelo e quantidade).
-- O jogo procura a receita entre as receitas da habilidade, na ordem da tabela, e pega a primeira que bate. Bate quando
-  o número de tipos de ingrediente é igual e cada tipo tem a quantidade exata. A quantidade vale como está: não há
-  "pelo menos".
-- Sem receita que bata, a janela responde que a criação é impossível (`Ec EI`). Nada sai do inventário.
+- A recipe says: the trade, the skill, the crafted object and the list of ingredients (model and quantity).
+- The game looks for the recipe among the skill's recipes, in table order, and takes the first one that matches. It matches when
+  the number of ingredient types is equal and each type has the exact quantity. The quantity counts as it is: there is no
+  "at least".
+- With no recipe that matches, the window answers that the crafting is impossible (`Ec EI`). Nothing leaves the inventory.
 
-### 18.3 Abrir
+### 18.3 Opening
 
-- O personagem usa a habilidade no objeto (`GA500<célula>;<habilidade>`, como a coleta). A oficina aceita a
-  habilidade quando: o personagem conhece o ofício da habilidade, a habilidade tem receita, o objeto da célula está
-  pronto e o personagem não está em luta, em troca, em loja nem em diálogo, nem já criando.
-- Aberta, a janela recebe `ECK3|<espaços>;<habilidade>`, com os espaços do nível atual do ofício.
-- Sem resposta quando a checagem falha (o mesmo que a coleta).
+- The character uses the skill on the object (`GA500<célula>;<habilidade>`, as gathering). The workshop accepts the
+  skill when: the character knows the skill's trade, the skill has a recipe, the cell's object is
+  ready and the character is not in a fight, in a trade, in a shop nor in a dialogue, nor already crafting.
+- Opened, the window receives `ECK3|<espaços>;<habilidade>`, with the slots of the trade's current level.
+- No answer when the check fails (the same as gathering).
 
-### 18.4 Pôr e tirar ingredientes
+### 18.4 Putting in and taking out ingredients
 
-- Pôr: o pacote de troca `EMO+<objeto>|<quantidade>` (o mesmo da troca entre jogadores). O objeto tem de estar na bolsa
-  e fora dos equipamentos. A quantidade fica limitada à que a bolsa tem.
-- Tirar: `EMO-<objeto>`. O lado do personagem recebe `EMKO+<objeto>|<total>` ou `EMKO-<objeto>`.
-- Cada tipo de objeto ocupa um espaço. Com os espaços cheios, pôr um tipo novo não faz nada.
-- Nada sai da bolsa ao pôr: a bolsa só muda na criação.
+- Putting in: the trade packet `EMO+<objeto>|<quantidade>` (the same as the trade between players). The object must be in the bag
+  and outside the equipment. The quantity is limited to what the bag has.
+- Taking out: `EMO-<objeto>`. The character's side receives `EMKO+<objeto>|<total>` or `EMKO-<objeto>`.
+- Each object type takes one slot. With the slots full, putting in a new type does nothing.
+- Nothing leaves the bag on putting in: the bag only changes on crafting.
 
-### 18.5 Criar
+### 18.5 Craft
 
-- O cliente manda `EK` (pronto). O servidor confere os ingredientes: todos têm de estar na bolsa, nas quantidades. Se
-  falta algum, responde `EI` e não tira nada.
-- Procura a receita. Sem receita, responde `EI` e esvazia a janela, sem tirar nada da bolsa.
-- Com receita, sorteia o resultado (ver 18.6) e tira os ingredientes da bolsa, com sucesso ou com falha.
-- Sucesso: o objeto criado entra na bolsa (um objeto novo, ou soma numa pilha igual). Resposta: a mudança da pilha
-  (`OQ`) ou o objeto novo (`OAKO`), o peso (`Ow`), `Ec K;<modelo>`.
-- Falha: `Ec EF` e a notificação `Im0118`, com o peso (`Ow`) depois da tirada.
-- Em qualquer resultado, a janela fica aberta e vazia, pronta para pôr de novo. `EV` (ou `EV` do cliente) fecha.
+- The client sends `EK` (ready). The server checks the ingredients: all must be in the bag, in the quantities. If one
+  is missing, it answers `EI` and takes nothing.
+- It looks for the recipe. With no recipe, it answers `EI` and empties the window, taking nothing from the bag.
+- With a recipe, it draws the result (see 18.6) and takes the ingredients from the bag, with success or failure.
+- Success: the crafted object enters the bag (a new object, or adds to an equal stack). Answer: the stack change
+  (`OQ`) or the new object (`OAKO`), the weight (`Ow`), `Ec K;<modelo>`.
+- Failure: `Ec EF` and the notice `Im0118`, with the weight (`Ow`) after the removal.
+- In any result, the window stays open and empty, ready to put in again. `EV` (or the client's `EV`) closes it.
 
-### 18.6 Sorteio
+### 18.6 Draw
 
-- Ingredientes distintos (tipos, não quantidade) = `k`. Se `k` cabe nos espaços do nível sem o último par (quando
-  `k ≤ espaços − 2`), a chance é 100. Senão, é a chance base do nível (18.1).
-- O nível 100 sempre dá sucesso. A habilidade 109 também sempre dá sucesso.
-- Sorteio: um número de 0 a 100, igual (com a mesma chance de cada número). Sucesso quando o número é menor ou igual à
-  chance. Com chance 50, o sucesso sai em 51 de 101 números.
-- O sorteio usa uma semente do momento e do personagem; a mesma entrada no mesmo instante dá o mesmo resultado.
+- Distinct ingredients (types, not quantity) = `k`. If `k` fits in the level's slots without the last pair (when
+  `k ≤ slots − 2`), the chance is 100. Otherwise, it is the base chance of the level (18.1).
+- Level 100 always succeeds. Skill 109 also always succeeds.
+- Draw: a number from 0 to 100, equal (with the same chance of each number). Success when the number is less than or equal to the
+  chance. With chance 50, success comes out on 51 of the 101 numbers.
+- The draw uses a seed of the moment and of the character; the same input at the same instant gives the same result.
 
-### 18.7 Experiência
+### 18.7 Experience
 
-- A experiência da criação, com ou sem sucesso, é a do número de tipos de ingrediente `k` e do nível: 1 (k=1, nível
-  abaixo de 40), 10 (k=2, abaixo de 60), 25 (k=3, de 10 a 79), 50 (k=4, acima de 19), 100 (k=5, acima de 39), 250 (k=6,
-  acima de 59), 500 (k=7, acima de 79), 1000 (k=8, acima de 99). Zero nos outros casos e no nível 100.
-- A experiência entra no ofício (como na coleta: a mesma regra de subida de nível, `JX` e `JN`).
+- The crafting experience, with or without success, is that of the number of ingredient types `k` and the level: 1 (k=1, level
+  below 40), 10 (k=2, below 60), 25 (k=3, from 10 to 79), 50 (k=4, above 19), 100 (k=5, above 39), 250 (k=6,
+  above 59), 500 (k=7, above 79), 1000 (k=8, above 99). Zero in the other cases and at level 100.
+- The experience enters the trade (as in gathering: the same level-up rule, `JX` and `JN`).
 
-### 18.8 Ordem dos pacotes
+### 18.8 Packet order
 
-1. Ao abrir: `ECK3`.
-2. Ao pôr ou tirar: `EMKO` (só ao personagem; a janela é particular, ninguém mais a vê).
-3. Ao criar: a saída dos ingredientes, o objeto ou a pilha, `Ow`, o resultado (`Ec`), depois `JX` (e `JN` e a ficha
-   quando sobe de nível, como na coleta).
+1. On opening: `ECK3`.
+2. On putting in or taking out: `EMKO` (only to the character; the window is private, nobody else sees it).
+3. On crafting: the ingredients' output, the object or the stack, `Ow`, the result (`Ec`), then `JX` (and `JN` and the sheet
+   when it rises a level, as in gathering).
 
-### 18.9 Fora desta volta (pendente)
+### 18.9 Outside this round (pending)
 
-- **P1.** Ingredientes sem receita: o jogo tira os ingredientes da bolsa antes de procurar a receita, e a janela fica
-  esvaziada com `EI`. Esta volta não faz isso: nada sai da bolsa. Confirmar no jogo antes de portar.
-- **P2.** Ingrediente faltando no meio: o jogo tira os que já conferiu e para. Esta volta tira nada (tudo ou nada).
-- **P3.** Tempo entre `EK` e o resultado: o jogo espera meio segundo antes de criar. Esta volta cria na hora.
-- **P4.** Pôr ingredientes numa janela de criação sozinha: a regra que a volta segue é a de pôr e tirar pelo pacote de
-  troca. O jogo ainda não foi visto fazendo isso. Confirmar no jogo.
-- **P5.** Os espaços: o jogo não recusa um tipo novo além dos espaços no código de regras; a volta recusa, porque a
-  janela tem só esses espaços. Confirmar.
-- **P6.** Espaços: uma das regras do jogo dá `nível ÷ 20 + 4` e outra dá `+ 3`. A volta segue a de `+ 3`, como a
-  coleta já faz no `JS`. Confirmar qual vale.
-- **P7.** A quantidade ao pôr: o jogo limita cada pacote à quantidade da bolsa, não ao total na janela. A volta limita o
+- **P1.** Ingredients with no recipe: the game takes the ingredients from the bag before looking for the recipe, and the window
+  is emptied with `EI`. This round does not do that: nothing leaves the bag. Confirm in the game before porting.
+- **P2.** Missing ingredient in the middle: the game takes the ones it has already checked and stops. This round takes nothing (all or nothing).
+- **P3.** Time between `EK` and the result: the game waits half a second before crafting. This round crafts at once.
+- **P4.** Putting ingredients into a craft window alone: the rule this round follows is putting in and taking out by the
+  trade packet. The game has not yet been seen doing this. Confirm in the game.
+- **P5.** The slots: the game does not refuse a new type beyond the slots in the rules code; the round refuses, because the
+  window has only those slots. Confirm.
+- **P6.** Slots: one of the game's rules gives `level ÷ 20 + 4` and another gives `+ 3`. The round follows the `+ 3`, as
+  gathering already does in the `JS`. Confirm which one counts.
+- **P7.** The quantity on putting in: the game limits each packet to the quantity in the bag, not to the total in the window. The round limits the
   total.
-- **P8.** A multiplicação da experiência do ofício (taxa de configuração do servidor) é 1 nesta volta.
-- **P9.** Objeto da oficina: o jogo só aceita a criação no objeto que lista a habilidade. A tabela de objetos
-  interativos do mapa não tem essa ligação ainda; a volta aceita qualquer objeto pronto de célula interativa.
-- **P10.** Animação da oficina (uso e espera de cerca de 55 s) e os pacotes de objeto para os outros do mapa: não
-  portados.
-- **P11.** O item de assinatura (que grava o nome de quem criou) não é portado.
-- **P12.** Ofícios de magia (forgemagia, de runas e de feitiços): outro caminho de criação, fora desta volta.
-- **P13.** Refazer a última criação e criar várias vezes seguidas (`R`, `L`): não portados.
-- **P14.** Fechar o ateliê por troca de mapa: não é preciso, porque andar fica recusado com a janela aberta.
-- **P15.** Chance de sucesso e experiência descritas por guias da comunidade: esses guias falam de outra versão do
-  jogo (nível máximo 200 e 8 espaços desde o nível 1). Não usados; vale a regra que a volta segue.
+- **P8.** The multiplication of the trade's experience (server configuration rate) is 1 in this round.
+- **P9.** Workshop object: the game only accepts crafting on the object that lists the skill. The map's interactive object
+  table does not have this link yet; the round accepts any ready object of an interactive cell.
+- **P10.** Workshop animation (use and wait of about 55 s) and the object packets for the others on the map: not
+  ported.
+- **P11.** The subscription item (which records the name of who crafted) is not ported.
+- **P12.** Magic trades (runeforging, rune and spell forging): another crafting path, outside this round.
+- **P13.** Redoing the last craft and crafting several times in a row (`R`, `L`): not ported.
+- **P14.** Closing the workshop by map change: not needed, because walking is refused with the window open.
+- **P15.** Success chance and experience described by community guides: these guides talk about another version of the
+  game (maximum level 200 and 8 slots from level 1). Not used; the rule this round follows counts.
 
-### 18.10 Volta fix: a criação como o jogo a faz (fecha P1, P2, P5, P6 e P7)
+### 18.10 Fix round: crafting as the game does it (closes P1, P2, P5, P6 and P7)
 
-Esta volta confere a criação contra o caminho que o jogo roda e troca cinco escolhas nossas por regras do jogo. Onde o
-jogo e a volta 18.1 a 18.9 diferem, vale o jogo.
+This round checks the crafting against the path the game runs and replaces five of our choices with game rules. Where the
+game and rounds 18.1 to 18.9 differ, the game counts.
 
-**Pôr e tirar ingredientes (fecha P5 e P7).** O jogo não olha os espaços da janela ao pôr um ingrediente: não há limite
-de tipos, e o servidor aceita um tipo além dos espaços. O que ele faz a cada pacote de pôr:
-- recusa quantidade zero ou negativa, e recusa o objeto que o personagem não tem;
-- corta **a quantidade do pacote** à quantidade que a bolsa tem do objeto (não o total na janela);
-- soma o pacote ao que já estava na janela e avisa o total (`EMKO+<objeto>|<total>`).
-Por isso, dois pacotes podem juntos passar do que a bolsa tem. Quem decide é a criação: ela confere de novo a
-quantidade na hora de tirar da bolsa (ver abaixo) e responde `EI` se faltar.
+**Putting in and taking out ingredients (closes P5 and P7).** The game does not look at the window's slots when putting in an ingredient: there is no limit
+of types, and the server accepts a type beyond the slots. What it does on each putting-in packet:
+- refuses zero or negative quantity, and refuses an object the character does not have;
+- cuts **the packet's quantity** to the quantity the bag has of the object (not the total in the window);
+- adds the packet to what was already in the window and reports the total (`EMKO+<objeto>|<total>`).
+So, together, two packets can pass what the bag has. The craft decides: it checks the quantity again at the moment of taking from the bag (see below)
+and answers `EI` if it is missing.
 
-Ao tirar (`EMO-`), o jogo recusa em silêncio o pacote que pede mais do que a janela tem do objeto (ou um objeto que não
-está na janela). Se sobra quantidade, o aviso é `EMKO+<objeto>|<sobra>` (o mesmo de pôr, com o total que ficou), e se não
-sobra nada o aviso é `EMKO-<objeto>`. A volta 18.4 mandava `-` mesmo quando sobrava algo; isso era nosso.
+When taking out (`EMO-`), the game silently refuses the packet that asks for more than the window has of the object (or an object that is not
+in the window). If quantity is left over, the notice is `EMKO+<objeto>|<sobra>` (the same as putting in, with the total that remained), and if
+nothing is left the notice is `EMKO-<objeto>`. Round 18.4 sent `-` even when something was left over; that was ours.
 
-**Espaços (fecha P6).** São duas regras, uma para cada coisa:
-- a janela abre com `ECK3|<espaços>;<habilidade>`, e os espaços são: nível menor que 10, 2; nível 100, 9; senão,
-  `nível ÷ 20 + 4` (divisão inteira);
-- a chance de sucesso usa outra conta, `nível menor que 10, 2; nível 100, 9; senão nível ÷ 20 + 3`, e os tipos de
-  ingrediente na janela: com até esse número menos dois, a chance é 100; acima disso é a chance base de 18.1.
-A volta 18.6 usava a conta de `+ 3` para as duas coisas. Agora a janela abre com `+ 4`, e a chance segue com `+ 3`.
+**Slots (closes P6).** There are two rules, one for each thing:
+- the window opens with `ECK3|<espaços>;<habilidade>`, and the slots are: level less than 10, 2; level 100, 9; otherwise,
+  `level ÷ 20 + 4` (integer division);
+- the success chance uses another count, `level less than 10, 2; level 100, 9; otherwise level ÷ 20 + 3`, and the ingredient
+  types in the window: with up to that number minus two, the chance is 100; above that it is the base chance of 18.1.
+Round 18.6 used the `+ 3` count for both things. Now the window opens with `+ 4`, and the chance keeps `+ 3`.
 
-**Ao criar, a ordem do jogo (fecha P1 e P2).** O jogo tira cada ingrediente da bolsa **antes** de procurar a receita, na
-ordem dos números dos objetos:
-1. Para cada ingrediente: se o objeto não está mais na bolsa, ou a bolsa tem menos do que a janela diz, o jogo manda
-   `EI` e **para**. O que já foi tirado dos ingredientes anteriores fica tirado, e a janela não é esvaziada. (A volta
-   18.5 não tirava nada: tudo ou nada.)
-2. Se a bolsa tem, tira a quantidade: some o objeto (`OR`) se zerou, ou manda a quantidade nova (`OQ`).
-3. Depois de tirar todos, manda o peso (`Ow`), e então procura a receita pelos modelos tirados. Quando dois objetos da
-   janela são do mesmo modelo, o jogo guarda só o último (o modelo não soma as quantidades).
-4. Sem receita: manda `EI`, esvazia a janela, e **os ingredientes continuam tirados**. (A volta 18.5 não tirava.)
-5. Com receita: o sorteio, o objeto ou a falha, o resultado e a experiência, como em 18.6 e 18.7.
+**When crafting, the game's order (closes P1 and P2).** The game takes each ingredient from the bag **before** looking for the recipe, in
+order of the object numbers:
+1. For each ingredient: if the object is no longer in the bag, or the bag has less than the window says, the game sends
+   `EI` and **stops**. What was already taken from the earlier ingredients stays taken, and the window is not emptied. (Round
+   18.5 took nothing: all or nothing.)
+2. If the bag has it, it takes the quantity: removes the object (`OR`) if it reached zero, or sends the new quantity (`OQ`).
+3. After taking them all, it sends the weight (`Ow`), and then looks for the recipe by the models taken. When two objects of the
+   window are of the same model, the game keeps only the last one (the model does not add up the quantities).
+4. No recipe: sends `EI`, empties the window, and **the ingredients stay taken**. (Round 18.5 did not take them.)
+5. With a recipe: the draw, the object or the failure, the result and the experience, as in 18.6 and 18.7.
 
-Os pacotes do caso 1 são: as saídas dos ingredientes já tirados e `EI`. Os do caso 4 são: as saídas, `Ow` e `EI`.
+The packets of case 1 are: the outputs of the ingredients already taken and `EI`. Those of case 4 are: the outputs, `Ow` and `EI`.
 
-**Fora desta volta.** A janela sem objeto do jogo, o item de assinatura (P11) e o aviso do resultado aos outros do mapa
-(P10) seguem fora. Nesta fonte, o caminho de pôr e tirar da criação sozinha está comentado, e o jogo guarda só o bloco
-descrito acima como regra; por isso P4 continua pendente.
+**Outside this round.** The game's window without an object, the subscription item (P11) and the notice of the result to the others on the map
+(P10) stay outside. In this source, the path of putting in and taking out in the self-crafting is commented, and the game only keeps the block
+described above as a rule; so P4 stays pending.
 
-### 18.11 Volta fix: o meio segundo entre `EK` e o resultado (fecha P3)
+### 18.11 Fix round: the half second between `EK` and the result (closes P3)
 
-Ao receber `EK` com a janela aberta, o jogo não cria na hora: marca a criação e espera 500 ms; só então tira os
-ingredientes e manda os pacotes de 18.10. Enquanto espera:
-- o jogo não manda nada ao jogador;
-- pôr e tirar ingredientes é ignorado, porque o jogo só aceita isso com nenhuma criação marcada;
-- um segundo `EK` não marca outra criação (o jogo marcaria outra, que acharia a janela vazia e responderia `EI`; essa
-  conta fica fora e é pendência P3b).
+On receiving `EK` with the window open, the game does not craft at once: it marks the craft and waits 500 ms; only then it takes the
+ingredients and sends the packets of 18.10. While it waits:
+- the game does not send anything to the player;
+- putting in and taking out ingredients is ignored, because the game only accepts that with no craft marked;
+- a second `EK` does not mark another craft (the game would mark another, which would find the window empty and answer `EI`; this
+  count stays out and is pending P3b).
 
-Passados os 500 ms, os ingredientes e a janela são os de agora. O servidor guarda o instante da criação marcada na
-sessão e a faz no primeiro ciclo do relógio da conexão depois desse instante (a conexão confere a cada 50 ms). Sair da
-janela (`EV`) antes disso cancela a criação marcada: o jogo não mostra o que acontece nesse caso (P3c).
+After the 500 ms, the ingredients and the window are the current ones. The server keeps the instant of the marked craft in the
+session and does it in the first cycle of the connection's clock after that instant (the connection checks every 50 ms). Leaving the
+window (`EV`) before that cancels the marked craft: the game does not show what happens in that case (P3c).
 
-**Pendências novas desta seção:** P3b (segundo `EK` na espera), P3c (`EV` na espera), P16 (o jogo aceita pôr na
-janela um objeto equipado, pois só pergunta se o personagem o tem; a volta só aceita objeto da bolsa), P17 (o `/` do
-script que dá os espaços da janela é de ponto flutuante; seguimos a divisão inteira).
+**New pending items of this section:** P3b (second `EK` during the wait), P3c (`EV` during the wait), P16 (the game accepts putting in the
+window an equipped object, since it only asks whether the character has it; the round only accepts an object from the bag), P17 (the `/` of the
+script that gives the window's slots is floating point; we follow integer division).
 
-**Testes** (ids e valores inventados): a janela abre com `nível ÷ 20 + 4` espaços (2 abaixo de 10, 9 no 100); a chance
-usa `+ 3` (nível 20, 3 tipos: 5 espaços de janela mas total de casas 4, então 100 só até 2 tipos); um tipo além dos
-espaços entra; dois pacotes passam juntos da bolsa mas cada um é cortado à bolsa; tirar mais do que há não faz nada,
-tirar parte avisa `+` com a sobra, tirar tudo avisa `-`; sem receita os ingredientes saem da bolsa e a resposta é `EI`;
-faltando o segundo de três ingredientes, o primeiro sai e o terceiro fica; `EK` não responde antes de 500 ms e responde
-no primeiro ciclo depois; pôr ingrediente durante a espera é ignorado; `EV` na espera cancela.
+**Tests** (invented ids and values): the window opens with `level ÷ 20 + 4` slots (2 below 10, 9 at 100); the chance
+uses `+ 3` (level 20, 3 types: 5 window slots but total of cells 4, so 100 only up to 2 types); a type beyond the
+slots enters; two packets together pass what the bag has but each is cut to the bag; taking out more than there is does nothing,
+taking part notifies `+` with the leftover, taking all notifies `-`; with no recipe the ingredients leave the bag and the answer is `EI`;
+missing the second of three ingredients, the first leaves and the third stays; `EK` does not answer before 500 ms and answers
+in the first cycle after; putting in an ingredient during the wait is ignored; `EV` during the wait cancels.
 
-## 19. Uma colheita por vez, bolsa cheia, fuso e opções de ofício `JO` (T270)
+## 19. One gathering at a time, full bag, time zone and trade options `JO` (T270)
 
-- **Uma colheita por vez (fecha §13.4).** A referência deixa a segunda começar; o jogo oficial não deixa o personagem agir
-  em dois lugares. Seguimos o segundo: com uma colheita ou pesca em curso, `GA500` de novo não responde nada (como
-  qualquer recusa) até o fim da primeira. O estado é `Gathering::busy` (por personagem); sai no fim da ação, mesmo quando a
-  tabela perdeu a perícia.
-- **Bolsa cheia (fecha §13.5, no sentido da fonte da comunidade).** Com o peso carregado no máximo ou acima (`Ow`),
-  `GA500` não começa e o personagem lê o aviso de peso (`texts::BAG_FULL`, em `session/merchant.rs`). A recompensa de uma
-  colheita já em curso entra sempre (a referência não checa).
-- **Fuso da hora da pesca (§11, pendência 1).** `server_hour_in(relógio, deslocamento)` dá a hora do dia no fuso; a
-  constante `SERVER_UTC_OFFSET_HOURS` (0, UTC) é o fuso do servidor até o autor dizer outro. O jogo lê o relógio da máquina.
-- **`JO<vaga>|<opções>|<vagas>` do cliente.** O jogo grava as opções do ofício na vaga (bits 1, 2 e 4) e as vagas públicas, e
-  responde com o `JO` do que ficou (`JobBook::set_options`). Vaga sem ofício: sem resposta. Só os três bits contam. As
-  opções vivem na memória (não gravam no arquivo de personagens, ver spec 49) e voltam em cada `JO` do login e da subida de
-  nível.
-- **Não portado, sem dado:** peixe raro (0,5% da comunidade; o dado declara a constante e não a usa), distância da vara
-  (o caminho antigo do jogo, sem tabela de distâncias por vara) e tempos de reaparecimento de lenhador e mineiro
-  (§6, a confirmar no jogo oficial).
-- **Testes:** `JobBook::set_options` (mantém opções e vagas, vaga e personagem inexistentes), `JO` pela sessão (bits,
-  resposta, vaga sem ofício), segunda colheita recusada e liberada no fim, bolsa cheia, fuso nos dois sentidos.
+- **One gathering at a time (closes §13.4).** The reference lets the second one start; the official game does not let the character act in
+  two places. We follow the second: with a gathering or fishing in progress, a new `GA500` answers nothing (as any refusal)
+  until the end of the first. The state is `Gathering::busy` (per character); it leaves at the end of the action, even when the
+  table lost the skill.
+- **Full bag (closes §13.5, in the sense of the community source).** With the weight carried at the maximum or above (`Ow`),
+  `GA500` does not start and the character reads the weight notice (`texts::BAG_FULL`, in `session/merchant.rs`). The reward of a
+  gathering already in progress always enters (the reference does not check).
+- **Time zone of the fishing hour (§11, item 1).** `server_hour_in(clock, offset)` gives the hour of the day in the time zone; the
+  constant `SERVER_UTC_OFFSET_HOURS` (0, UTC) is the server's time zone until the author says otherwise. The game reads the machine's clock.
+- **Client's `JO<vaga>|<opções>|<vagas>`.** The game records the trade's options in the slot (bits 1, 2 and 4) and the public slots, and
+  answers with the `JO` of what stayed (`JobBook::set_options`). Slot without a trade: no answer. Only the three bits count. The
+  options live in memory (they are not saved in the character file, see spec 49) and come back in each `JO` of login and of level-up
+  level.
+- **Not ported, no data:** rare fish (0.5% of the community; the data declares the constant and does not use it), rod distance
+  (the game's old path, with no distance table per rod) and reappearance times of woodcutter and miner
+  (§6, to be confirmed in the official game).
+- **Tests:** `JobBook::set_options` (keeps options and slots, nonexistent slot and character), `JO` through the session (bits,
+  answer, slot without a trade), second gathering refused and released at the end, full bag, time zone in both directions.
 

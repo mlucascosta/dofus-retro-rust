@@ -1,93 +1,93 @@
-# 21 — Banco (C20, quinta parte)
+# 21 — Bank (C20, fifth part)
 
-O cofre da conta: itens e kamas guardados fora do personagem, comuns a todos os personagens da conta. Escrito a partir
-do comportamento do servidor real. Mensagens em `retro-protocol`, estado em `retro_game::state` (`bank`),
-painel em `retro_game::character` (`bank_rows`).
+The account vault: items and kamas stored outside the character, shared by all the characters of the account. Written from
+the behaviour of the real server. Messages in `retro-protocol`, state in `retro_game::state` (`bank`),
+panel in `retro_game::character` (`bank_rows`).
 
-## 1. Mensagens
+## 1. Messages
 
-O banco é uma troca do tipo 5 e usa as mesmas mensagens do cliente que a troca entre jogadores.
+The bank is an exchange of type 5 and uses the same client messages as the exchange between players.
 
-| Mensagem | Sentido | O que diz |
+| Message | Direction | What it says |
 |---|---|---|
-| `ECK5` | servidor | o banco abriu |
-| `EL O<item>;O<item>;...G<kamas>` | servidor | o que o banco guarda (sem espaço; cada item como no inventário, precedido de `O`; a parte `G` some quando não há kamas) |
-| `EMO+<item>\|<quantidade>` | cliente | guarda essa quantidade de um item da bolsa |
-| `EMO-<item>\|<quantidade>` | cliente | retira essa quantidade de um item do banco |
-| `EMG<kamas>` | cliente | positivo guarda kamas, negativo retira |
-| `EsKO+<item>\|<total>\|<modelo>\|<efeitos>` | servidor | o item do banco agora tem esse total |
-| `EsKO-<item>` | servidor | o item saiu do banco |
-| `EsKG<kamas>` | servidor | os kamas que o banco guarda agora |
-| `EV` | cliente e servidor | sair / o banco fechou |
+| `ECK5` | server | the bank opened |
+| `EL O<item>;O<item>;...G<kamas>` | server | what the bank stores (no spaces; each item as in the inventory, preceded by `O`; the `G` part disappears when there are no kamas) |
+| `EMO+<item>\|<quantidade>` | client | stores this quantity of an item from the bag |
+| `EMO-<item>\|<quantidade>` | client | withdraws this quantity of an item from the bank |
+| `EMG<kamas>` | client | positive stores kamas, negative withdraws |
+| `EsKO+<item>\|<total>\|<modelo>\|<efeitos>` | server | the bank item now has this total |
+| `EsKO-<item>` | server | the item left the bank |
+| `EsKG<kamas>` | server | the kamas the bank now stores |
+| `EV` | client and server | leave / the bank closed |
 
-- Quem abre é o servidor: pela resposta de um diálogo com o banqueiro, ou por um objeto do mapa. Abrir pode custar
-  kamas (o servidor desconta e avisa por mensagem de informação).
-- Guardar e retirar mexem também na bolsa: o servidor manda `OR`, `OQ` ou `OAKO`, e a ficha nova (`As`) quando os
-  kamas mudam. Itens iguais empilham no banco e na bolsa; por isso o número do item no banco pode não ser o da bolsa.
-- O servidor nunca move mais do que há: kamas e quantidades são cortados no que existe.
-- A lista `EL` de um banco vazio vem sem nada depois de `EL`.
+- The server is the one that opens it: through the answer of a dialog with the banker, or through an object on the map. Opening may cost
+  kamas (the server deducts them and warns with an information message).
+- Storing and withdrawing also change the bag: the server sends `OR`, `OQ` or `OAKO`, and the new sheet (`As`) when the
+  kamas change. Equal items stack in the bank and in the bag; so the item number in the bank may not be the one in the bag.
+- The server never moves more than there is: kamas and quantities are cut to what exists.
+- The `EL` list of an empty bank comes with nothing after `EL`.
 
-## 2. Na tela
+## 2. On screen
 
-O painel abre no `ECK5` e fecha no `EV`. Por enquanto é o painel de reserva: os kamas do banco ("+10" guarda, "−10"
-retira), cada item da bolsa ("guardar"), uma linha de separação, e cada item do banco ("retirar"), uma unidade por
-clique. O "x" sai do banco.
+The panel opens on `ECK5` and closes on `EV`. For now it is the reserve panel: the bank's kamas ("+10" stores, "−10"
+withdraws), each item in the bag ("guardar"), a separator line, and each item in the bank ("retirar"), one unit per
+click. The "x" leaves the bank.
 
-## 2b. O banco pelo molde do pacote
+## 2b. The bank through the package's template
 
-Com o pacote real o banco é desenhado pelo molde `UI_Storage` (o painel de reserva fica para pacote sem o molde):
+With the real package the bank is drawn by the template `UI_Storage` (the reserve panel stays for a package without the template):
 
-- À esquerda o que o banco guarda, à direita a bolsa, cada lado numa grade de itens de quatro colunas com a
-  quantidade no canto da casa, e os kamas embaixo de cada grade.
-- O primeiro clique numa casa escolhe o item (a casa ganha a moldura de escolhido); o segundo clique no mesmo item
-  move uma unidade para o outro lado (`EMO-` retira do banco, `EMO+` guarda). Só um item fica escolhido. Clique numa
-  casa vazia desfaz a escolha.
-- No meio, o visor do item escolhido (nome, nível, tipo, figura, descrição); sem item escolhido ele não aparece.
-- Clique nos kamas da bolsa guarda 10; nos kamas do banco, retira 10.
-- O botão de fechar avisa o servidor (`EV`). A carga das montarias não aparece.
+- On the left what the bank stores, on the right the bag, each side in an item grid of four columns with the
+  quantity in the corner of the slot, and the kamas below each grid.
+- The first click on a slot chooses the item (the slot gets the chosen frame); the second click on the same item
+  moves one unit to the other side (`EMO-` withdraws from the bank, `EMO+` stores). Only one item stays chosen. A click on an
+  empty slot cancels the choice.
+- In the middle, the display of the chosen item (name, level, type, figure, description); without a chosen item it does not appear.
+- Clicking the bag's kamas stores 10; the bank's kamas, withdraws 10.
+- The close button notifies the server (`EV`). The mounts' load does not appear.
 
-## 3. A conferir e a fazer
+## 3. To check and to do
 
-- No molde: arrastar entre as grades, filtros por tipo (desenhados, sem efeito), campo para digitar kamas e
-  quantidade.
-- Quantidade livre; baús de casa e de guilda (mesma família de mensagens, outros tipos de troca).
-- Provado contra o servidor falso (um banqueiro cujo diálogo abre o cofre); contra o servidor real, não.
+- In the template: drag between the grids, filters by type (drawn, no effect), a field to type kamas and
+  quantity.
+- Free quantity; house and guild chests (same family of messages, other exchange types).
+- Proven against the fake server (a banker whose dialog opens the vault); against the real server, not.
 
-## 4. Servidor (porte S12)
+## 4. Server (port S12)
 
-Regras do jogo que o servidor segue. O banco é da conta: os kamas ficam na tabela `bank` e os itens na tabela `item`, em
-nome de um dono especial `@<conta>` (nenhum personagem tem esse nome; os números de objeto continuam únicos no mundo).
-Desde 27/11 tudo isso vive no banco embutido (spec 49, `--store`); antes era texto (`banco.txt` e o arquivo de
-inventários). Cada ação do banco é uma transação de escrita (spec 49, §2), e a conta sem linha tem banco vazio.
+Game rules that the server follows. The bank belongs to the account: the kamas stay in the `bank` table and the items in the `item` table, under
+a special owner `@<conta>` (no character has this name; the object numbers stay unique in the world).
+Since 27/11 all of this lives in the embedded database (spec 49, `--store`); before, it was text (`banco.txt` and the
+inventories file). Each bank action is a write transaction (spec 49, §2), and an account without a row has an empty bank.
 
-### 4.1 Abrir
+### 4.1 Opening
 
-- Só o banqueiro abre: os modelos de NPC 100, 520, 522, 691 e 692. A resposta 259 da pergunta do banqueiro abre o
-  cofre. A primeira pergunta do banqueiro leva o preço como único parâmetro (quando a tabela de diálogos não traz um).
-- O preço é o número de itens diferentes (linhas) que o banco guarda, um kama por linha; banco vazio abre de graça.
-- Ordem: `DV` (o diálogo fecha), depois o desconto, depois `ECK5` e `EL` com o conteúdo. O desconto: se o personagem tem
-  o preço, sai da bolsa (`As`, `Im020;<preço>`); senão, se o banco tem os kamas, sai do banco (sem mensagem); senão, se
-  bolsa mais banco cobrem, a bolsa zera, o banco fica com o resto (`As`, `Im020;<kamas que a bolsa tinha>`); senão
-  `M110|<preço>` e o banco não abre.
-- Não abre em luta, em loja, em troca ou em oficina; um banco já aberto também recusa (sem resposta).
+- Only the banker opens it: the NPC models 100, 520, 522, 691 and 692. Answer 259 to the banker's question opens the
+  vault. The banker's first question takes the price as its only parameter (when the dialog table does not bring one).
+- The price is the number of different items (rows) the bank stores, one kama per row; an empty bank opens for free.
+- Order: `DV` (the dialog closes), then the deduction, then `ECK5` and `EL` with the contents. The deduction: if the character has
+  the price, it leaves the bag (`As`, `Im020;<preço>`); otherwise, if the bank has the kamas, it leaves the bank (no message); otherwise, if
+  bag plus bank cover it, the bag goes to zero, the bank keeps the rest (`As`, `Im020;<kamas que a bolsa tinha>`); otherwise
+  `M110|<preço>` and the bank does not open.
+- It does not open during a fight, in a shop, in an exchange or in a workshop; an already open bank also refuses (no answer).
 
-### 4.2 Guardar e retirar
+### 4.2 Storing and withdrawing
 
-- `EMG<n>`: positivo guarda, negativo retira; zero não faz nada; o valor é cortado no que há na bolsa (ou no banco).
-  Resposta: `As` e `EsKG<kamas do banco>`.
-- `EMO+<item>|<n>`: só um item da bolsa que não esteja vestido; quantidade zero ou item alheio não faz nada; `n` maior
-  que a pilha guarda a pilha inteira. Se o banco já tem um item do mesmo modelo e mesmos efeitos, a quantidade soma nele;
-  senão o item entra com o mesmo número (pilha inteira) ou como objeto novo (parte da pilha). Resposta: `EsKO+` com o
-  total do item no banco, depois `OR` (a pilha inteira saiu da bolsa) ou `OQ` (sobrou parte), depois o peso (`Ow`).
-- `EMO-<item>|<n>`: o item tem de estar no banco; `n` maior que a pilha retira tudo. Se a bolsa tem item do mesmo modelo
-  e efeitos, soma nele (`OQ` com o novo total); senão entra com o mesmo número (tudo, `OAKO`) ou como objeto novo (parte,
-  `OAKO`). Depois `EsKO-` (saiu tudo) ou `EsKO+` com o que sobrou, e o peso.
-- `EV`: sai do banco, resposta `EV`.
+- `EMG<n>`: positive stores, negative withdraws; zero does nothing; the value is cut to what there is in the bag (or in the bank).
+  Answer: `As` and `EsKG<kamas do banco>`.
+- `EMO+<item>|<n>`: only an item from the bag that is not worn; zero quantity or a foreign item does nothing; `n` greater
+  than the stack stores the whole stack. If the bank already has an item of the same model and same effects, the quantity adds to it;
+  otherwise the item enters with the same number (whole stack) or as a new object (part of the stack). Answer: `EsKO+` with the
+  total of the item in the bank, then `OR` (the whole stack left the bag) or `OQ` (part was left), then the weight (`Ow`).
+- `EMO-<item>|<n>`: the item must be in the bank; `n` greater than the stack withdraws everything. If the bag has an item of the same model
+  and effects, it adds to it (`OQ` with the new total); otherwise it enters with the same number (everything, `OAKO`) or as a new object (part,
+  `OAKO`). Then `EsKO-` (everything left) or `EsKO+` with what remained, and the weight.
+- `EV`: leaves the bank, answer `EV`.
 
-### 4.3 Pendente
+### 4.3 Pending
 
-- Quem tem desonra não abre o banco (`Im183` no jogo): o personagem aqui ainda não tem desonra.
-- O dono gravado em objetos de personagem (item "preso" ao dono) não é conferido ao retirar.
-- O preço como parâmetro da pergunta depende de a tabela de diálogos trazer a pergunta do banqueiro; a resposta 259
-  não precisa de linha `R` na tabela.
-- Não há ainda abertura por objeto do mapa nem comando de chat; o jogo também abre o banco por eles.
+- Someone with dishonour does not open the bank (`Im183` in the game): the character here does not yet have dishonour.
+- The owner recorded on character objects (an item "bound" to the owner) is not checked when withdrawing.
+- The price as a parameter of the question depends on the dialog table bringing the banker's question; answer 259
+  does not need an `R` row in the table.
+- There is still no opening through a map object or a chat command; the game also opens the bank through them.

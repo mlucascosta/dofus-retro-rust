@@ -1,48 +1,48 @@
-# 14 — Interface mínima (C17 e o começo de C18)
+# 14 — Minimal interface (C17 and the start of C18)
 
-Especificação própria do comportamento das telas de entrada e do painel de jogo do porte. Não reproduz a arte das
-telas originais: posições vêm do leiaute do pacote (`leiaute-1`, ver `10`) quando ele existe.
+Own specification of the behaviour of the port's entry screens and game panel. It does not reproduce the art of the
+original screens: positions come from the package layout (`leiaute-1`, see `10`) when it exists.
 
-## 1. Telas e fluxo
+## 1. Screens and flow
 
-Tela de 742 × 556; no jogo, o mapa ocupa 742 × 432 em cima e o painel o resto.
+Screen of 742 × 556; in the game, the map takes 742 × 432 at the top and the panel the rest.
 
-| Tela | Componentes (papéis) | Ação | Mensagem | Resposta esperada |
+| Screen | Components (roles) | Action | Message | Expected answer |
 |---|---|---|---|---|
-| Entrada | conta, senha, entrar | Confirmar ou clicar em entrar | conecta ao login, versão, conta + senha cifrada com a chave recebida | lista de servidores, ou aviso ("Conta ou senha erradas.", conta banida, versão) |
-| Servidores | lista, entrar | escolher linha + entrar (ou escolha sozinha se só há um e foi pedido) | pedido de endereço do servidor | endereço + bilhete → conecta ao jogo, envia bilhete, pede lista |
-| Personagens | lista, entrar, criar | escolher + entrar / criar | escolha do personagem | entra no jogo (mapa) |
-| Criação | classes, nome, criar | escolher classe, digitar nome, criar | criação (classe, sexo, cores neutras) | lista atualizada (volta para Personagens) ou aviso |
-| Jogo | mapa, chat, atributos, barra de feitiços | clicar no mapa (andar), clicar no chat e digitar | caminho, fala | movimento, troca de mapa, linhas de chat |
+| Login | account, password, enter | Confirm or click enter | connects to the login, version, account + password encrypted with the received key | list of servers, or a notice ("Conta ou senha erradas.", banned account, version) |
+| Servers | list, enter | choose a row + enter (or the choice alone if there is only one and it was requested) | request for the server's address | address + ticket → connects to the game, sends the ticket, asks for the list |
+| Characters | list, enter, create | choose + enter / create | choice of the character | enters the game (map) |
+| Creation | classes, name, create | choose a class, type a name, create | creation (class, gender, neutral colours) | updated list (back to Characters) or a notice |
+| Game | map, chat, attributes, spell bar | click on the map (walk), click on the chat and type | path, speech | movement, map change, chat lines |
 
-Teclas: texto vai para o campo em foco; Tab passa ao próximo campo; Apagar tira o último caractere; Confirmar age
-como o botão da tela. A senha aparece como asteriscos.
+Keys: text goes to the focused field; Tab moves to the next field; Delete removes the last character; Confirm acts
+like the screen's button. The password appears as asterisks.
 
-## 2. Leiaute
+## 2. Layout
 
-Para cada tela, procura o molde no pacote (`UI_<molde>.json`). Nomes dos moldes usados — **a conferir** com os 295
-moldes reais: entrada `Login`, servidores `ServerList`, personagens `ChooseCharacter`, criação `CreateCharacter`.
-Ligação componente → papel: primeiro pelo nome do componente igual ao papel; senão pela ordem dos tipos (campos de
-texto editável para conta/senha/nome, botões para entrar/criar, listas para lista/classes). Papel que não se achou
-usa o leiaute próprio. Sem molde, tudo usa o leiaute próprio (caixas fixas centradas).
+For each screen, it looks for the template in the package (`UI_<molde>.json`). Names of the templates used — **to be checked** against the 295
+real templates: entry `Login`, servers `ServerList`, characters `ChooseCharacter`, creation `CreateCharacter`.
+Component → role binding: first by the component name equal to the role; otherwise by the order of the types (
+editable text fields for account/password/name, buttons for enter/create, lists for list/classes). A role that is not found
+uses the port's own layout. Without a template, everything uses the port's own layout (fixed boxes, centred).
 
-## 3. Painel do jogo (mínimo de C18)
+## 3. Game panel (minimum of C18)
 
-- Chat: as últimas 6 linhas (`nome: texto`); campo de digitação que ganha foco ao clicar; Confirmar envia no canal
-  geral.
-- Atributos: vida atual/máxima, PA e PM, kamas e carga (usada/máxima), a partir das mensagens de atributos e carga.
-- Barra de feitiços: os feitiços aprendidos com posição na barra, pelo nome do idioma tipado.
-- Rótulo do mapa: "Área (Subárea)" e coordenadas, pelo idioma `maps`.
+- Chat: the last 6 lines (`nome: texto`); a typing field that gets focus on click; Confirm sends to the
+  general channel.
+- Attributes: current/maximum life, AP and MP, kamas and load (used/maximum), from the attribute and load messages.
+- Spell bar: the learned spells with their position on the bar, by the name from the typed language.
+- Map label: "Área (Subárea)" and coordinates, from the `maps` language.
 
-## 4. O que a casca faz
+## 4. What the shell does
 
-A interface devolve pedidos: conectar ao login, trocar para o servidor de jogo, enviar mensagem, e os pedidos do
-estado do jogo (carregar mapa, tocar som). A casca executa; a interface não abre conexões.
+The interface returns requests: connect to the login, switch to the game server, send a message, and the requests from the
+game state (load map, play sound). The shell executes; the interface does not open connections.
 
-## 5. Textos
+## 5. Texts
 
-Todo texto que aparece para quem joga (rótulos, botões, avisos, erros de entrada, ajuda e mensagens do terminal dos
-binários `client` e `headless-client`) está em português do Brasil num lugar só: `retro_game::texts`. A lógica nunca
-escreve texto de jogador no meio do código; usa as constantes e funções de lá. Os textos do conversor (ferramenta do
-autor) ficam em `converter::texts`. Os dados do jogo (nomes de mapas, classes, itens, feitiços) vêm do idioma `pt` do
-pacote, não dessa tabela.
+Every text shown to the player (labels, buttons, notices, entry errors, help and the terminal messages of the
+`client` and `headless-client` binaries) is in Brazilian Portuguese in a single place: `retro_game::texts`. The logic never
+writes player text in the middle of the code; it uses the constants and functions there. The converter's texts (the author's tool)
+stay in `converter::texts`. The game data (names of maps, classes, items, spells) comes from the `pt` language of the
+package, not from this table.

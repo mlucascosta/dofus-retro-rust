@@ -1,47 +1,47 @@
-# 04 — Destino dos SWF: nenhum SWF no jogo em Rust
+# 04 — Destination of the SWF files: no SWF in the Rust game
 
-Regra do autor (19/11/2026): "todo swf também deve virar rust". Leitura adotada: o jogo em Rust não abre nenhum
-arquivo `.swf`. Cada família de SWF tem (1) um formato de destino próprio, (2) um conversor e (3) um leitor em Rust.
-O que é dado ou arte da Ankama convertido fica no **pacote de dados** (`06-pacote-de-dados.md`), fora deste
-repositório; o código que estava dentro dos SWF vira comportamento do motor, escrito a partir de especificação.
+Author's rule (19/11/2026): "every swf must also become rust". Adopted reading: the Rust game opens no `.swf` file.
+Each SWF family has (1) its own target format, (2) a converter and (3) a Rust reader.
+What is Ankama data or art, once converted, stays in the **data pack** (`06-pacote-de-dados.md`), outside this
+repository; the code that was inside the SWF files becomes engine behavior, written from specification.
 
-## Formatos de destino
+## Target formats
 
-| Formato | Para | Especificação | Leitor em Rust |
+| Format | For | Specification | Rust reader |
 |---|---|---|---|
-| `idioma-1` (JSON) | arquivos de idioma | `02-idioma.md` | `retro_data::destination::lang_from_json` |
-| mapa claro (texto) | mapas | `03-mapa.md` | `retro_data::destination::PlainMap::read` |
-| `folha-2` (pasta: `folha.json` + páginas PNG + máscaras) | **toda a arte**: figuras, itens, ilustrações, feitiços, gráficos de mapa, interface, arte do programa | `05-figura.md` | `retro_data::sheet::FrameSheet` (PNG: `retro_data::png`) |
-| `sons-1` (MP3 como veio + `sons/sons.json`) | músicas e efeitos sonoros | `07-sons.md` | `retro_data::sound::SoundIndex` |
-| peças do mapa (calculadas) + folhas de `graficos-de-mapa/` | desenhar um mapa | `08-graficos-de-mapa.md` | `retro_data::map_graphics` |
-| `efeito-1` (`efeito.json` ao lado da folha) | feitiços, auras, cinemáticas | `09-efeitos.md` | `retro_data::effect::Effect` |
-| `leiaute-1` (um JSON por tela) | moldes de tela do programa | `10-interface-e-leiautes.md` | `retro_data::layout::Layout` |
-| `documento-1` (JSON) | documentos e tutoriais | `10-interface-e-leiautes.md` | `retro_data::destination::document_from_json` |
-| índice `pacote-1` | o pacote inteiro | `06-pacote-de-dados.md` | `retro_data::pack::DataPack` |
+| `idioma-1` (JSON) | language files | `02-idioma.md` | `retro_data::destination::lang_from_json` |
+| plain map (text) | maps | `03-mapa.md` | `retro_data::destination::PlainMap::read` |
+| `folha-2` (folder: `folha.json` + PNG pages + masks) | **all the art**: figures, items, illustrations, spells, map graphics, interface, program art | `05-figura.md` | `retro_data::sheet::FrameSheet` (PNG: `retro_data::png`) |
+| `sons-1` (MP3 as it came + `sons/sons.json`) | music and sound effects | `07-sons.md` | `retro_data::sound::SoundIndex` |
+| map pieces (computed) + sheets from `graficos-de-mapa/` | draw a map | `08-graficos-de-mapa.md` | `retro_data::map_graphics` |
+| `efeito-1` (`efeito.json` next to the sheet) | spells, auras, cutscenes | `09-efeitos.md` | `retro_data::effect::Effect` |
+| `leiaute-1` (one JSON per screen) | screen templates of the program | `10-interface-e-leiautes.md` | `retro_data::layout::Layout` |
+| `documento-1` (JSON) | documents and tutorials | `10-interface-e-leiautes.md` | `retro_data::destination::document_from_json` |
+| `pacote-1` index | the whole pack | `06-pacote-de-dados.md` | `retro_data::pack::DataPack` |
 
-## Mapa claro
+## Plain map
 
-Texto UTF-8 (só ASCII na prática), uma linha `campo = valor` por campo: `id`, `width`, `height` e, quando houver,
-`backgroundNum`, `ambianceId`, `musicId`, `bOutdoor`, `capabilities`; a última linha é `mapData = ` seguida das
-células em claro (10 símbolos cada, ver `03-mapa.md`). É exatamente o que a ferramenta de decifração
-grava, então os dois caminhos se misturam sem conversão.
+UTF-8 text (only ASCII in practice), one line `campo = valor` per field: `id`, `width`, `height` and, when present,
+`backgroundNum`, `ambianceId`, `musicId`, `bOutdoor`, `capabilities`; the last line is `mapData = ` followed by the
+cells in plain form (10 symbols each, see `03-mapa.md`). It is exactly what the decryption tool writes, so the two
+paths mix without conversion.
 
-## Idioma em JSON
+## Language in JSON
 
-`{"formato": "idioma-1", "variaveis": {...}}`. Cada variável do arquivo de idioma vira um valor JSON: objeto,
-lista, texto, número, booleano ou nulo (indefinido vira nulo). Chaves numéricas continuam texto.
+`{"formato": "idioma-1", "variaveis": {...}}`. Each variable of the language file becomes a JSON value: object,
+list, text, number, boolean or null (undefined becomes null). Numeric keys remain text.
 
-## Código embutido que vira comportamento do motor
+## Embedded code that becomes engine behavior
 
-Resumo por família, sem copiar código:
+Summary per family, without copying code:
 
-| Família | O que o código faz | Comportamento a especificar |
+| Family | What the code does | Behavior to specify |
 |---|---|---|
-| figuras (`clips/sprites`) | pinta peças pela casa de cor do jogador; toca som em certos quadros; avisa fim de animação; encaixa acessórios | pintura por máscara; eventos por quadro e encaixes na folha (`05`) |
-| itens (`clips/items`) | pinta peças pela cor do corpo, da cabeça ou da parte de baixo (equipamento usado) | mesma pintura por máscara, com as casas do portador |
-| ilustrações (`artworks/big`, `faces`, `breeds`) | pintam cabelo, pele, roupa pelas cores do personagem | idem |
-| feitiços (`clips/spells`) | animação procedural: posição de origem e destino na célula, ângulo, números aleatórios, clipes criados e removidos a cada quadro | tipo de comportamento em `efeito.json` (`09`) + executor no motor para `orientado` e `particulas` |
-| auras | temporizadores e escolha aleatória | idem, simplificado |
-| gráficos de mapa (`gfx`) | objetos animados com quadro aleatório; alguns pintados | animação de objeto com início aleatório |
-| documentos e tutoriais (`data/docs`, `data/tutorials`) | só gravam campos (título, páginas, ações) | `documento-1` (`10`) + tela própria |
-| programa (`loader`, `preloader`, `modules/core`, `soma`) | é o jogo inteiro | o próprio porte (`PORTE.md`) |
+| figures (`clips/sprites`) | paints parts by the player's color cell; plays sound on certain frames; signals end of animation; attaches accessories | painting by mask; per-frame events and attachment points in the sheet (`05`) |
+| items (`clips/items`) | paints parts by the body, head or lower-body color (equipment worn) | same mask painting, with the wearer's cells |
+| illustrations (`artworks/big`, `faces`, `breeds`) | paint hair, skin and clothing by the character's colors | same |
+| spells (`clips/spells`) | procedural animation: origin and destination position in the cell, angle, random numbers, clips created and removed on every frame | behavior type in `efeito.json` (`09`) + engine executor for `orientado` and `particulas` |
+| auras | timers and random choice | same, simplified |
+| map graphics (`gfx`) | animated objects with a random frame; some painted | object animation with a random start |
+| documents and tutorials (`data/docs`, `data/tutorials`) | only store fields (title, pages, actions) | `documento-1` (`10`) + own screen |
+| program (`loader`, `preloader`, `modules/core`, `soma`) | is the whole game | the port itself (`PORTE.md`) |

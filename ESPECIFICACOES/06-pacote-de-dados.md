@@ -1,34 +1,34 @@
-# 06 — Pacote de dados
+# 06 — Data package
 
-Tudo o que é visual e sonoro do Dofus Retro (figuras, animações, ilustrações, itens, feitiços, chão e objetos de
-mapa, interface, músicas e efeitos) e todos os dados (idioma, mapas, documentos) chegam ao jogo em Rust por uma pasta:
-o **pacote de dados**. Ele é gerado no computador do autor, a partir dos arquivos do jogo que ele tem
-(por uma ferramenta de geração fora deste repositório), e **nunca entra em repositório**. O jogo acha o pacote pela
-variável de ambiente `DOFUS_RETRO_DADOS`.
+Everything visual and audio in Dofus Retro (figures, animations, illustrations, items, spells, map floor and objects,
+map interface, music and effects) and all the data (language, maps, documents) reach the game in Rust through one folder:
+the **data package**. It is generated on the author's computer, from the game files he has
+(by a generation tool outside this repository), and **never goes into a repository**. The game finds the package through the
+environment variable `DOFUS_RETRO_DADOS`.
 
-## Pastas
+## Folders
 
 ```
 <pacote>/
-  pacote.json                         índice (abaixo)
+  pacote.json                         index (below)
   idioma/<tipo>_<língua>.json         idioma-1                       (02)
-  mapas/<id>_<data>.txt               mapa claro                     (03)
+  mapas/<id>_<data>.txt               plain map                      (03)
   figuras/<caminho>/                  folha-2                        (05)  clips/sprites (+ accessories, chevauchor)
   itens/<tipo>/<n>/                   folha-2                        (05)  clips/items
   ilustracoes/<sub>/<n>/              folha-2                        (05)  clips/artworks
   feiticos/<n>/, feiticos/icons/<n>/  folha-2 + efeito.json          (05, 09)
-  graficos-de-mapa/<g1..o12|cell>/    folha-2, uma animação por número (08)
+  graficos-de-mapa/<g1..o12|cell>/    folha-2, one animation per number (08)
   graficos-de-mapa/fundos/<nome>/     folha-2                        (08)  clips/maps
   interface/clips/<...>/              folha-2 (+ efeito.json, fluxo.mp3) (10)
-  interface/data/docs/swf/<n>/        folha-2 (imagens dos documentos)
-  interface/programa/<nome>/          folha-2 da arte do programa + moldes/UI_<tela>.json e moldes/<composto>.json
-                                      + estilos.json (estilos-1) no loader (10, 16)
+  interface/data/docs/swf/<n>/        folha-2 (document images)
+  interface/programa/<nome>/          folha-2 of the program art + moldes/UI_<tela>.json and moldes/<composto>.json
+                                      + estilos.json (estilos-1) in the loader (10, 16)
   documentos/<nome>.json, tutoriais/<nome>.json   documento-1      (10)
   sons/musicas/*.mp3, sons/efeitos/*.mp3, sons/sons.json          (07)
-  _conversao/<perfil>.jsonl, <perfil>.log   registro dos conversores (retomada, falhas, medidas)
+  _conversao/<perfil>.jsonl, <perfil>.log   converter log (resume, failures, measurements)
 ```
 
-## Índice `pacote.json`
+## Index `pacote.json`
 
 ```json
 {"formato": "pacote-1", "versao_do_jogo": "1.39.8", "gerado_em": "",
@@ -42,16 +42,16 @@ variável de ambiente `DOFUS_RETRO_DADOS`.
  ]}
 ```
 
-- `id` único e estável; `caminho` relativo, sem `..`; `familia` é uma das 17 linhas da tabela "Destino de cada SWF"
-  do `PORTE.md` (`retro_data::pack::FAMILIES`).
-- `estado`: `convertido` (o destino existe: arquivo, ou pasta não vazia), `falhou` (o registro do conversor diz que
-  a última tentativa falhou; `motivo` traz o porquê) ou `pendente`.
-- Tipos: `idioma`, `mapa`, `figura`, `ilustracao`, `item`, `feitico`, `grafico_de_mapa`, `interface`, `musica`,
+- `id` unique and stable; `caminho` relative, without `..`; `familia` is one of the 17 rows of the "Destination of each SWF" table
+  in `PORTE.md` (`retro_data::pack::FAMILIES`).
+- `estado`: `convertido` (the target exists: a file, or a non-empty folder), `falhou` (the converter log says the last attempt
+  failed; `motivo` gives why) or `pendente`.
+- Types: `idioma`, `mapa`, `figura`, `ilustracao`, `item`, `feitico`, `grafico_de_mapa`, `interface`, `musica`,
   `efeito_sonoro`, `ambiente`, `documento`, `tutorial`.
-- **Todo recurso do jogo original tem entrada**, convertido ou não: cada `.swf` do cliente (exceto idioma e os dois de
-  áudio) e cada som (do `sons/sons.json`, quando os sons já foram extraídos; antes disso, das listas do idioma
-  `audio`). Assim o pacote diz sozinho o que falta. Gerado por `retro-converter index <cliente> <pacote>`.
-- `retro-converter completeness <pacote>` imprime a tabela por família (total, convertidos, falhas, pendentes, %);
-  `DataPack::completeness()` dá os mesmos números.
-- Versão: o campo `formato` muda quando o formato muda de jeito incompatível; o leitor recusa formato desconhecido.
-  `familia` e `falhou` foram acrescentados sem trocar a versão (índices antigos leem com família vazia).
+- **Every resource of the original game has an entry**, converted or not: each `.swf` of the client (except language and the two audio ones) and
+  each sound (from `sons/sons.json`, when the sounds have already been extracted; before that, from the `audio` lists of the language).
+  This way the package says by itself what is missing. Generated by `retro-converter index <cliente> <pacote>`.
+- `retro-converter completeness <pacote>` prints the table per family (total, converted, failures, pending, %);
+  `DataPack::completeness()` gives the same numbers.
+- Version: the `formato` field changes when the format changes in an incompatible way; the reader refuses an unknown format.
+  `familia` and `falhou` were added without changing the version (old indexes read with an empty family).
