@@ -17,15 +17,14 @@ Each file becomes **one sheet** (`05-figura.md`) with one animation per exported
 
 **Map background (`backgroundNum`).** The background is a symbol of the ground library, with the same number: look up
 `backgroundNum` among the `g*` sheets (`g1` before `g2`), by the `numero` field. The symbol's code (`simbolo`) is an
-internal number of the SWF file and is **not** the background's number: the background is never chosen by it (iteration 97 did this and
-picked the wrong piece, `2_0` of `fundos/0`). Background 71 = the animation `71` of `g1` (994 × 620, anchor 21.25 / 18.25).
+internal number of the SWF file and is **not** the background's number: the background is never chosen by it. Background 71 = the animation `71` of `g1` (994 × 620, anchor 21.25 / 18.25).
 Since the library is the same as the ground's, number 71 is the same symbol the ground would use.
 
 Drawn at zoom 1 (pixels of the original client); the anchor is the origin of the symbol, which the program places at the point of
 the cell given by `screen_position`.
 
-There are repeated numbers among the object files (646, according to the dossier). `MapGraphics` uses the first one in the
-alphabetical order of the folders; **which one the program uses has not been checked** (the files are gathered by another file, which
+There are repeated numbers among the object files (646 numbers). `MapGraphics` uses the first one in the
+alphabetical order of the folders; **which one the program uses is not checked** (the files are gathered by another file, which
 imports the twelve).
 
 ## Cell bits (complement to `03-mapa.md`)
@@ -59,9 +58,8 @@ For each **active** cell, at the position of `screen_position` (`03-mapa.md`):
 `map_pieces(&PlainMap)` returns exactly this list (layer, cell, number, x, y, rotation, scale, fixed frame,
 interactive, depth). The corner of a piece without rotation is `origem − âncora ÷ zoom` (`screen_corner`).
 
-## Check on the real files
+## Conversion check
 
-20 files, 20 converted (the `dungeon`, with no exported name, failed on the first pass and converted after the
-fix that takes it whole). 7,540 symbols, 21,660 frames — equal to the number of frames the files declare;
-anchor checked in all; 251 symbols come out empty (248 of them have no drawing at all in the file). 228 MB of output,
-8 min 20 s (one process).
+All 20 files convert (the `dungeon` file, with no exported name, is taken whole). The result has 7,540 symbols and
+21,660 frames, equal to the number of frames the files declare; the anchor is checked in all of them; 251 symbols come
+out empty (248 of them have no drawing at all in the file). Output: 228 MB.
