@@ -118,7 +118,7 @@ fn every_spell_of_every_class_is_played_in_a_fight_and_takes_effect() {
                         f.max_life = FOE_LIFE;
                     }
                     set_mp_ap(&mut fight, 1, PLENTY.1, PLENTY.0);
-                    // a spell that needs a state (the Pandawa's drunk ones) is cast in it; how the class gets the state
+                    // a spell that needs a state (class 12's drunk ones) is cast in it; how the class gets the state
                     // is checked apart
                     if let Some(f) = fight.fighters.iter_mut().find(|f| f.id == 1) {
                         for st in &level.needed_states {
@@ -203,10 +203,10 @@ fn every_spell_of_every_class_is_played_in_a_fight_and_takes_effect() {
 }
 
 #[test]
-fn the_pandawa_gets_drunk_with_its_own_spell() {
+fn class_12_gets_drunk_with_its_own_spell() {
     let Some(pack) = std::env::var_os("DOFUS_RETRO_DADOS").map(std::path::PathBuf::from) else { return };
     let Ok(all) = spells::load(Some(&pack.join("servidor"))) else { return };
-    // Picole (686), the spell that makes the Pandawa drunk: state 1, which its drunk spells need
+    // spell 686, the one that makes class 12 drunk: state 1, which its drunk spells need
     const DRINK: u32 = 686;
     const DRUNK: i64 = 1;
     let known = [Starting { spell: DRINK, level: 6, place: 1 }];

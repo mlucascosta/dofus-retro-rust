@@ -434,7 +434,7 @@ mod tests {
                     && rule.steps.iter().any(|s| matches!(s, crate::scripts::Step::Teleport { map, .. } if *map == to))
             })
         };
-        // (npc, first room): Tynril, Otomai, Rasboul, Kimbo, Hesque, Koolich, rainbow Blop, castle rats, wabbits, Nowel x3
+        // (npc, first room) for each dungeon opened by talk
         let doors = [
             (943, 10807),
             (942, 11067),
@@ -453,7 +453,7 @@ mod tests {
             assert!(by_npc(npc, room), "NPC {npc} leads to no room {room}");
             assert!(dungeons.rooms.contains_key(&room), "{room} is no room of a dungeon");
         }
-        // the castle of the wabbit king (the three pieces) and the dreggon sanctuary (two keys, taken)
+        // the dungeon opened by three worn pieces and the one opened by two keys (taken)
         let castle = cells.effects_at(822, 356, crate::cell_actions::Trigger::Step);
         assert_eq!(castle.last(), Some(&crate::cell_actions::Effect::Teleport { map: 1767, cell: 394 }), "{castle:?}");
         assert_eq!(castle.iter().filter(|e| matches!(e, crate::cell_actions::Effect::Needs(_))).count(), 3);

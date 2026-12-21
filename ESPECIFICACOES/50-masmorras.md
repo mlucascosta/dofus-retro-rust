@@ -1530,8 +1530,8 @@ Each stand-in in list (b) 1 to 6 of `PORTE.md` was looked for in the dump's tabl
 
 ## 10. The 14 dungeons with no list keeper (21/12/2026)
 
-Wabbit, Castelo do Wa Wabbit, Ratos do Castelo de Amakna, Dreggon, Tynril, Otomai, Gruta Hesque, Goulet do Rasboul,
-Kimbo, Koolich, Blop Real and the three of Nowel have no `E` record in `masmorras.txt`: their door is an NPC's own
+Fourteen dungeons (the keeper NPCs and cells listed below, three of them seasonal)
+have no `E` record in `masmorras.txt`: their door is an NPC's own
 talk (Lua scripts with answers built by item, worn set or cell and direction) or a map cell
 that asks for keys. The rooms (`S`) were already in the package; the entry was missing.
 

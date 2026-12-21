@@ -606,7 +606,7 @@ fn a_fighter_line_settles_the_side_without_placement_cells() {
     assert!(!f.fighters.contains_key(&-77), "a line for a fighter not put on the map does not make one");
 }
 
-/// A summon comes as action 181 with the new fighter as a map line (the creature of an osamodas, line from a real
+/// A summon comes as action 181 with the new fighter as a map line (the creature of a summoner class, line from a real
 /// fight): the client puts it on the map, on its cell, so it is drawn and its cell counts as taken.
 #[test]
 fn a_summoned_creature_enters_the_map_on_its_cell() {

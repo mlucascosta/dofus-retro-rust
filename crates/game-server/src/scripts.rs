@@ -26,7 +26,7 @@ pub enum State {
     Breed(u32),
     /// The bag holds at least one of this item model.
     Holds(u32),
-    /// The character wears this item model (the keeper of the wabbit dungeon lets in only who wears the hat, the cloak and
+    /// The character wears this item model (a dungeon keeper lets in only who wears the hat, the cloak and
     /// the staff of the set, spec 50).
     Wears(u32),
     /// The account of the character has at least this many friends (spec 23 §4).

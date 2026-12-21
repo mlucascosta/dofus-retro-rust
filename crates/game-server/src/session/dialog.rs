@@ -1066,7 +1066,7 @@ mod tests {
         assert_eq!(realm.place_of(1), Some((1002, 300)));
     }
 
-    /// The keeper of the wabbit dungeon lets in only who wears the set: an item in the bag is not enough.
+    /// A dungeon keeper lets in only who wears the set: an item in the bag is not enough.
     #[test]
     fn a_wear_rule_holds_only_for_an_item_the_character_wears() {
         let (mut realm, mut s) = teaching();

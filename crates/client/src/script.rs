@@ -1173,7 +1173,7 @@ impl Script {
                     Self::click_cell(app, cell);
                     return Some(format!("summons with spell {spell} on cell {cell}"));
                 }
-                // then the summons are made stronger, as an osamodas plays them: a spell that neither hurts nor
+                // then the summons are made stronger, as a summoner class plays them: a spell that neither hurts nor
                 // summons (more AP or MP, more power, less damage taken, a heal) on one of my summons, the most hurt
                 // one first; each spell once a turn
                 let mine: Vec<&retro_game::fight::Fighter> = f
