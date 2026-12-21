@@ -59,7 +59,7 @@ For each **active** cell, at the position of `screen_position` (`03-mapa.md`):
 `map_pieces(&PlainMap)` returns exactly this list (layer, cell, number, x, y, rotation, scale, fixed frame,
 interactive, depth). The corner of a piece without rotation is `origem − âncora ÷ zoom` (`screen_corner`).
 
-## Check on the real files (19/11/2026, cloud, 2 cores)
+## Check on the real files
 
 20 files, 20 converted (the `dungeon`, with no exported name, failed on the first pass and converted after the
 fix that takes it whole). 7,540 symbols, 21,660 frames — equal to the number of frames the files declare;

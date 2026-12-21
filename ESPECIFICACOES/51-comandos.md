@@ -37,7 +37,7 @@ console, the character's text line accepts the suffix `:g<número>` (before the 
   2 success.
 - Each console line from a character with a group is recorded in the server log (account, character, line).
 
-### Loop 1 — commands ported
+### commands ported
 
 | Command | Effect |
 |---|---|
@@ -69,7 +69,7 @@ refuses (pending item).
 Test order: help, all, noall, staff/admin, deblo, infos, master/maitre/maître/maestro, pass, interval,
 start/astrub, walkfast, vip, savepos, transfert, banque, groupe, event, auction.
 
-### Loop 1 — ported
+### ported
 
 | Command | Effect |
 |---|---|
@@ -80,7 +80,7 @@ start/astrub, walkfast, vip, savepos, transfert, banque, groupe, event, auction.
 | `.savepos` | returns to the save point (does not act in a fight) |
 | `.start` / `.astrub` | goes to map 952, cell 250 (does not act in a fight) |
 
-## 4. Pending items (loop 1)
+## 4. Pending items
 
 - The output texts are not in the reference (the game has them in translation files of a specific server); only the effect counts.
 - The console's `INFOS` in the game also lists the virtual machine's memory and threads: not applicable.
@@ -94,7 +94,7 @@ start/astrub, walkfast, vip, savepos, transfert, banque, groupe, event, auction.
 - `TP` to an offline target, and the target that only enters the game after the teleport (still without `GI`): no handling.
 - The console commands have no rate limit; the game does not either.
 
-## 5. Loop 2 — commands ported
+## 5. commands ported
 
 Target of a command: the game looks for the character **online** by name; where the text says "or the own one" it is because the game
 falls back to the character itself when the name does not exist (and does not reply with an error).
@@ -120,7 +120,7 @@ Pending items:
 - `KAMAS` and `LEVEL` with a name that is not online fall back to the own character, as in the game.
 - `SETGROUPE`: the game only looks for characters online; here too.
 
-## 6. Loop 3 — commands ported
+## 6. commands ported
 
 | Command | Effect |
 |---|---|
@@ -147,7 +147,7 @@ Pending items:
   (`…TRIGGER`), the fight-map ones (`…FIGHTPOS`, `…SF`), the mission, crafting and guild ones, the sub-area monster ones
   and the raw packet ones (`SEND…`).
 
-## 7. Moderation and lookup batch 1 (18/12)
+## 7. Moderation and lookup batch 1
 
 Code in `session/console_admin.rs`; state in `moderation.rs` (in the `Presence`); replies to the player in Portuguese in
 `retro_game::texts` (`admin_*`). One test per command.
@@ -174,7 +174,7 @@ Code in `session/console_admin.rs`; state in `moderation.rs` (in the `Presence`)
 Pending items: IP commands (`BANIP`, `BANBYIP`, `UNBANIP`, `MUTEIP`, `UNMUTEIP`; the game server does not store the IP), `KICKFIGHT`,
 `RENAMEPERSO` (the name is the key of the objects), `SPAWN` (§6), `XPJOB`, `LJOB` and the rest of set 2.
 
-## 8. Administration batch 2 (18/12)
+## 8. Administration batch 2
 
 Code in `session/console_lot2.rs`; replies in Portuguese in `retro_game::texts` (`admin_*`). One test per command.
 
@@ -211,7 +211,7 @@ Pending items of set 2:
 - `RENAMEPERSO`: whoever is online sees the old name until they enter again; the name is the key of the objects and of the stall (done)
   and of nothing else the server stores by name (to check when the name stops being a key).
 
-## 9. Batch 2 of player commands (18/12)
+## 9. Batch 2 of player commands
 
 | Command | Effect |
 |---|---|
@@ -230,7 +230,7 @@ Pending items: `.groupe` (group with the other characters of the same connection
 `LISTMAP`: lists the maps that are in the same world position as the map of whoever types, `número | ` for each one, by the
 world position table of the importer (spec 46 §31); without a position for the map, a line warns.
 
-## 10. Batch 3 of administration and the group (18/12, T292)
+## 10. Batch 3 of administration and the group
 
 Code: `session/console_lot3.rs` (commands), `edits.rs` (adjustments to the commands, memory only: the server goes back to the tables on restart),
 `parties.rs` and `session/party.rs` (group). Texts in `retro_game::texts` (block "Console, lote 3").
@@ -284,7 +284,7 @@ runs.
 Pending items of set 3: solved in set 4 (§11), except `GSMOBSUBAREA` and `ADDMOBSUBAREA`, which only store the numbers (the
 group draw does not read them), and the pen cells of `A1` and `C1`, which do not yet enter the real pen.
 
-## 11. Batch 4 (T296, 18/12/2026): the last commands and the real effects
+## 11. Batch 4 : the last commands and the real effects
 
 With this set the catalog closes at 158 of 158 commands (module `session/console_lot4.rs`; one test per command).
 

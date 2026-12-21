@@ -85,7 +85,7 @@ as a rule.
 - **Walking to the cell** before `GA500`: pending; the game does not check distance on this path.
 - **Skill without a trade**: skill 102 with a fixed reward, no trade. Left for later.
 
-## 7. Port (round 2): pure rules in `crates/game-server/src/jobs.rs`
+## 7. Port : pure rules in `crates/game-server/src/jobs.rs`
 
 - `meets_level`: the trade must be known (level greater than zero) and the level must reach the minimum (§2, step 4).
 - `gather_time_ms`: 12000 minus 100 per level above the minimum, `None` without a level (§3).
@@ -97,7 +97,7 @@ Drawing: the seed is given by the caller, as in the spells (`spells.rs`). The te
 seeds and that both extremes come out. Two wrong expectations of mine were corrected before the commit (trade 0 cannot
 draw; level 30 with minimum 10 gives 10000 ms). The formula did not change.
 
-## 8. Stop (round 3): wiring in `session/` not done
+## 8. Stop : wiring in `session/` not done
 
 The `GA500` action still falls into `_ => Reply::default` of `session/` (line 290 in the game-message branch), so the
 client receives nothing. To connect gathering, the following is missing, in this order:
@@ -123,7 +123,7 @@ object, time passed by the test clock). With 5 and 6 missing, the work stays on 
 Extra pending item: skill 161 appears twice in the miner's list (§6). Any generated table has to say
 which of the two counts (the last recorded) or leave Bauxita out, with a warning.
 
-## 9. Game trade data (round 2 of imp2)
+## 9. Game trade data
 
 **Source and method.** The numbers of this section come from the game's trade tables, read by the reader of spec 46 §7
 (without running anything). The importer writes the files of spec 46 §8. None of this goes into the repository.
@@ -175,7 +175,7 @@ When the two diverge, what the tables bring counts. The divergence stays as a pe
 7. **Object without animation**: object 39 (the farmer's skill list brings it) has no animation time in the
    data. Without it, the swap does not return by itself. Pending: what the game does in that case.
 
-## 10. Round 3 of imp2: gathering tables in the server (partial)
+## 10. of imp2: gathering tables in the server (partial)
 
 **What this section does.** The server reads the four tables of spec 46 §8 (`coleta-pericias.txt`, `ferramentas-oficios.txt`,
 `animacoes-coleta.txt` and `experiencia-oficios.txt`) and answers the queries the rule needs: the skill of an object,
@@ -208,7 +208,7 @@ level); the tool rule with `none`.
 - Fisherman (spec 46 §8, P12).
 - The pending items of spec 45 §9 (object names, missing animation, alchemist).
 
-## 11. Fishing (round 1 of the fisherman): pure rules
+## 11. Fishing : pure rules
 
 **Why it is another rule.** The fisherman (trade 36) does not follow the common gathering of §2 and §3. Each fishing skill has its
 own base time, luck, item choice and tool. The common gathering stays the same.
@@ -250,7 +250,7 @@ come only from the game's data. The guide does not describe the time with succes
 6. **Failure message**: pending (same as §2, step 4).
 7. **Reading order of the data**: the fishing table uses local names that other trades also use. The importer
    (spec 46 §9) only reads fishing if its file comes last among those that define the same names; see spec 46 P16.
-## 12. Round 4 (g1): object state per cell, timer and `GA500` in the server
+## 12. (g1): object state per cell, timer and `GA500` in the server
 
 Gathering is wired into the server: the object of each cell has a state, a map timer changes this
 state by itself and sends `GDF` to whoever is on the map, and `GA500` runs from start to end (item, XP,
@@ -369,7 +369,7 @@ game does for whoever enters a map with objects outside the initial state). The 
 - **Graphic with no animation line** (§9, item 7): refused, with no packet, as the game does (without animation there is no state
   to change).
 
-## 13. Round 5 (g2): reward packets, trade level-up and interruption
+## 13. (g2): reward packets, trade level-up and interruption
 
 Rules of the reference game (packet order and checks), in this project's words. This section
 corrects two points of §12: (a) the `IQ` goes only to the character who gathered, not to the whole map (§13.1); (b) the game
@@ -790,7 +790,7 @@ taking part notifies `+` with the leftover, taking all notifies `-`; with no rec
 missing the second of three ingredients, the first leaves and the third stays; `EK` does not answer before 500 ms and answers
 in the first cycle after; putting in an ingredient during the wait is ignored; `EV` during the wait cancels.
 
-## 19. One gathering at a time, full bag, time zone and trade options `JO` (T270)
+## 19. One gathering at a time, full bag, time zone and trade options `JO`
 
 - **One gathering at a time (closes §13.4).** The reference lets the second one start; the official game does not let the character act in
   two places. The second is followed: with a gathering or fishing in progress, a new `GA500` answers nothing (as any refusal)

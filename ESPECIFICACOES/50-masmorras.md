@@ -262,7 +262,7 @@ replaces the map's fixed group list, as the game does when loading).
   their turns) and leave through 177 with item 1728 (notice `021`) on 1856, cell 226. At level 30 the group also wins (one
   draw); at 25 and at 20 it loses in one of the rooms.
 
-  **a later change.** (1) **Key earned in the game:** `character_plays_quest_151_and_spends_the_key_it_pays_on_the_guardian_of_the_second_dungeon_over_sockets`
+  (1) **Key earned in the game:** `character_plays_quest_151_and_spends_the_key_it_pays_on_the_guardian_of_the_second_dungeon_over_sockets`
   plays quest 151 to the end (item 1568 comes from step 267, notice `021`), walks the real exits from the last fight to 1856 and spends
   that key on guardian 174 (question 660, answer 564, notice `022`, cell 409 of room 2073), without `ITEM`. **(script without substitute):**
   the NPC 810's script is now the real one, generated from the reference script (`roteiros-npc.txt`, Astrub zone, `810|-|0|ask:3353:2987,2988`):
@@ -285,7 +285,7 @@ replaces the map's fixed group list, as the game does when loading).
   does not restart the map when the players leave. **Missing:** a character (or group) grown only through real fights to the level that
   wins the rooms (30 in four, about 100 alone).
 
-  **a later change.** Growth through real fights gained a group routine (`PartyGrind` in `incarnam_birth.rs`): four newborns of
+  Growth through real fights gained a group routine (`PartyGrind` in `incarnam_birth.rs`): four newborns of
   class 8 are born in Incarnam without the `LEVEL` console (player accounts), fight together (the leader walks to the group, the others
   enter with `JoinFight`, each plays their turn), spend capital and spell points at each level like `grow_character`
   (element of the three best spells of the final level; capital in the element up to the cap of one point per level and the rest in
@@ -384,7 +384,7 @@ replaces the map's fixed group list, as the game does when loading).
   8545 and `TP 10352 123` via the console) to see only the dungeon in about 3 minutes; `--from N` works in both.
 
 
-## T201: recording per turn, window exit and end-to-end proof
+## recording per turn, window exit and end-to-end proof
 
 - `--record` records a frame at the start of each player turn in the fight (`record::new_turn`, one per value of `my_turns`),
   besides the placement and the step swaps; the names stay numbered in order.
@@ -393,7 +393,7 @@ replaces the map's fixed group list, as the game does when loading).
 - The ignored test `the_client_script_plays_incarnam_at_level_200_to_the_end_of_the_dungeon` (client without a window against the
   Rust server, with the real package) passed in 1122.73 s (about 19 min), with no cause change to fix.
 
-## T203 (group of four newborns up to level 30: measured, not closed)
+## Group of four newborns up to level 30: measured, not closed
 
 Test `#[ignore]` `four_newborns_grown_by_real_fights_play_quest_151_and_win_the_second_dungeon_over_sockets`, `GRIND_LOG=1`,
 real package, `--release`. Fixes only in the test (the engine did not change; the experience formula did not diverge from the reference):
@@ -410,7 +410,7 @@ level limit (fights 248, 251 and 237 in three runs). It is still unknown whether
 the four's life (the test does not spend points beyond `AB`/`SB`) or a divergence of the engine; next step: measure damage and life
 per turn of this fight against the reference before going on to levels 15 to 30.
 
-## T204 (the group of four reaches level 30 in the game; the quest 151 phase not yet)
+## The group of four reaches level 30 in the game; the quest 151 phase not yet
 
 **Ally death in a won fight.** In the reference, the winner who fell during the fight leaves it with 1 life, without loss
 of energy (the loss and the return to the save point are only for whoever loses or leaves) and sharing the experience like the
@@ -429,7 +429,7 @@ quest 151 (`play_quest_151_together`), in a fight on map 488 against the group `
 each member. It remains to see whether it was a real defeat or just an ally falling (the assertion has the same tolerance of growth since
 this stage); a full run takes about an hour.
 
-## T205 (saved state of the level 30 group; the climb was left unfinished)
+## Saved state of the level 30 group; the climb was left unfinished
 
 **Done.** The long test (`four_newborns_grown_by_real_fights_...`) now, after the climb, copies the state file of the
 server itself (`estado.redb`, written by it at each fight and each exit) to `PARTY_STATE` (default
@@ -445,7 +445,7 @@ about 21, at 1h54) and was ended by SIGTERM; the log ends in repetitions of «th
 of (62 min) did not show. Missing: find out why `pick_map`/travel insists on map 2060 (skip the map when the exit
 is closed), produce the saved state once and then run the second test.
 
-## T206 (the 62 min climb closes; quest 151 in group not yet)
+## The 62 min climb closes; quest 151 in group not yet
 
 **Exit 450 of map 2060 (and 192 of 1866).** Not an engine divergence: the exit is the package's (`2060:450>2059:71`) and the
 path exists; what closes it is the test, which only fights groups it beats (`beatable`) and leaves standing groups of 7 and 8
@@ -470,7 +470,7 @@ find out why the fight of the second member alone does not start (saved life, or
 first) and then run the rest of quest 151 and the second dungeon. Saved state of the climb:
 a local save file (`PARTY_STATE`), to be redone with the long test (about 62 min).
 
-## T207 (the second member's solo fight: it was not the engine)
+## The second member's solo fight: it was not the engine
 
 **Cause.** The fight starts and ends normally; member 1 lost because the test's fight player only knew the three
 best spells of the saved state, which cost 6, 6 and 5 AP. The monsters 31 of map 174 drain AP (spell 212) and the member
@@ -492,7 +492,7 @@ The rest of quest 151 and the second dungeon were not played in this stage.
 fulfil the objective with the package's real draw (which gives the pair of 104 only in groups of 6 to 8); it was not removed because that
 requires a fight player who beats those groups alone.
 
-## T208 (the "alone" rule was the engine's, not the reference's; quest 151 in group and the second dungeon close)
+## The "alone" rule was the engine's, not the reference's; quest 151 in group and the second dungeon close
 
 **Reference.** On the reference server the end-of-fight event runs once for each player in the fight
 (`earlyEndfightEvent`), only counts if the player is on the winning side and the fight is against monsters (PvM type), and the "defeat"
@@ -509,7 +509,7 @@ attempts, up to 80 attempts); the stand-in of map 488 (only 104, two per group) 
 (23.6 s in release): quest 151 ends for the four and the ten rooms of the second dungeon fall, without console and without
 writing level, experience or life.
 
-## T209 (quest 151 in group with the package's real draw, without stand-in)
+## Quest 151 in group with the package's real draw, without stand-in
 
 **Stand-ins removed.** The test group's server state (`party_server_state`) no longer swaps the draw of maps
 188 and 488: all maps have the package's groups. With the real draw, two `61` in a group on 188 come out in about 2 % of
@@ -522,12 +522,12 @@ wait for new draws and rest between fights as before. The server did not change 
 rooms of the second dungeon fall (26 s in release), without console and without writing level, experience or life.
 **Long test (from level 1): FAILED in the climb, not in the quest.** With the real draw on all maps the climb does not
 close in 75 min: it stopped at `CLIMB_LIMIT` at level 24 (321 988 experience, 1289 fights, 4500 s), against level 30
-(621 710) in 3665 s of a later change. The difference is the draw: the stand-ins of 188 and 488 (two `61` and two `104` per group)
+(621 710) in 3665 s. The difference is the draw: the stand-ins of 188 and 488 (two `61` and two `104` per group)
 were also the best experience maps of the climb. It was not verified separately (one stage costs 75 min). Missing:
 keep the package's draw only for the quest (or make the climb spend more time on the real maps at level 20 to 30), and
 run the long test again. The stand-in of quest 151 for **one** character (`quest_151_rules`) remains.
 
-## T210 (the climb from 1 to 30 with the real draw: where the time goes)
+## The climb from 1 to 30 with the real draw: where the time goes
 
 **Experience per fight (measured without running the long test).** With the test's map choice model (`PartyGrind::value`) over
 the package's draw, the expected experience per fight of a group of four (per character) on maps up to six exits from the
@@ -551,11 +551,11 @@ its cell), then (b) raise the stay factor and (c) store the rate measured per ma
 choose the map, in place of the value per fight. The long test did not pass; `CLIMB_LIMIT` stays at 75 min. The diff of the
 attempts is only in the stage's working environment, not in the repository.
 
-## T211 (the climb loop: nearest group, measured rate, stay)
+## The climb loop: nearest group, measured rate, stay
 
 **Only the test changed; the engine did not.** (1) On a crowded map, when other groups close the path to the chosen group, the
 leader fights the first group that is on the path (`group_in_way`), in the climb and in the trips, instead of panicking
-(the panic "a path from cell 193 to cell 285" of a later change came from a mate with no route). (2) The stay was raised from 3 to 12
+(the panic "a path from cell 193 to cell 285" came from a mate with no route). (2) The stay was raised from 3 to 12
 (`STAY_FACTOR`). (3) Maps are now ordered by experience per second measured in the stage itself (`MapRate`, decreasing sum
 of experience and seconds per map, with the rests and waits), with a visit estimate (experience of the
 groups the group beats over seconds of fight, wait and walk) calibrated by what the visited maps paid
@@ -567,7 +567,7 @@ at 3543 s, fight 558 on map 5004 against `[(281, 2), (153, 1)]` was lost by the 
 varied maps and draws a risky group that the `cap_sum` margin does not cover. Missing: a smaller margin for groups of three
 monsters from level 15 on, and even so the estimated climb passes 75 min.
 
-## T212 (the 1 to 30 climb closes: respawn checked, margin of three monsters, climb in stretches)
+## The 1 to 30 climb closes: respawn checked, margin of three monsters, climb in stretches
 
 **Respawn: the engine did not change.** Checked against the rule of the reference game (dirty room): when a fight starts
 against a drawn group, the map schedules a return; every 30 s the routine draws a new wait of 120 to 300 s for the
@@ -575,7 +575,7 @@ pending ones and returns a group when the time since scheduling passes it, provi
 the map's limit (fixed groups count separately, and they also enter the count of drawn ones, as the engine already does). The
 reference's average wait stays close to 205 s plus the 30 s granularity (about 218 s); the engine's, 120 to 300 s drawn per
 group and generation, passes 210 s and counts from the victory. It is not slower; the number of groups per map is the one in the
-package's column for both. The climb time of a later change did not come from the engine.
+package's column for both. The climb time did not come from the engine.
 **Test.** (1) `cap_sum` gained the number of monsters in the group: for groups of three or more, from level 15 on, the level sum
 must fit within level + 3 (before level + 5). (2) The climb is resumable: `grow_in_stretches` climbs five levels at a time
 and, with `PARTY_CHECKPOINT_DIR`, copies the server's state to `checkpoint-L<level>.redb` (checked by reading); with
@@ -584,11 +584,11 @@ stretch (`born`). (3) The saved state read the spell list after the map had clea
 with spell points still to spend refused the increase; now the list is read before clearing.
 **Result.** One stretch only, from level 1 to 30, passed: climb in 3859 fights, level 15 in 614 s of the stretch, 20 in 303 s, 25
 in 361 s, 30 in 595 s; the whole test (quest 151 and the ten rooms of the second dungeon included) in 2340 s, far from the
-75 min. The climb became dominated by map 7805 from level 14 on, without the lost fight of a later change.
+75 min. The climb became dominated by map 7805 from level 14 on, without the lost fight.
 **Resumption proven.** A second stretch restarted from the checkpoint of level 25 (`PARTY_RESUME`), climbed only with real
 fights (1940 fights) to level 30 in 572 s and passed quest 151 and the second dungeon: whole test in 598 s.
 
-## T213 (the descent to Astrub and the first Astrub quest with the saved level 30 character)
+## The descent to Astrub and the first Astrub quest with the saved level 30 character
 
 **Survey of the descent.** The exit from Incarnam is already complete in the engine and proven over the network (spec 31 §23): NPC 888 (map
 10318, question 3840, answer 3373, rule `breed:<class>` with `tp:`) leads to the class statue in Astrub, and the cells 198 and
@@ -611,7 +611,7 @@ objective 155 as answer 176 and item 88 in the backpack; 6853 comes from quest 3
 real offer order, which the package does not carry); quests 9, 12 and 147, with craft items, stay without the items from real fights or
 crafting (9 asks for 151, 6868 and 468, made by recipe, none drops from a monster).
 
-## T214 (the quest 25 substitutes checked against the reference)
+## The quest 25 substitutes checked against the reference
 
 Each of the five substitutes of the test of 25 was searched again in the reference (NPC and map scripts, database tables
 and server code). Result: the engine leaves nothing out; **the reference has no behaviour to port** for
@@ -633,7 +633,7 @@ behaviour in the reference (or, for 88, the cost of prospecting), not for lack o
 level 30 state and the level 80 one) still passes.
 
 
-## T215 (survey of the Astrub quests that the reference runs end to end; quest 53 played by the saved level 30 character, without stand-in)
+## Survey of the Astrub quests that the reference runs end to end; quest 53 played by the saved level 30 character, without stand-in
 
 **Criterion.** A mission is «real» when the reference (a) starts it through an NPC or real action, (b) fulfils all its
 objectives on the server, (c) has for every item asked a source reachable by a character of about 30 levels (monster drop from a
@@ -654,7 +654,7 @@ that the reference does not have.
 | Starts for real, but does not close | 4 (3 `later` objectives), 44 (1 `later` and item 6859 with no source), 45 (the talk with NPC 506, which is on no map), 152 (the talk with NPC 813, no map, at step 281) | 4 |
 | Start blocked by `QE!=` | 3, 5, 9, 10, 11, 13, 14, 24, 128, 131, 151 | 11 |
 | Board of 606 | 29, 30, 32, 33, 34, 35, 115 to 119: generic objectives; the sought monster (459, 460, 462, 463, 464, 481, 446, 550, 552, 554, 555) is in no group and the trophy drop is action 4, which nobody draws | 11 |
-| No start in the reference | 7, 8, 12, 15, 16, 19, 20, 21, 25, 27, 36 to 39, 42, 47 to 52, 112, 126, 127, 130, 146 to 150, 157, 281, 304, 446, 471, 493, 494 (a later change and a later change); among them 8, 16, 19, 21, 27, 147 and 281 still ask for items with no source (6815, 6803, 6806 to 6814, 6833 to 6838, 6820 to 6826, 593, 10016, 471) | 37 |
+| No start in the reference | 7, 8, 12, 15, 16, 19, 20, 21, 25, 27, 36 to 39, 42, 47 to 52, 112, 126, 127, 130, 146 to 150, 157, 281, 304, 446, 471, 493, 494 (a later version and a later version); among them 8, 16, 19, 21, 27, 147 and 281 still ask for items with no source (6815, 6803, 6806 to 6814, 6833 to 6838, 6820 to 6826, 593, 10016, 471) | 37 |
 
 Total: 2 real, 63 not. Of those blocked by `QE!=`, 14 and 5 would have real sources for all items (881 and 885 from the 134 and 149 of 7289,
 384 from the 101, 387 and 388 from the 104, 1690 from the 159 and 407 from the 103 of 7375 at 8 zaap changes; 365, 385 and 377 from the 52, 101 and 59 and the 47 of 3676 for 5), but
@@ -674,7 +674,7 @@ four, as the climb does.
 **Missing:** the original game leaves the level 30 character without an Astrub quest that has an item and a playable fight without stand-in (only 43 and 53, without item);
 the ones blocked by `QE!=` depend on a different reading of the condition (spec 41 §26 follows the reference's table).
 
-## T216 (the `QE!=` condition checked in the reference; none of the 11 blocked quests really starts)
+## The `QE!=` condition checked in the reference; none of the 11 blocked quests really starts
 
 **Finding.** The reading of §26 of spec 41 is right: the reference's condition evaluator returns, for `QE` without the quest,
 «the operator contains `==`» (`!=` does not hold) and, with it, «completed». But the reason 14 and 5 do not start is not the condition. The
@@ -690,14 +690,14 @@ run with an `avail:<n>` rule, which is a stand-in.
 **Missing.** When the script generator reads quest 18 (NPC 196 at 7388: questions 985/986, answer 685 that starts it; steps 55,
 57 and 58: discover, defeat a 182 and bring items 1746 and 1747), it is the candidate for an Astrub quest with a real start and item.
 
-## T217 (the original client's dialog table starts the quests that the reference's script does not start; 14 played by the saved group of four, without stand-in)
+## The original client's dialog table starts the quests that the reference's script does not start; 14 played by the saved group of four, without stand-in
 
 **Quest 18 is not played.** The script of NPC 196 starts quest 18 through answer 685 after question 985, and the
 script converter now reads it (`p:questFinished`, `p:questOngoing`, `p:startQuest` and an empty `p:ask()`, this only in the zone
 `specials`; rules `196|done:18|0|end`, `196|open:18|0|ask:986`, `196|-|0|ask:985:685`, `196|-|685|quest:18;ask:986`), and the package
 generator now puts into `dialogos.txt` the questions of the NPC scripts without a model in the dump (Q985, Q986 and R685; the other lines
 of the file did not change). But NPC 196 is on no map in the package nor in the dump: the line `7388:196:1:564` of `npcs.txt` is
-NPC 564 on cell 196, and a later change took it for model 196. Besides, no group of the package has monster 182, no
+NPC 564 on cell 196, and a later version took it for model 196. Besides, no group of the package has monster 182, no
 table gives item 1747 and objective 102 (discover) has no map. Without an NPC in the world, quest 18 does not start in any game, and the
 converted script was not installed in the package (nothing to play). No socket test of 18.
 
@@ -726,7 +726,7 @@ but they are no longer necessary start substitutes; replacing them with the tabl
 from the 52, 101 and 59, and the 47 of 4239) has sources for all items and is the next candidate for the saved group. 18 only plays if a
 map puts NPC 196, monster 182 and the source of item 1747.
 
-## T218 (the `avail:<n>` stand-ins replaced by the real start of the dialog table; quest 5 played by the saved group of four, without stand-in)
+## The `avail:<n>` stand-ins replaced by the real start of the dialog table; quest 5 played by the saved group of four, without stand-in
 
 **Replaced: 8 of 11.** The tests of quests 9, 11, 128, 131, 5, 14, 53 and 152 stopped writing the `avail:<n>` rule: the
 character starts through the package's table (questions 1840, 1910, 3016, 3044, 1918, 1856, 1852 and 3364 with the real answers). Two
@@ -748,7 +748,7 @@ defeats monster 47 in the real group of 4239; the quest ends. 86 s in test mode.
 console, level or life written. No change in the engine. The end-of-fight notices (055, 056, 11000 XP) are not checked in the
 group test: the helper rereads the map after the fight and erases them; the quest state (completed) is what counts.
 
-## T219 (the level 5 test without a loose draw; quests 12, 27, 4, 44 and 45 checked in the reference)
+## The level 5 test without a loose draw; quests 12, 27, 4, 44 and 45 checked in the reference
 
 **The unstable test.** `four_newborns_grow_to_level_5_by_real_fights_alone_over_sockets` lost a drawn fight in one complete stage and passed
 alone. The server is already deterministic (groups of a map by a fixed seed of map and generation; fight draws by a fight seed), so
@@ -777,7 +777,7 @@ start.
 
 **Engine.** Nothing changed in the engine (`crates/game-server` untouched); only the socket test and this section.
 
-## T220 (NPCs placed by map script in the package; quest 45 played to the end by the saved group)
+## NPCs placed by map script in the package; quest 45 played to the end by the saved group
 
 **What was missing.** The package generator read the NPC positions only from the SQL dump. The reference also places NPCs by `map.npcs` in the map
 scripts (map, model, cell, direction) and declares models in NPC scripts (`Npc(id, figure)`, sex 0, size 100 and colours -1 by default). The
@@ -794,20 +794,20 @@ The engine already had everything (discover map, talk, defeat, dialog table); no
 
 **Engine.** Nothing changed in `crates/game-server`; the socket test and this section changed.
 
-## T221 (the whole package comes out of the generator again: `dialogos.txt` and `roteiros-npc.txt` regenerated and installed)
+## The whole package comes out of the generator again: `dialogos.txt` and `roteiros-npc.txt` regenerated and installed
 
 **The comparison.** The 40 tables of the package (`servidor/*.txt`): 27 come out of the Python converters in the dirty room (`gerar_roteiros_npc.py`, `gerar_tabelas_servidor.py`,
 `gerar_missoes.py`, `gerar_portas.py`, `gerar_custos_capital.py`, `gerar_roteiros_masmorra.py`), regenerated in a copy and compared byte a
 byte by byte with the installed ones. Only two files differed: `dialogos.txt` and `roteiros-npc.txt`.
-There were 3 line differences in the dialog (Q985, Q986 and R685, those of quest 18 of a later change) and 5 in the script (the four rules of NPC 196 and the
+There were 3 line differences in the dialog (Q985, Q986 and R685, those of quest 18) and 5 in the script (the four rules of NPC 196 and the
 header), and the causes were two converter faults, not legitimate hand edits:
 1. **Script of NPC 196 not installed, and the `specials` zone had no place in the converter.** The script of 196 only comes out with `--zona specials:196`, and
    that zone turned the empty question (`p:ask()` becomes `end`) on for all zones of the run, which changed NPC 382 of Incarnam
    (previously skipped, it started to output `382|-|0|end`). Now the signal holds only during the `specials` zone, and without `--zona` the converter generates the
    package's zones (`ZONAS_DO_PACOTE`: Incarnam, Astrub 505, 506, 524, 606 and 810, and `specials:196`), which reproduces the installed file plus the
    four rules of 196 (orphans: no map places NPC 196, nothing to play).
-2. **Script questions lost after a later change.** The table generator only accepted the NPC script questions of an «NPC without model»; since
-   a later change the model declared only in script (196, 506) exists, with no initial question, and Q985, Q986 and R685 stopped coming out. Now the rule is «no
+2. **Script questions lost after a later version.** The table generator only accepted the NPC script questions of an «NPC without model»; since
+   a later version the model declared only in script (196, 506) exists, with no initial question, and Q985, Q986 and R685 stopped coming out. Now the rule is «no
    initial question in the dump» (`tem_pergunta_inicial`). A certain side effect: the questions of the script of NPC 506 (2215 to 2217, 2353 and
    2354, with the answers 1859, 1959, 1960 and 2106) gain lines in `dialogos.txt` (nine new lines; the script of 506 shows these
    questions and the table only knew them from the dump).
@@ -825,12 +825,12 @@ were not touched: nothing to check here. Converters: 4 new tests in the two test
 `PARTY_CHECKPOINT_DIR`: one stretch only, from level 1 to 30 by real fights, control points at levels 5, 10, 15, 20 and 25, quest 151 in group
 and the ten rooms of the second dungeon; whole test in 2466 s (75 min limit per stretch), with no resumption needed.
 
-## T222 (the other 13 package tables get a converter in the dirty room; the 40 come out of the generator)
+## The other 13 package tables get a converter in the dirty room; the 40 come out of the generator
 
 **Converters.** New `gerar_tabelas_dados.py` (dirty room, with tests) reads the SQL dump and the data scripts and writes, one by one: `zaaps`, `zaapi`,
 `bancadas-oficios`, `experiencia-oficios`, `coleta-pericias`, `ferramentas-oficios`, `animacoes-coleta`, `masmorras`, `familiares`, `casas`,
 `receitas`, `cercados` and `baus`. Only code and converter tests stay in the dirty repository; the data stays only in the package. Compared byte by byte
-with the installed package (and with the output of the Rust importer): 11 of the 13 are identical in output. With the 27 of a later change, 38 of the 40 come out equal; the two
+with the installed package (and with the output of the Rust importer): 11 of the 13 are identical in output. With the 27, 38 of the 40 come out equal; the two
 that differed were decided by the source and installed (copies `.bak-t222`). After that, the 40 generated tables are identical to the installed ones.
 
 **Difference 1, `receitas.txt` (128 lines fewer).** The package had the recipes of the initial load; the update erases and recreates the recipe table
@@ -849,7 +849,7 @@ does not have the fishing skills (P16 of spec 46), the same as the installed one
 
 **Proof.** `cargo test -p game-server -p server` (cut at 20 MB, release mode): 1282 pass, 10 ignored. Importer tests: 156 pass.
 
-## T223 (room 8545 of the list dungeon chooses its destination by the monsters defeated)
+## Room 8545 of the list dungeon chooses its destination by the monsters defeated
 
 **Reference rule.** The dungeon's script puts, on map 8545, its own end-of-fight function: it counts how many monsters of model 123
 were among the defeated; with exactly 2 the winners go to map 8543 (cell 403, the third entry of the list), with any other
@@ -874,7 +874,7 @@ and only then NPC 784 of map 9395 leads to room 1 (8541). The conversations of 7
 proven only in unit tests (the real end-to-end play is left for the stage that models the entry).
 
 
-## T224 (the list dungeon's entry: the shop of NPC 786, guardian 784 and the labyrinth, played by sockets)
+## The list dungeon's entry: the shop of NPC 786, guardian 784 and the labyrinth, played by sockets
 
 **Rule of the reference.** The entry asks for two keys: the labyrinth's (7511) and the dungeon's (8320), sold by NPC 786 on map 10121 (the hall with
 2000 kamas each). The hall and the eight maps around it have no exit to the world: the way out is the zaap of map 10114 (object on cell
@@ -913,10 +913,10 @@ and through exit 210 to 9397; 784 shows the key (3216, answer 2847), the group c
 2856) spends the two keys (notices 022) and leads the four to cell 336 of room 1 (8541). Playing the rooms is left for the next stage.
 
 
-## T225 (the rooms of the list dungeon played by sockets: both branches of 8545 proven; the strong rooms ask for a group of level 60 or more)
+## The rooms of the list dungeon played by sockets: both branches of 8545 proven; the strong rooms ask for a group of level 60 or more
 
 **Play (copies of the saved state, no stand-ins, nothing written).** `saved_party_plays_the_rooms_of_the_list_dungeon_taking_both_branches_of_room_8545_over_sockets`
-and `..._taking_the_direct_branch_of_room_8545_over_sockets` enter through the two-key door (the same entry as a later change, now in the helper
+and `..._taking_the_direct_branch_of_room_8545_over_sockets` enter through the two-key door (the same entry as a later version, now in the helper
 `party_in_the_first_room_of_the_list_dungeon`) and play the rooms in a group of four. Each room's group is the package's (two or more
 marks per room; the group nearest the path is the one faced).
 - **Room 1 (8541, five of 123) and room 2 (8542, five of 603):** won by the level 30 group and by the level 40 one; the win leads to cell 198 of 8542 and to 320 of 8545.
@@ -937,7 +937,7 @@ checking whether it stops looking for stronger maps is what the next stage shoul
 **Engine.** Nothing new ported (the engine already covered the count rule, the two-key door and the end of fight by destination); only the socket tests and this section changed.
 **Strongest saved state:** level 40, `checkpoint-L40.redb` in the session's scratch area.
 
-## T226 (the group's climb: why it stays on map 7805, and what the pace says about reaching level 60)
+## The group's climb: why it stays on map 7805, and what the pace says about reaching level 60
 
 **The map picker (test helper only; the engine did not change).** Findings, with `GRIND_RANK` on and copies of the level 40 state:
 - Two faults of the visit model (`visit`) corrected. (1) It counted, for each size from 1 to 3 monsters, *all* the groups of the map; but the size of each group
@@ -954,14 +954,14 @@ checking whether it stops looking for stronger maps is what the next stage shoul
 
 **Measured climb (copy of the level 40 state, real fights only, map 7805 the whole time; `climb.sh` in the scratch area):** level 41 in 583 s (2244 fights), level 42 in 677 s (2642 fights), with 0.26 s per fight.
 Extrapolation: level 43 about 13 min, level 44 about 15 min, and after that more than 15 min per level. Reaching 60 (11.65 million experience against 1.8 million at 40) by this path takes more than 10 hours.
-So the stretch stopped at level 42, and the group did **not** reach level 60 to 70; rooms 8543 and 8547 remain lost (group of level 40 and of 30; see a later change) and the whole dungeon (`LIST_ROUNDS_MIN=10`) was not played.
+So the stretch stopped at level 42, and the group did **not** reach level 60 to 70; rooms 8543 and 8547 remain lost (group of level 40 and of 30; see a later version) and the whole dungeon (`LIST_ROUNDS_MIN=10`) was not played.
 **Operational care:** the `ps` of the `rtk` hook scrambles the output; to see processes use `/bin/ps -eo pid,etime,args`. Two climbs at the same time in the same log (and on the same machine) already gave a false "lost" fight (three connections without seeing the end of the fight).
 
 **For the next stage.** What is missing for level 60 is not time, it is strength and a source of experience: (a) equip the group with what falls from fights (today no character wears anything) and diversify the classes;
 (b) a risk criterion from the monster's sheet (life, AP, spell damage, summons and reinforcements) instead of only level and sum; (c) experience from quests (those of Astrub and Incarnam pay in large blocks).
 **Engine.** Nothing new ported. **Strongest saved state:** the level 40 one (`checkpoint-L40.redb` ); the one at 42 was not kept (the climb was interrupted on purpose).
 
-## T227 (worn objects reach the fights: the class spell changes, the group equipped by the hall shops, and a risk criterion from the monster's sheet)
+## Worn objects reach the fights: the class spell changes, the group equipped by the hall shops, and a risk criterion from the monster's sheet
 
 **Worn objects in the fight (proven).** Two new tests in `session/combat/tests.rs`: `worn_objects_change_the_fighter_life_damage_and_resistances_in_the_fight` (life, vitality, strength, fixed damage
 and resistances of worn objects appear in the fight, in `FightStats` through the path `worn_bonus`, `hero_of`, `Hero.stats`; it already passed) and `class_pieces_worn_on_the_armour_positions_give_the_spell_changes_and_a_spell_keeps_the_first_one`.
@@ -999,7 +999,7 @@ Each stage of `play_list_dungeon_rounds` now prints each group's estimate. The l
 - Gap for the next stage: the group's damage is 20 to 35 per character turn with 6 AP (spell 154 has about 23 of average damage); 8547 needs about 5 times more damage per stage, or
   much more life and resistance. Paths: the level (each level gives characteristic and spell points), the weapon strike (GA303, not ported today) and the set rings and belts, which are not for sale within the group's reach.
 
-## T228 (the group fight that failed on its own, the weapon strike ported, and the weapon bought by the group)
+## The group fight that failed on its own, the weapon strike ported, and the weapon bought by the group
 
 **The test that failed on its own (`four_newborns_grow_to_level_5_by_real_fights_alone_over_sockets`).** Reproduced only with three full batteries at the same time (one in every three, on average),
 never alone. Proof: the server sent everything right (the monsters' life reached 0 and the end of the fight came), but in the **client's** fight state, for three of the four connections (those that enter the fight of the
@@ -1040,7 +1040,7 @@ falls in the 5th stage (the risk estimate gave 43 to 57 rounds and 8786 to 14,93
 - Gap for the next stage: the weapon strike only weighs with a high-level weapon, and the weapons of level 100 or more cost 25,000 to 334,000 kamas (shop 816) but require level; what changes 8547 is
   level (characteristic and spell points) or set equipment, not the weapon. The hammer's and staff's area in the strike remains unported.
 
-## T229 (the group's points: what was already spent, what was missing in the engine, the build by strength, and what still separates the group from rooms 8547 and 8544)
+## The group's points: what was already spent, what was missing in the engine, the build by strength, and what still separates the group from rooms 8547 and 8544
 
 **1. The group already spent the points.** Read from the saved state (`saved_party_build_is_read_from_the_store_rows`, in `checkpoint-L40-weapon.redb`): the four, level 40, class 8,
 had **127 vitality points and 39 intelligence** bought and the spells 146, 154 and 150 at grade 5, all the same; `PartyGrind::spend` already spent at each level. What was missing
@@ -1074,7 +1074,7 @@ spends them through the sockets on loading. This writes the record and does **no
 (b) level 40 equipment with strength or damage (the shops within reach only sell the three pieces already worn), (c) the fight player choosing target and position to stay out of the monsters' reach (today it only weighs damage per AP).
 
 
-## T230 (the test fight player: where the turns were lost, the group's focus, the life buff, and the line of a spell cast on oneself)
+## The test fight player: where the turns were lost, the group's focus, the life buff, and the line of a spell cast on oneself
 
 State used: `respec40.redb`  §4 (state rewritten by experiment, with the points returned and spent by the strength build). **Not the playable path**: it only serves to weigh the player. Measured with `FIGHT_LOG`, which now prints per character turn
 `TURN n: ap a->b mp m->k cell c->d casts [...] refused [...] foe life taken x` (the `ap` includes the cost of the buffs cast at the start of the turn).
@@ -1106,11 +1106,11 @@ The other limits the player respects (range, sight, wait, per turn, per target) 
 Rooms won by the branch through 8543: 8541, 8542, 8545, 8543, **8544**, 8546, 8545 (2nd visit): 7 of 10; by the direct branch: 3 of 6 (8541, 8542, 8545). 8547 still lacks about 1.3 times what the group does; rooms 8548 and 8549 were not played.
 Left for the next stage: the 155 at grade 5 (+151 to 180 life; requires spell points, today in the three damage spells and in buff 144), the flight of characters with little life (weak creatures flee combat and heal, the 600s do not), and the starting position (the leader chooses the cell farthest from the enemy; the companions stay where the server puts them).
 
-## T231 (the real climb with save points, the starting position, the 155 with spell points and the flight: what was measured and what remained)
+## The real climb with save points, the starting position, the 155 with spell points and the flight: what was measured and what remained
 
-**1. The real climb from level 1 (part A).** New test `four_newborns_climb_with_checkpoints_over_sockets` (ignored): four level 1 characters born in Incarnam, only real fights, the a later change build rule (strength up to base 99, the rest in vitality, buff), save points every 5 levels in `PARTY_CHECKPOINT_DIR` (`checkpoint-L<level>.redb`), resumption with `PARTY_RESUME`. The 75-minute limit is now changed with `CLIMB_LIMIT_MIN` (the real climb goes past an hour). It ran in the background for the whole stage, with its own log; the levels and the time per level are in the stage's report. The climb is only good with the machine free: each room measurement in parallel delays it.
+**1. The real climb from level 1 (part A).** New test `four_newborns_climb_with_checkpoints_over_sockets` (ignored): four level 1 characters born in Incarnam, only real fights, the a later version build rule (strength up to base 99, the rest in vitality, buff), save points every 5 levels in `PARTY_CHECKPOINT_DIR` (`checkpoint-L<level>.redb`), resumption with `PARTY_RESUME`. The 75-minute limit is now changed with `CLIMB_LIMIT_MIN` (the real climb goes past an hour). It ran in the background for the whole stage, with its own log; the levels and the time per level are in the stage's report. The climb is only good with the machine free: each room measurement in parallel delays it.
 
-**2. The starting position: what was wrong .** In a later change I wrote that the leader chose the cell farthest from the enemy. **It never did:** at placement time the client's state still had no fighters (the `GP` arrives before the `GM` and the `GIC`, and the test only waited for the `GP`), so `foe` was empty and no character sent the placement packet; all stayed on the first free cells of the server's list. Now `settle_join` also waits for the `GIC` and each character, the leader first and each companion after joining, can send its own `Gp` (`member_start_cell`, free cells of the team that the group has not yet taken). **The server accepts a companion's placement like the reference does** (the change of cell is valid for whoever is in the fight, in the team, before ready, on a free cell of the list): there was no refusal, so there is no engine port and no engine test seen failing. Measured in room 8547 by the direct branch (life taken, remaining; the result is deterministic per configuration, repeated twice where it matters):
+**2. The starting position: what was wrong .** In a later version I wrote that the leader chose the cell farthest from the enemy. **It never did:** at placement time the client's state still had no fighters (the `GP` arrives before the `GM` and the `GIC`, and the test only waited for the `GP`), so `foe` was empty and no character sent the placement packet; all stayed on the first free cells of the server's list. Now `settle_join` also waits for the `GIC` and each character, the leader first and each companion after joining, can send its own `Gp` (`member_start_cell`, free cells of the team that the group has not yet taken). **The server accepts a companion's placement like the reference does** (the change of cell is valid for whoever is in the fight, in the team, before ready, on a free cell of the list): there was no refusal, so there is no engine port and no engine test seen failing. Measured in room 8547 by the direct branch (life taken, remaining; the result is deterministic per configuration, repeated twice where it matters):
 | starting policy | room 8547 | result |
 |---|---|---|
 | cells of the server's list (no packet) | 1918 taken, 937 left | loses |
@@ -1131,11 +1131,11 @@ No policy beats the list's cells, so the room test **does not send placement by 
 
 **6. For the next stage.** (a) The starting player needs a walking distance (a path exists and is short) before choosing a cell; only then is it worth measuring `far`/`edge` again. (b) What the level 40 group lacks in 8547 is damage and life, not position nor flight: the state comes from an experiment; the real climb (part A) shows what the game really gives. (c) With the real state, repeat 8547 and only then touch points (the 155 at grade 5 has to cost less than a damage spell at grade 6, which requires a higher level).
 
-## T232 (why the real climb was 20 times slower: a 5 s wait per turn, and the save point at every level)
+## Why the real climb was 20 times slower: a 5 s wait per turn, and the save point at every level
 
-**1. Measure.** With the machine only for the climb (from the `checkpoint-L5` of a later change, the same build, the same per-cell planner, the map selector of a later change), the spending was as follows, looking at the a later change log (792 fights, 4313 s): the median of a fight was 0.85 s, but 316 of the 792 fights had an interval of 5.9 s or 21.4 s before the next, and those fights added up to almost all the time (about 3900 s of 4313). The CPU time of the whole process (server, four clients and planner) stayed at 13 % of one core throughout the climb (1 min 40 s of CPU in 14 min of clock): **the per-cell planner is not the bottleneck**. The map selector stayed at 10295 the whole time, in both cases, and the fights per level were similar (a later change needed 97, 236 and 445 fights for levels 6, 7 and 8 counting from level 5; the corrected run, 85, 219 and 437); the difference is only in the seconds per fight.
+**1. Measure.** With the machine only for the climb (from the `checkpoint-L5`, the same build, the same per-cell planner, the map selector), the spending was as follows, looking at the a later version log (792 fights, 4313 s): the median of a fight was 0.85 s, but 316 of the 792 fights had an interval of 5.9 s or 21.4 s before the next, and those fights added up to almost all the time (about 3900 s of 4313). The CPU time of the whole process (server, four clients and planner) stayed at 13 % of one core throughout the climb (1 min 40 s of CPU in 14 min of clock): **the per-cell planner is not the bottleneck**. The map selector stayed at 10295 the whole time, in both cases, and the fights per level were similar (a later version needed 97, 236 and 445 fights for levels 6, 7 and 8 counting from level 5; the corrected run, 85, 219 and 437); the difference is only in the seconds per fight.
 
-**2. Cause.** The class's damage bonus spell (144) lasts 5 turns but can only be cast again every 6 (the grade's wait). The fight player's routine recast it at the first turn in which the bonus ended (turn 6); the server refuses a cast within the wait **with no answer at all** (as the reference does), and the test waited for `TIMEOUT` (5 s) for a reply that did not come. Since the failed attempt did not mark the turn, it repeated **at every turn**; the four characters wait in parallel, so each turn of a fight of 6 turns or more cost 5 s (fights of 5.9 s, of 21.4 s with four such turns). It is not an engine fault: the silent refusal is the server's documented behaviour, and the engine's unit test that covers the wait already exists; the error was in the test helper. (`4 newborns of level 1 to 30 in 2340 to 2466 s, 3859 fights`, 0.6 s per fight) climbed without this damage bonus; a later change brought it together with the strength build.
+**2. Cause.** The class's damage bonus spell (144) lasts 5 turns but can only be cast again every 6 (the grade's wait). The fight player's routine recast it at the first turn in which the bonus ended (turn 6); the server refuses a cast within the wait **with no answer at all** (as the reference does), and the test waited for `TIMEOUT` (5 s) for a reply that did not come. Since the failed attempt did not mark the turn, it repeated **at every turn**; the four characters wait in parallel, so each turn of a fight of 6 turns or more cost 5 s (fights of 5.9 s, of 21.4 s with four such turns). It is not an engine fault: the silent refusal is the server's documented behaviour, and the engine's unit test that covers the wait already exists; the error was in the test helper. (`4 newborns of level 1 to 30 in 2340 to 2466 s, 3859 fights`, 0.6 s per fight) climbed without this damage bonus; a later version brought it together with the strength build.
 
 **3. Correction (test helper only).** `BUFF_SPELL` now also takes the spell's wait, read from `feiticos-nivel` at the grade the character has; the bonus is only recast when it has ended **and** the wait has passed (`turn_no >= last + max(duration, wait)`), and a refused cast marks the turn, so it is not repeated at every turn. No effect on the game: before, the cast at turn 6 failed and the one at turn 7 counted; now the one at turn 7 is the first.
 | measure | before | after |
@@ -1145,7 +1145,7 @@ No policy beats the list's cells, so the room test **does not send placement by 
 | level 7 to 8 | 1188 s | 193 s |
 | list room, branch through 8543, nine rounds | 379 s | 29 s |
 
-**4. Rooms checked.** The branch through 8543 on `respec40` (the copy of `t229/respec40.redb`) won the same 7 of 10 rooms  and 8541, 8542, 8545, 8543, **8544**, 8546 and 8545 again won, 8547 lost in stage; the gains of the a later change player stand. The room test's time dropped from 379 s to 29 s.
+**4. Rooms checked.** The branch through 8543 on `respec40` (the copy of `t229/respec40.redb`) won the same 7 of 10 rooms  and 8541, 8542, 8545, 8543, **8544**, 8546 and 8545 again won, 8547 lost in stage; the gains of the a later version player stand. The room test's time dropped from 379 s to 29 s.
 
 **5. Save point at every level.** `PARTY_CHECKPOINT_EVERY=<n>` (default 5; 1 saves at every level) in `grow_in_stretches`; `CHECKPOINT_EVERY` remains the size of a modelled stretch, not a timed one.
 
@@ -1153,7 +1153,7 @@ No policy beats the list's cells, so the room test **does not send placement by 
 
 **7. For the next stage.** (a) The map selector does not leave 10295 (`STAY_FACTOR` 12): turn on `GRIND_RANK=1` when resuming from a save point to see what map 7411 and its neighbours are worth from level 8 on, and test a smaller factor; that is what makes the number of fights per level grow above 8 (about 600 to 760 fights per level from 10 on). (b) Resume from `checkpoint-L12` with `PARTY_RESUME` and `PARTY_CHECKPOINT_EVERY=1`.
 
-## T233 (why the real climb stayed on map 10295: the stay factor 12; the group of four reaches level 40 by real fights)
+## Why the real climb stayed on map 10295: the stay factor 12; the group of four reaches level 40 by real fights
 
 **1. Measure.** With `GRIND_RANK=1` from a copy of `checkpoint-L12`, the map selector listed, at level 12: map 10295 yielded 2 to 19 experience per second (the rate measured in the run itself, 5 to 11 per fight) and the best candidates were maps 8612 and 8613 with 24 to 81 (estimate still unmeasured), then 10346 and 10287 with 10 to 33. The ratio between the best and the current map stood at 4 to 5, and the staying rule (`h * STAY_FACTOR >= b`, `STAY_FACTOR` 12) always said stay: factor 12 was set  for the case of a map that yielded 500 per second against 15 for a walk, and it no longer held when the rates are of the same order.
 
@@ -1184,19 +1184,19 @@ No policy beats the list's cells, so the room test **does not send placement by 
 (* for levels 20 to 28 the seconds are inflated: by mistake three runs ran at the same time over the same save point directory; the states are valid, the fights counted are those of the original run. From 29 to 40 it was a single run, `finished in 3665 s`, from `checkpoint-L28`; the fights of that part count from level 28.)
 From level 12 to 40: about 3100 fights, almost all on map 7454 (the selector passed through 7856 once and through 8580 and 8612 in short visits); from 12 to 30 less than 20 minutes, from 30 to 40 about 50 minutes. The cost per level grows because the experience per fight on map 7454 holds while the experience needed per level rises; from 36 on it is 6 to 12 minutes per level.
 
-**4. For the next stage.** (a) With `checkpoint-L40` (copy), play the list rooms (8541 to 8549) again through the room test and see whether 8547 falls: the group now arrives with about 1.78 million experience, each character at level 40, but the build (characteristic and spell points) is that of the a later change rule applied at each level. (b) From level 36 on, map 7454 pays little; turn on `GRIND_RANK=1` there to see what the neighbouring maps are worth and whether a smaller `STAY_FACTOR` helps further. (c) Run only one execution at a time over the save point directory.
+**4. For the next stage.** (a) With `checkpoint-L40` (copy), play the list rooms (8541 to 8549) again through the room test and see whether 8547 falls: the group now arrives with about 1.78 million experience, each character at level 40, but the build (characteristic and spell points) is that of the a later version rule applied at each level. (b) From level 36 on, map 7454 pays little; turn on `GRIND_RANK=1` there to see what the neighbouring maps are worth and whether a smaller `STAY_FACTOR` helps further. (c) Run only one execution at a time over the save point directory.
 
-## T234 (the real level 40 group in the list rooms: the pets' clock, the life pet, and room 8547 still lost by 170 life)
+## The real level 40 group in the list rooms: the pets' clock, the life pet, and room 8547 still lost by 170 life
 
 Starting state: `checkpoint-L40.redb` , copied (a local save file); nothing of the original was touched.
 
-**1. The level 40 state checked** (`saved_party_build_is_read_from_the_store_rows`, which now also prints the capital, the spell points, the kamas and, with `BAG=1`, the backpack). The four characters are at level 40 (class 8), with 100 bought strength and 90 vitality, spells 141, 143 and 144 at grade 5 and 155 at grade 4, and **5 characteristic points and 3 spell points unspent** (those of the last climb; 155 at grade 5 requires 4 points, so the 3 stay). Kamas: 593,027, 595,067, 602,749 and 631,902; the backpack carries the climb's loot (it weighs more than the 10,000 capacity and the server does not refuse it for that). On loading, `PartyGrind::spend` spends through the sockets what is left (strength up to base 100, the rest in vitality: 100 and 95; capital 0). The state **carries no equipment**: the `respec40` of the rounds a later change to a later change carried the hat, the cape and the hammer.
+**1. The level 40 state checked** (`saved_party_build_is_read_from_the_store_rows`, which now also prints the capital, the spell points, the kamas and, with `BAG=1`, the backpack). The four characters are at level 40 (class 8), with 100 bought strength and 90 vitality, spells 141, 143 and 144 at grade 5 and 155 at grade 4, and **5 characteristic points and 3 spell points unspent** (those of the last climb; 155 at grade 5 requires 4 points, so the 3 stay). Kamas: 593,027, 595,067, 602,749 and 631,902; the backpack carries the climb's loot (it weighs more than the 10,000 capacity and the server does not refuse it for that). On loading, `PartyGrind::spend` spends through the sockets what is left (strength up to base 100, the rest in vitality: 100 and 95; capital 0). The state **carries no equipment**: the `respec40` of the rounds a later version to a later version carried the hat, the cape and the hammer.
 
-**2. Without equipment, the real group wins 5 rooms** (8541, 8542, 8545, 8543, 8544) and loses 8546 (3640 life of the monsters, 174 left; the branch through 8543). With the class hat 8619 (10,000 kamas), the cape 958 (200,000 each, the best of 3 by strength; the test used to buy three and the third went over the kamas: now the last refused order ends the purchase and the cost is that of those bought) and the hammer 493 (150 kamas): **7 of 10 rooms** (the same seven as a later change), loses 8547 (2510 life, 750 left, five creatures 123; both 600s fall).
+**2. Without equipment, the real group wins 5 rooms** (8541, 8542, 8545, 8543, 8544) and loses 8546 (3640 life of the monsters, 174 left; the branch through 8543). With the class hat 8619 (10,000 kamas), the cape 958 (200,000 each, the best of 3 by strength; the test used to buy three and the third went over the kamas: now the last refused order ends the purchase and the cost is that of those bought) and the hammer 493 (150 kamas): **7 of 10 rooms** (the same seven as a later version), loses 8547 (2510 life, 750 left, five creatures 123; both 600s fall).
 
 **3. The pet from the NPC 812 shop (1 kama) gives characteristics with meals, and the meal required the real clock.** The new object carries no characteristic (spec 52 §6); feeding the worn pet (`OM<food>|8`) raises a characteristic by a `gain` per meal, with its line's interval (5 to 72 hours). The server measured the interval by the **system clock** and not by the server's clock (`Clock`, which the tests advance so the group can sit and heal): the second meal, even "six hours later", counted as too early (notice 027, corpulence 2, one point of the pet's life less). Corrected in `session/pet.rs` (`pet::now(world)`, the server's `clock_ms`, which in production is the system clock plus the advance): entering the game, the meal, the lost fight and the souls use that time. Test written before and **seen failing** (`the_meal_interval_runs_on_the_server_clock`: notice `027`, life 9), then green; the aging test on entry now sets the server clock to the real time (the base of the unit tests' clock is 0). The mounts and the enclosures stay on the system clock (not touched).
 New test `saved_party_feeds_its_pets_over_sockets` (`PARTY_STATE` and `PARTY_GEAR_STATE`): each member buys the pet in the equipment test (`PET_MODEL`, default 7518), the four eat from the backpack's loot (model 366, of type 47 that the pet's line names) every 5 hours and 1 minute of the server's clock (the clock advances, as in the group's rest; it is the only stretch where time passes by the test's help) ten times: pet life 15, 30, ... **150**. The strength pet 7712 (food: models 287, 288 and 300; 8 meals, 80) was also measured (`PET_MODEL=7712 PET_FOODS=287,288,300 PET_KEY=118 PET_MEALS=8`).
-There is only one pet place. Room 8547, same group, same rules (the monsters' life left on losing; the player rule the same as a later change):
+There is only one pet place. Room 8547, same group, same rules (the monsters' life left on losing; the player rule the same as a later version):
 | equipment | left | characters still alive | character turns |
 |---|---|---|---|
 | hat, cape and hammer | 750 (5 creatures) | the four fall | 40 |
@@ -1209,14 +1209,14 @@ The life one is worth more (each point of strength adds about 0.4 % of damage, t
 
 **5. The rooms, branch through 8543, best state (cape strength 15 to 48, life pet, flight):** 8541 won (10 rounds), 8542 won (22), 8545 won (26), 8543 won (15), 8544 won (11), 8546 won (18), 8545 on the second visit won (17), **8547 lost in stage** (170 of 2510 left); 8548 and 8549 not played. Direct branch: 8541, 8542, 8545 won (10, 22, 20 rounds), 8547 lost (552 in the final chain). The "stage" is that of the longest turn a character played.
 
-**6. For the next stage.** (a) Little is missing in 8547 (7 % to 22 % of the monsters' life): what takes the group out of the fight is the end, when the last creature 123 flees with the group at 10 to 100 life per character. (b) Real levers not yet used: a third cape for those who sell the loot (about 23,000 kamas in the backpack, enough for the third cape of three of the four), and **going up a level**: level 48 opens spell 153 (a bonus of 20 to 70 per cent of damage for 3 to 5 turns, 5 AP at grade 5) and level 54 opens 149 (40 per cent of damage plus fixed damage); on the a later change curve reaching level 48 costs about 3.5 hours of climbing (840 s at 41, 2540 s at 48). (c) Recipes: none with wearable pieces is made only with what the backpack carries.
+**6. For the next stage.** (a) Little is missing in 8547 (7 % to 22 % of the monsters' life): what takes the group out of the fight is the end, when the last creature 123 flees with the group at 10 to 100 life per character. (b) Real levers not yet used: a third cape for those who sell the loot (about 23,000 kamas in the backpack, enough for the third cape of three of the four), and **going up a level**: level 48 opens spell 153 (a bonus of 20 to 70 per cent of damage for 3 to 5 turns, 5 AP at grade 5) and level 54 opens 149 (40 per cent of damage plus fixed damage); on the a later version curve reaching level 48 costs about 3.5 hours of climbing (840 s at 41, 2540 s at 48). (c) Recipes: none with wearable pieces is made only with what the backpack carries.
 
-## T235 (the regression of quest 44's test and room 8547 once more: what the level 40 group does not reach)
+## The regression of quest 44's test and room 8547 once more: what the level 40 group does not reach
 
-**1. Quest 44 is green again: the farm test rested too little, and the bisection was misled by a build reason.** `character_plays_quest_44_to_the_end_over_sockets` (with the data package) failed with "the group [(118, 2), ... (118, 2)] was defeated: ended, alive no, monsters down no". Bisection by commit, each built in a separate work tree over the **same** `CARGO_TARGET_DIR`: `24aea84` and `f452f53` pass, `53e93b7` and all the following fail. **Trap measured:** with the shared build directory, cargo reuses the newest test binary when the source files of the other tree are older than the dependency file (the test binary stays in `target/release/build/server/<hash>/out/`, without the path in the hash). Running the test in the main tree right after a bisection, it "passed" (105 tests filtered, the binary of `f452f53`) and the result was only reliable after touching the file or running in the same tree. The "the test passes alone" results of rounds a later change to a later change may have come from this.
-**Cause.** With the a later change fight player (per-cell planner, group focus) the same group of eight monsters 118 of map 1051 is no longer beaten from the life at which the test found it: the previous fight ends with the character at 330 of 1740, and `farm_item` rested **once** (the hour and a half the clock advances gives about a thousand life), so the next fight, precisely the group of eight, started with 1229 of 1740 and the character fell in stage. Not an engine bug (the server gave the healing the rule gives). **Correction** (test only, `farm_item`): it rests three times (three half hours) after each fight, and the character starts each fight with full life, like a player who sits down until healed. The group filter (`max_members`, `SAFE_GROUP_LIFE`) stayed as it was: a change to choose by the product life×members still left the group of eight as the only one remaining at the end of the farm. Measured: quest 44 closes in 52 s.
+**1. Quest 44 is green again: the farm test rested too little, and the bisection was misled by a build reason.** `character_plays_quest_44_to_the_end_over_sockets` (with the data package) failed with "the group [(118, 2), ... (118, 2)] was defeated: ended, alive no, monsters down no". Bisection by commit, each built in a separate work tree over the **same** `CARGO_TARGET_DIR`: `24aea84` and `f452f53` pass, `53e93b7` and all the following fail. **Trap measured:** with the shared build directory, cargo reuses the newest test binary when the source files of the other tree are older than the dependency file (the test binary stays in `target/release/build/server/<hash>/out/`, without the path in the hash). Running the test in the main tree right after a bisection, it "passed" (105 tests filtered, the binary of `f452f53`) and the result was only reliable after touching the file or running in the same tree. The "the test passes alone" results of rounds a later version to a later version may have come from this.
+**Cause.** With the a later version fight player (per-cell planner, group focus) the same group of eight monsters 118 of map 1051 is no longer beaten from the life at which the test found it: the previous fight ends with the character at 330 of 1740, and `farm_item` rested **once** (the hour and a half the clock advances gives about a thousand life), so the next fight, precisely the group of eight, started with 1229 of 1740 and the character fell in stage. Not an engine bug (the server gave the healing the rule gives). **Correction** (test only, `farm_item`): it rests three times (three half hours) after each fight, and the character starts each fight with full life, like a player who sits down until healed. The group filter (`max_members`, `SAFE_GROUP_LIFE`) stayed as it was: a change to choose by the product life×members still left the group of eight as the only one remaining at the end of the farm. Measured: quest 44 closes in 52 s.
 
-**2. Room 8547 with the level 40 group (state `e-pets`, same rules as a later change): nothing tried wins it, and 8548 and 8549 are far above the group.** Rooms by the branch through 8543: 8541, 8542, 8545, 8543, 8544, 8546 and 8545 (2nd visit) won, **8547 lost (170 of 2510 left, one creature 123)**, 8548 and 8549 not played; by the direct branch: 8541, 8542, 8545 won, 8547 lost (400 left). The result of one configuration repeats, but **any minimal change of route or rule moves the leftover from 170 to 650** (the fights are deterministic by the order of the fights, not by the rule): one run cannot judge a tactical change.
+**2. Room 8547 with the level 40 group (state `e-pets`, same rules as a later version): nothing tried wins it, and 8548 and 8549 are far above the group.** Rooms by the branch through 8543: 8541, 8542, 8545, 8543, 8544, 8546 and 8545 (2nd visit) won, **8547 lost (170 of 2510 left, one creature 123)**, 8548 and 8549 not played; by the direct branch: 8541, 8542, 8545 won, 8547 lost (400 left). The result of one configuration repeats, but **any minimal change of route or rule moves the leftover from 170 to 650** (the fights are deterministic by the order of the fights, not by the rule): one run cannot judge a tactical change.
 Why 8547 asks for more than the group has: the two monsters 600 of the group (900 and 750 life) **heal** (spell 596 steals 71 to 100 life each blow and 598 heals 71 to 100 on itself), so the group's net damage on them is about 110 per stage, not 280; the creatures 123 (spell 312: 4 AP, range 1 to 6, **without line of sight**, 11 to 15 air damage) hit from 6 cells and walk 3, that is, they reach from 9 cells: neither the retreat nor the pursuit (3 MP and range 2 of each character, 5 cells) catches them; the group spends about a third of its character turns walking without casting. The group's life (4 x about 600) runs out before the last creature falls.
 **Measured, all on state `e-pets` (direct branch, monsters' life left; baseline 400):**
 | change | left | reading |
@@ -1226,13 +1226,13 @@ Why 8547 asks for more than the group has: the two monsters 600 of the group (90
 | monsters' exposure reach taken from their spells' range (123: 9 cells, not 4) in the retreat and the exposure | 630 and 658 (branch through 8543 and direct; before 170 and 400) | worse, and it reorders the focus of the earlier rooms; dropped |
 | `PLACE_MODE=near`, `NO_RETREAT=1`, `FOCUS_WEIGHT=0.5` | 618, 555, 400 | no gain |
 Equipment that the **package world's** shops offer a level 40 character: the fixed damage rings (model 2420, plus 4 to 5 damage), the percentage damage boots (2422), the strength amulet (2425) and the belt come from vendors 792 and 794, **which no map in the package carries** (`npcs.txt` has no NPC with those models); the shields of vendor 816 only give resistance against characters (effects 250 to 264); the good weapons (1934 to 1943) are craft tools of vendors off the path; what is left are the capes of 1158 and the class hat, which the group already uses. The group has 21,000 to 192,000 kamas and about 4,700 from selling the loot per character: no further cape (200,000 each). Points: 3 spell points (155 at grade 5 requires 4) and no characteristic point.
-**Going up to level 48 was not done, and the count shows it does not solve it:** spell 153 adds 20 to 70 per cent of damage (effect 138) for 3 to 5 turns, which on a base blow of 10 is worth about 7 more damage, the same as 144 (fixed addition of 6 to 11) does for 3 AP, and 153 costs 5 AP; eight levels give about 40 life and 40 strength each (something like 10 per cent of damage and 7 per cent of life): less than what 8547 needs and far from what the next rooms need. (The a later change count, "20 to 70 per cent of total damage", was wrong: the bonus adds to the characteristic, it does not multiply the damage.)
+**Going up to level 48 was not done, and the count shows it does not solve it:** spell 153 adds 20 to 70 per cent of damage (effect 138) for 3 to 5 turns, which on a base blow of 10 is worth about 7 more damage, the same as 144 (fixed addition of 6 to 11) does for 3 AP, and 153 costs 5 AP; eight levels give about 40 life and 40 strength each (something like 10 per cent of damage and 7 per cent of life): less than what 8547 needs and far from what the next rooms need. (The a later version count, "20 to 70 per cent of total damage", was wrong: the bonus adds to the characteristic, it does not multiply the damage.)
 **8548 and 8549 are out of reach of four level 40 characters:** summed life of the fixed groups (average of the grades, `grupos-fixos.txt` and `monstros-fichas.txt`): 8541, 750; 8542, 1800; 8545, 1530 to 1740; **8547, 2500 and 3150; 8548, 4070 and 4430; 8549, 6520** (the boss 113 with the 600s and the 601s and 603s); the test's risk model gives 38 to 51 rounds for 8547 and the level 40 group does about 65 net damage per stage on the monsters 600. These groups ask for eight level 60 players (the dungeon is for eight). What is missing for 8549 by the real path is **a real climb of more characters** (eight in the group: the group test has four fixed accounts, `party_accounts`, and a whole climb of eight takes more than two hours per part) or level 60 (from 40 to 60, dozens of hours of fighting through the map selector), not a tactic.
 **State and tools.** Best save point: a local save file (copied to a local save file; the leftover is 170 on the branch through 8543, 400 on the direct one). Two new buttons of the equipment test (the group state is not redone; the capes, which are a draw, stay): `PET_ONLY=1` changes only the pet (`PET_MODEL`) and `CAPE_ONLY=<model>` changes only the cape for a model from the same vendor.
 
-## T236 (the list dungeon with eight level 40 characters: seven of the nine rooms won up to 8548, room 8549 lost by 433 life)
+## The list dungeon with eight level 40 characters: seven of the nine rooms won up to 8548, room 8549 lost by 433 life
 
-**1. What a later change asked for.** The list dungeon (rooms 8541 to 8549) is made for eight players; four level 40 players lost 8547 and did not reach 8548 nor 8549. The largest group in the game is eight (`TEAM_MAX`). This stage puts eight level 40 characters in the same store.
+**1. What a later version asked for.** The list dungeon (rooms 8541 to 8549) is made for eight players; four level 40 players lost 8547 and did not reach 8548 nor 8549. The largest group in the game is eight (`TEAM_MAX`). This stage puts eight level 40 characters in the same store.
 
 **2. Test tools (only `crates/server/tests/incarnam_birth.rs`; no engine touched).** (a) `party_accounts` gives eight accounts; `PARTY_FIRST=5` numbers the four newborns of a climb as 5 to 8 (accounts `acct5` to `acct8`, names `Grupo5` to `Grupo8`), without touching the first four. (b) The group loaded from a saved store becomes **all the characters of the state, by number** (four or eight): accounts, experience, spell grades, names and kamas come from the store's rows (`kamas_of_members`), and the weapon helper reads the last member, not the fixed name `Grupo4`; the equipment and pet tests apply to eight. (c) `eight_characters_form_one_party_over_sockets`: the first invites the other seven by name, each accepts (`PI`, `PA`), each new arrival receives the panel with all the members so far, and the ninth invitation is refused with code `f` (group full). Entering the fight was already for any size (`JoinFight` of the leader and the companions, `Gp` of each); with eight, the placement cells of the dungeon's maps are enough and the server accepted the eight. (d) `two_saved_parties_are_merged_into_one_store` (`PARTY_MERGE_A`, `PARTY_MERGE_B`, `PARTY_MERGE_OUT`): to the rows of a copy of the first store, the rows of the second are added (characters, backpacks, pets, zaaps, crafts, mounts), **without changing any characteristic**; only the object numbers of the second are raised above those of the first (the object number is the pet's key, and two stores count objects separately). It refuses if numbers or names repeat. (e) The room player prints per room `ROOM <room>: won|lost after <rounds> rounds, foe life left <life>, <alive> of <n> characters alive` (`MateOutcome` gained `turns` and `foe_left`).
 
@@ -1252,9 +1252,9 @@ Equipment that the **package world's** shops offer a level 40 character: the fix
 | 38 | 553 | 1793 | 7438 |
 | 39 | 542 | 2086 | 7438 |
 | 40 | 702 | 2473 | 7438 |
-The four arrive with 1,781,289 experience each. The selector chose map 7438 from level 10 to 40 (a later change stayed on 7454: different draw groups per session), and the whole climb fits in a little over an hour. Save points at each level in a local save file (2 to 40; 40 is the final state, a local save file). Points spent by the rule through the sockets: strength 100, vitality 95, spells 141, 143, 144 at grade 5 and 155 at grade 4, 3 spell points left, as the first four.
+The four arrive with 1,781,289 experience each. The selector chose map 7438 from level 10 to 40 (a later version stayed on 7454: different draw groups per session), and the whole climb fits in a little over an hour. Save points at each level in a local save file (2 to 40; 40 is the final state, a local save file). Points spent by the rule through the sockets: strength 100, vitality 95, spells 141, 143, 144 at grade 5 and 155 at grade 4, 3 spell points left, as the first four.
 
-**4. The equipment of the four newcomers, by the same tests as a later change** on the copy of the level 40 state, with their real kamas: hammer 493 from the 150-kamas shop, class hat 8619 and cape 958 (the best of three by strength) and the life pet 7518 (10 meals with the backpack's loot, one every 5 h and 1 min of the server's clock). Kamas left: 177,985, 194,212, 137,233 and 176,026.
+**4. The equipment of the four newcomers, by the same tests as a later version** on the copy of the level 40 state, with their real kamas: hammer 493 from the 150-kamas shop, class hat 8619 and cape 958 (the best of three by strength) and the life pet 7518 (10 meals with the backpack's loot, one every 5 h and 1 min of the server's clock). Kamas left: 177,985, 194,212, 137,233 and 176,026.
 
 **5. The merge.** `p-base.redb` (the four , state `e-pets`) and the equipped state of the newcomers became one copy, a local save file: eight level 40 characters in the same store; the originals were not touched.
 
@@ -1275,7 +1275,7 @@ Direct branch: 8541, 8542, 8545 (10 rounds), 8547 (11, 7 alive) and 8548 (17, 7 
 
 **7. For the next stage.** (a) 8549 asks for a little more: the third cape, spell 153 (level 48), or two characters of a different class with healing/shield for the eight; the deviation between runs (433 and 625 in two branches) is that of the capes' luck and the order of the fights. (b) Going up to level 48 costs about 3.5 h per part.
 
-## T237 (room 8549 won: the life buff recast every 5 turns, and the end of the list dungeon)
+## Room 8549 won: the life buff recast every 5 turns, and the end of the list dungeon
 
 Starting state: `e8.redb`  (eight level 40 characters, copied; nothing of the original was touched). **All the list's rooms are won by the real path, on both branches of 8545, and the group leaves the dungeon through the guardian.**
 
@@ -1320,9 +1320,9 @@ Ten rooms of ten by the branch through 8543 and six of six by the direct branch 
 
 **6. The end of the dungeon, verified.** The victory destination of 8549 is `S8549:9989:422` (`masmorras.txt`): the end of the fight leads the winners to the **treasure room, map 9989, cell 422**, as in any room of the table. On that map is the guardian (NPC 784, cell 284); his script (`roteiros-masmorra.txt`: `784|map:9989|0|ask:3231:2855` and `784|map:9989|2855|tp:9397:90`) asks 3231 with the only answer 2855, which takes the character **to map 9397, cell 90** (the labyrinth's entry room, where the dungeon started; the exit in the exit table of 9989, `404>9397:90`, is the same). The test `leave_the_list_dungeon` runs the dialogue with the eight (`DialogStart`, `DQ` 3231 with answer 2855, `DialogAnswer`, `GDM` of 9397, cell 90): green on both branches. **Reward:** there is no chest nor end-of-dungeon table in the package (`baus.txt` does not carry map 9989); what the group receives is what the last fight gives: experience (level 44 at the end of the chain) and the drawn loot (in that run, model 10741 for one member and models 901 and 8391 for another). The keys were already spent at entry (`take:7511` and `take:8320` in 9395).
 
-**7. State and commands.** The store saved at the entry to 8549 (the a later change chain played by the real path): a local save file; the starting one, a local save file (copy of `e8.redb`). To run the room: `PARTY_STATE=<copy> DOFUS_RETRO_DADOS=the data pack cargo test --release -p server --test incarnam_birth saved_party_replays_one_room -- --ignored --nocapture`. The tactic is a behaviour of the test player, not of the server.
+**7. State and commands.** The store saved at the entry to 8549 (the a later version chain played by the real path): a local save file; the starting one, a local save file (copy of `e8.redb`). To run the room: `PARTY_STATE=<copy> DOFUS_RETRO_DADOS=the data pack cargo test --release -p server --test incarnam_birth saved_party_replays_one_room -- --ignored --nocapture`. The tactic is a behaviour of the test player, not of the server.
 
-## T238 (the buff life sum rule checked in the reference: the Rust server is right; and the next step on the playable path)
+## The buff life sum rule checked in the reference: the Rust server is right; and the next step on the playable path
 
 **1. When the same caster recasts a buff spell whose previous buff still holds, the new buff ADDS: it does not replace it and has no cap.** Checked in the reference (dirty room, behaviour reading only; nothing copied):
 - The function that places a buff only adds a new item to the fighter's buff list; it does not look for nor replace the buff of the same spell, the same effect or the same caster. The only cleanup of the list is the one at the end of the fighter.
@@ -1332,14 +1332,14 @@ Ten rooms of ten by the branch through 8543 and six of six by the direct branch 
 
 **2. Test fixing the rule** (there was none): `a_vitality_buff_cast_again_by_the_same_spell_adds_to_the_first_and_each_goes_with_its_own_turns` (`crates/game-server/src/fight/buffs/tests.rs`): two 125 buffs of the same spell (155) on the same fighter both stay in the list, vitality and maximum vitality rise by the sum (50), and after two end-of-turn events only the first (1 turn, plus 1 from the caster on itself) left: 30 remain.
 
-**3. What is missing on the playable path (spec 31 §3 and a later change to a later change) and the next step.**
+**3. What is missing on the playable path (spec 31 §3 and a later version to a later version) and the next step.**
 - **Proven, in pieces:** (a) the newborn class 8 character does the Incarnam quests 172 to 193 through the sockets, one per test and in a chain (`a_newborn_character_chains_the_first_eleven_incarnam_quests`), receives key 8545 and enters the first room (map 10360) at level 3; (b) the exit to Astrub (`newborn_breed_8_walks_the_real_exits_from_incarnam_to_astrub_7411_over_sockets`); (c) the climb of four characters from level 1 to 40 by real fights, 4321 s and 2473 fights; (d) the nine list rooms, 8541 to 8549, won by eight level 40 characters on both branches of 8545, and the exit through guardian 784 to map 9397 cell 90.
-- **Not proven: the link of (a) to (d) in a single run.** The dungeon was won from saved stores (`e8.redb`), assembled by hand from four separate pieces (the four's climb, the other four of a later change, equipment and pet bought in the a later change and a later change tests, merge `two_saved_parties_are_merged_into_one_store`). No test does the whole path (newborn, 11 quests, key, climb, equipment, group of eight, nine rooms); the tests that do the climb and the rooms are `#[ignore]` and need `PARTY_STATE`. The dungeon is for eight, and the game needs eight accounts playing at once: the server accepts it (`eight_characters_form_one_party_over_sockets`), but the test player that drives eight is a test one, not the game's.
+- **Not proven: the link of (a) to (d) in a single run.** The dungeon was won from saved stores (`e8.redb`), assembled by hand from four separate pieces (the four's climb, the other four, equipment and pet bought in the a later version and a later version tests, merge `two_saved_parties_are_merged_into_one_store`). No test does the whole path (newborn, 11 quests, key, climb, equipment, group of eight, nine rooms); the tests that do the climb and the rooms are `#[ignore]` and need `PARTY_STATE`. The dungeon is for eight, and the game needs eight accounts playing at once: the server accepts it (`eight_characters_form_one_party_over_sockets`), but the test player that drives eight is a test one, not the game's.
 - **Known gaps along the middle of the path (from Incarnam to Astrub):** 189 only closes with a friend from a second account (a two-account test exists); 198 is empty in the reference. In Astrub, of 65 quests surveyed only **2** (43 and 53) start and close for real by the reference; 11 are blocked by the `QE!=` condition (3, 5, 9, 10, 11, 13, 14, 24, 128, 131, 151), 4 start and do not close (4, 44, 45, 152) and 11 belong to the board of wanted monsters 606. Level 30 to 44 comes, in the test game, from the farm climb on map 7438, not from quests.
 - **Gaps after the dungeon:** (i) the end-of-dungeon reward does not exist in the package (`baus.txt` does not carry map 9989): the group only receives what the last fight gives (experience up to level 44, loot); it must be decided whether the reference pays nothing there or the package lost the table; (ii) the package has 26 dungeon entries and 317 rooms in `masmorras.txt`; only the list 8541 to 8549 was won end to end; (iii) the keys of the other dungeons (the source of each in `drops.txt` and `lojas.txt`) were not surveyed.
-- **Next step, the shortest that closes the main gap:** a single end-to-end `#[ignore]` test with a save point, `newborn_party_climbs_and_clears_the_list_dungeon_over_sockets`: eight newly created accounts do the 11 quests and key 8545 (no saved state), climb to level 40 with the a later change build rule (about 2 h 20 min for eight, 4321 s for four), equip themselves at the hall shops of a later change and win 8541 to 8549 with the room player of (7 of 8 runs with `JITTER` 0 to 7); the result to measure is the number of wins of 8 with the group made from scratch, not from a known store. Then choose the second dungeon by the smallest list in `masmorras.txt` whose key has a source in the package, and settle the end-of-dungeon reward (item i).
+- **Next step, the shortest that closes the main gap:** a single end-to-end `#[ignore]` test with a save point, `newborn_party_climbs_and_clears_the_list_dungeon_over_sockets`: eight newly created accounts do the 11 quests and key 8545 (no saved state), climb to level 40 with the a later version build rule (about 2 h 20 min for eight, 4321 s for four), equip themselves at the hall shops and win 8541 to 8549 with the room player of (7 of 8 runs with `JITTER` 0 to 7); the result to measure is the number of wins of 8 with the group made from scratch, not from a known store. Then choose the second dungeon by the smallest list in `masmorras.txt` whose key has a source in the package, and settle the end-of-dungeon reward (item i).
 
-## T239 (the whole path in a single chain: eight new characters, from Incarnam to room 8549)
+## The whole path in a single chain: eight new characters, from Incarnam to room 8549
 
 - New test, ignored because it is long: `newborn_party_climbs_and_clears_the_list_dungeon_over_sockets` (`crates/server/tests/incarnam_birth.rs`). It runs through the sockets, with the data package, in a single run:
   1. eight characters are born at level 1 and do the Incarnam quests; each takes quest 193 and keeps key 8545;
@@ -1351,7 +1351,7 @@ Ten rooms of ten by the branch through 8543 and six of six by the direct branch 
 - The win-rate measurement of 8549 with variation (JITTER) was not redone this stage; the one stands.
 - Next: the second dungeon and the end-of-dungeon reward; the Astrub quests that still do not start.
 
-## T240 (the next dungeon: the one of guardian 780, seven rooms won by three characters; and the end of the dungeon in the reference)
+## The next dungeon: the one of guardian 780, seven rooms won by three characters; and the end of the dungeon in the reference
 
 **1. Survey.** `masmorras.txt` has 26 `E` entries (one per guardian model) and 317 `S` rooms. For each one, the chain of rooms, the level of the monsters of the first fixed group (`grupos-fixos.txt` with `monstros-fichas.txt`), the source of the key (`lojas.txt`: NPC 786, of the hall 10121, sells most of the keys; `drops.txt` only carries key 8545 of the first dungeon) and the distance of exits from Astrub (7411) to the guardian's map:
 | guardian | key | rooms in the table | monster levels (first room, min to max) | exits from 7411 | note |
@@ -1366,17 +1366,17 @@ Ten rooms of ten by the branch through 8543 and six of six by the direct branch 
 
 **2. The server already did everything.** Entry (question, answer, key spending and notice `022`), chained rooms, exit through cell 260 and the purchase of the key at the hall's shop are covered by the general rules of sections 2 and 3: **no engine change was needed**, nor of the data package. Data finding: the starting cells of team 0 (`posicoes-luta.txt`) are **9** in 9768, 9 in 9769, **3 in 9770**, 8 in 9771, **4 in 9772**, 10 in 9773 and 9 in 9774. A fight does not take more characters than starting cells (the reference does the same): a group of eight **does not enter** the fight of 9770 (the seventh `JoinFight` does not receive `GJK`, and the dungeon is not playable by eight). The dungeon is, therefore, for a group of up to three.
 
-**3. Socket test** (`crates/server/tests/incarnam_birth.rs`, `#[ignore]`): `saved_party_buys_the_key_and_plays_the_rooms_of_dungeon_780_over_sockets`. It reads the saved store `PARTY_STATE` (used: the `chain-fed.redb` of a later change, eight level 40 or more characters, equipped), takes the first `PARTY_SIZE` (default 3), and does everything through the sockets: walks from Astrub to the hall by the exits and the zaap, buys one key 8143 per member at NPC 786's shop (price 500 and the kamas checked after the purchase), returns by the zaap to Astrub, walks the real exits to map 7453, answers 3178/2802 to guardian 780 (key notice `022`, arrival at cell 306 of room 9768), forms a group, plays the seven rooms (`DUNGEON_780_ROUNDS`, the room player of a later change) and leaves through cell 260 of 9786 to map 7452, cell 292. Command: `PARTY_STATE=<store> DOFUS_RETRO_DADOS=the data pack cargo test --release -p server --test incarnam_birth saved_party_buys_the_key_and_plays -- --ignored --nocapture`.
+**3. Socket test** (`crates/server/tests/incarnam_birth.rs`, `#[ignore]`): `saved_party_buys_the_key_and_plays_the_rooms_of_dungeon_780_over_sockets`. It reads the saved store `PARTY_STATE` (used: the `chain-fed.redb`, eight level 40 or more characters, equipped), takes the first `PARTY_SIZE` (default 3), and does everything through the sockets: walks from Astrub to the hall by the exits and the zaap, buys one key 8143 per member at NPC 786's shop (price 500 and the kamas checked after the purchase), returns by the zaap to Astrub, walks the real exits to map 7453, answers 3178/2802 to guardian 780 (key notice `022`, arrival at cell 306 of room 9768), forms a group, plays the seven rooms (`DUNGEON_780_ROUNDS`, the room player) and leaves through cell 260 of 9786 to map 7452, cell 292. Command: `PARTY_STATE=<store> DOFUS_RETRO_DADOS=the data pack cargo test --release -p server --test incarnam_birth saved_party_buys_the_key_and_plays -- --ignored --nocapture`.
 
 **4. Result** (group of three, group life 1596; two identical runs, 12 s each): **seven of seven rooms won, three of three alive in all.** Rounds: 9768, 3; 9769, 5; 9770, 9; 9771, 9; 9772, 13; 9773, 5; 9774 (the group of eight monsters, with 799), 21. All leave on map 7452, cell 292. The total experience of each member at the end is 1,813,412. (The first attempt, with eight, stopped at 9770 because of the starting-cell limit above.)
 
-**5. The end of the dungeon in the reference.** The reference's scripts (read only) have no chest, table nor end-of-dungeon action: the last room's map script (9774) has no end-of-fight hook, and the exit room (9786) only has the teleport on cell 260 (`onMovementEnd`). The reward is the **loot of the monsters of the last fight**: the boss 799 has `12762` with chance 100 in `drops.txt` (all three members received it: `12762` in each one's final list, plus `519`, `2269`, `2270`, `6818` and others drawn, such as `8126` with chance 25). In dungeons where there is a chest (the one with key 1569, room 2163, a group with a single monster 252 as the last fight) the chest **is a monster** and its loot is the reward; in the list dungeon (8541 to 8549) there is no chest, and the boss's loot is all of it, as a later change and a later change concluded. **Nothing is missing to port**: the Rust server already pays the loot of the last fight to each winner.
+**5. The end of the dungeon in the reference.** The reference's scripts (read only) have no chest, table nor end-of-dungeon action: the last room's map script (9774) has no end-of-fight hook, and the exit room (9786) only has the teleport on cell 260 (`onMovementEnd`). The reward is the **loot of the monsters of the last fight**: the boss 799 has `12762` with chance 100 in `drops.txt` (all three members received it: `12762` in each one's final list, plus `519`, `2269`, `2270`, `6818` and others drawn, such as `8126` with chance 25). In dungeons where there is a chest (the one with key 1569, room 2163, a group with a single monster 252 as the last fight) the chest **is a monster** and its loot is the reward; in the list dungeon (8541 to 8549) there is no chest, and the boss's loot is all of it, as a later version and a later version concluded. **Nothing is missing to port**: the Rust server already pays the loot of the last fight to each winner.
 
 **6. Missing and next step.** (i) The other dungeons with a complete chain and a buyable key (775, 772 and 781; levels 20 to 50) ask for the same test with `DUNGEON_780_ROUNDS` changed; the room player and the key purchase already serve. (ii) Dungeon 777 has a hole room that the table does not link (no `S` line beyond 9525): the importer must read the hole room first. (iii) In dungeon 798 the key has no source in the package. (iv) The Astrub quests that still do not start. (v) A group of eight does not fit in the rooms of three to four cells: the test game with eight only counts for the list dungeon; dungeon 780 is played by three.
 
-## T241 (the quest conditions were already ported; quests 10 and 13 of Astrub played end to end by sockets)
+## The quest conditions were already ported; quests 10 and 13 of Astrub played end to end by sockets
 
-**Finding.** The premise of ("the server does not evaluate `QE!=`") is out of date: the condition evaluator (`conditions.rs`) reads `QE`, `QT`, `Qa` and `QEt` since then, and the result is that of the table in §26 of spec 41. Checked again in the reference (dirty room, read only): `QE` returns "equal" without the quest and "completed" with it; `QT` and `Qa` return the negation without the quest and "not completed" with it; `QEt` only holds with `==` and the quest at the step. The port makes `QE!=n` hold only for whoever never had the quest (the a later change decision, which the tests already fix). The reference's other operators (`NPC`, `Ce`, `TiT`, `Ti`, `RA`, `RO`, `Mph`, `PN`, `DV`, `PX`, `PR`, `SI`, `MA`, `PB`, `CF`, `CM`, `PW`, `PSB`) **do not appear** in any dialogue question of the Astrub quests: in the package's `dialogos.txt` only `NPC` (2 questions) and `Ce` (1) remain outside the evaluator, and they are questions of other zones (the reference makes `NPC` hold only on two fixed cells of two maps). No new operator was ported; a fact with no reader still makes the condition false.
+**Finding.** The premise of ("the server does not evaluate `QE!=`") is out of date: the condition evaluator (`conditions.rs`) reads `QE`, `QT`, `Qa` and `QEt` since then, and the result is that of the table in §26 of spec 41. Checked again in the reference (dirty room, read only): `QE` returns "equal" without the quest and "completed" with it; `QT` and `Qa` return the negation without the quest and "not completed" with it; `QEt` only holds with `==` and the quest at the step. The port makes `QE!=n` hold only for whoever never had the quest (the a later version decision, which the tests already fix). The reference's other operators (`NPC`, `Ce`, `TiT`, `Ti`, `RA`, `RO`, `Mph`, `PN`, `DV`, `PX`, `PR`, `SI`, `MA`, `PB`, `CF`, `CM`, `PW`, `PSB`) **do not appear** in any dialogue question of the Astrub quests: in the package's `dialogos.txt` only `NPC` (2 questions) and `Ce` (1) remain outside the evaluator, and they are questions of other zones (the reference makes `NPC` hold only on two fixed cells of two maps). No new operator was ported; a fact with no reader still makes the condition false.
 
 **What in fact blocked the quests.** It was not the conditions, but the generic objectives (`later`) with no written stand-in, which the package's quest table does not resolve. The pattern of quests 3, 9, 12 and 27 serves: a test NPC rule confirms the objective (`obj:<quest>:<objective>`), the table starts the quest and the rest is the engine's.
 
@@ -1386,9 +1386,9 @@ Ten rooms of ten by the branch through 8543 and six of six by the direct branch 
 - Stand-ins of the two tests: the generic objective (59 and 65), the NPCs' delivery and step-passing rules (no package script reads them) and the items in the backpack (6787 and 6788 with no source in the package; 6862 falls from monster 453). Real steps: the start by the table, real exits and grades, notices 054, 055, 056, 08, 045.
 - Side finding: when the next step's talk is already marked in the dialogue's opening (a talk objective), the next step appears with the talk marked (`62,1`) and the payment of the previous step comes out in the same talk.
 
-**Astrub quests that now really start and close by sockets** (in addition to those already listed  to a later change): 10 and 13. **Still blocked:** 24 (three discover-path objectives 127, 128 and 129 and 132, "find the chest", with no map in the package, and the fight of monster 470; 7555, 7553), 3 and 4 (generic objectives 32, 148, 315, 35, 39, 41 with no known action; 3 only discovers the area), 152 (the talk with NPC 813, no map) and the 11 of board 606.
+**Astrub quests that now really start and close by sockets** (in addition to those already listed  to a later version): 10 and 13. **Still blocked:** 24 (three discover-path objectives 127, 128 and 129 and 132, "find the chest", with no map in the package, and the fight of monster 470; 7555, 7553), 3 and 4 (generic objectives 32, 148, 315, 35, 39, 41 with no known action; 3 only discovers the area), 152 (the talk with NPC 813, no map) and the 11 of board 606.
 
-## T242 (quests 24, 152 and 4 of Astrub played end to end by sockets; 3 up to the talk with NPC 488)
+## Quests 24, 152 and 4 of Astrub played end to end by sockets; 3 up to the talk with NPC 488
 
 **Finding.** Dirty room and data package checked. Objectives 127, 128 and 129 (quest 24) are of type 4 in the language file: only a text («path to the forest edge, north of Astrub», «to the cave entrance, northeast» and «to the southeast»); 132 is a generic («find the chest»). No dump nor objective table of the reference carries a map for them. NPC 813 only exists as a model (question 3379, no answers) and in no cell of the reference: its only sheet is under «untested» and no map places it. NPC 488 (quest 3) has no map nor initial question in the package (the reference's model carries `-1`). The generics 35, 39 and 41 (quest 4), 32, 148 and 315 (quest 3) have only text, and the reference does nothing for them (the scripts of NPCs 449 and 457 only carry the mark "linked to quest"). The names of the four places of quest 4 (objectives 36, 37, 38 and 40) are also only text.
 
@@ -1396,7 +1396,7 @@ Ten rooms of ten by the branch through 8543 and six of six by the direct branch 
 - `quests.rs`: 127 = the 44 maps of subarea 97 (forest) with an exit; 128 and 132 = the 11 maps of the mines (subarea 96); 129 = maps 7432, 7433, 7448, 7449, 7464 and 7612 (southeast of the city); 2 (quest 3) = map 7396 of NPC 449; 36, 37, 38 and 40 (quest 4) = maps 7410, 7412, 7395 and the zaap map 7411; the generics 35, 41 and 39 = open the dialogue with NPCs 502, 457 and 464; 32 (quest 3) = open the dialogue with 449. Engine test `the_text_only_objectives_of_quests_3_4_and_24_read_their_stand_ins`.
 - `npcs.rs`: table of substitute NPCs (`STAND_INS`): NPC 813 is on cell 371 of map 7429, beside 811 who starts quest 152, and only enters when the package's table does not place it anywhere (`with_stand_ins`, on in the server and in the binary only when there is an NPC table). Engine test `stand_in_npcs_are_placed_only_when_the_table_has_no_such_model`.
 
-**Quests that now start and close by sockets** (in addition to those already listed up to a later change):
+**Quests that now start and close by sockets** (in addition to those already listed up to a later version):
 - **24** (`character_plays_quest_24_to_the_end_over_sockets`, 17 s): starts with the real answers 1638 and 1639 (`M24`) of NPC 454 on 7553; the talk with 455 and the delivery of 2 of item 6818 (rule of NPC 454; items in the backpack) pay 1500 XP and 500 kamas; the talk with 454 marks objective 131 in the same opening, the three paths pay 1500 XP and 250 kamas, the next map of the mines (132) with a group of one monster 470 written into the test (monster 470 is in no group of the package) pays 4000 XP, and the last talk pays 5000 XP and ends (056).
 - **152** (test `character_plays_quest_152_first_step_over_sockets`, 20 s, now plays step 281): after the three fights, back on map 7429, the talk with NPC 813 (question 3379) pays 10000 XP and ends the quest.
 - **4** (`character_plays_quest_4_to_the_end_over_sockets`, 14 s): starts with the real answers 1602 and 1724 (`M4`); delivery of item 6765 (rule of 457; 1220 XP), dialogue with 502 (1220 XP), the four maps and the dialogue with 457 (1500 XP) and the dialogue with 464 (3060 XP, ends).
@@ -1404,7 +1404,7 @@ Ten rooms of ten by the branch through 8543 and six of six by the direct branch 
 
 **Still blocked, and why.** **3**: step 5 asks for the talk with NPC 488, which has no map nor question in the package (placing one would be inventing the question's text), and step 32 asks for the generics 148 and 315 (sow and wait for growth, with no known action) and the fight with monster 482, which is in no group (it would make a fight test like the one for 24). The **11 of board 606** remain as . This stage's stand-ins (places of quest 4's walk, quest 24's path, generics by opening a dialogue) are estimates and are replaced when a source exists.
 
-## T243 (board 606: six of the eleven quests played end to end by sockets)
+## Board 606: six of the eleven quests played end to end by sockets
 
 **Finding.** The premise "the 11 of board 606 remain blocked" was out of date. In the reference (dirty room, read only) the board is NPC 606 (map 7601, question 2450) plus the plates on map 7460, interactive objects with no skill: finishing the walk on the cell opens the document (`dCK`), the document's link sends `GA034<quest>` and the quest starts only if the document lists it and the minimum level holds. All of this was already ported since then (`documentos.txt`, `DocumentOpen`, `DocumentQuest`, `DocumentClose`) and the trophy delivery since then (`roteiros-npc.txt`, step `ask:...:held`); the conditions since then. The engine has a session test for the eleven (`the_wanted_board_of_606_starts_takes_the_trophy_and_pays_each_of_the_eleven_quests`) and the socket ones were only 34 and 30 (plus the refusal of 118 by level). No engine change was needed.
 
@@ -1414,7 +1414,7 @@ Ten rooms of ten by the branch through 8543 and six of six by the direct branch 
 
 **Still blocked.** 119 (monster 446): the wanted one beats even the level 200 test character (the character dies in 25 s); a better fight player is needed, not an engine change. 117, 116, 29 and 118 (monsters 554, 552, 555 and 459 to 464 depending on the order, levels 50, 61, 81 and 91) were not tried and must pass level 80 and the wanted one's strength; their engine is covered by the session test. The trophy drop is still not drawn (action 4), and the wanted one's group does not exist in the package.
 
-## T244 (the wanted ones of board 606 exist in the world; the eleven board quests played end to end by sockets)
+## The wanted ones of board 606 exist in the world; the eleven board quests played end to end by sockets
 
 **Finding (dirty room, read only).** There is no appearance rule for the wanted ones: no random or fixed group of the maps table nor of `mobgroups_fix` carries monsters 463, 460, 550, 464, 481, 462, 554, 552, 555, 459 and 446, and no script makes them appear (the board's script only creates the eleven quests and changes the guard's talk). The NPC models 510 to 516 and 685 to 689 are only the faces on the posters. The trophy, on the other hand, is already a real rule: the action 4 drop line with the condition `QE=<quest>` gives it with no draw at the end of a won fight, while the quest was never held or is already finished (the drop holds before reading the plate, not with the quest open); the reference reads it later in the equipment's roleplay space (`gearAt`), here it stays in the bag. The appearance code and the end-of-fight code were already ported (`items_for` with `quest_holds`); what was missing was a wanted one to fight.
 
@@ -1426,9 +1426,9 @@ Ten rooms of ten by the branch through 8543 and six of six by the direct branch 
 
 **Still stand-ins.** Where the wanted ones live and when they return; the fight against 552, 459, 555 and 446 by a group of four, not one character alone (a better fight player or better spells would solve it, not the engine); the trophy in the bag and not in the equipment's roleplay space.
 
-## T245 (quest 3 of Astrub played end to end by sockets)
+## Quest 3 of Astrub played end to end by sockets
 
-**Finding (dirty room and package, read only, again).** NPC 488 (step 5 of quest 3 asks for the talk with him) only appears in the package as the target of objective 26: no line of `npcs.txt` places it on a map (the line starting with 488 is map 488's, another model), there is no `N488` in `dialogos.txt` (the only occurrence is a loose number in a question of another zone) and no script cites him. Generic objectives 148 and 315 (step 32: sow and wait for growth) are only text in the reference, with no action nor map; monster 482 has a grade 1 sheet but no group, fixed or random, carries it (the same finding as a later change for the wanted ones). None of this changed since then.
+**Finding (dirty room and package, read only, again).** NPC 488 (step 5 of quest 3 asks for the talk with him) only appears in the package as the target of objective 26: no line of `npcs.txt` places it on a map (the line starting with 488 is map 488's, another model), there is no `N488` in `dialogos.txt` (the only occurrence is a loose number in a question of another zone) and no script cites him. Generic objectives 148 and 315 (step 32: sow and wait for growth) are only text in the reference, with no action nor map; monster 482 has a grade 1 sheet but no group, fixed or random, carries it (the same finding as a later version for the wanted ones). None of this changed since then.
 
 **Done (documented stand-ins, spec 41 §26).**
 - `npcs.rs`: NPC 488 enters the `STAND_INS` table on map 2060 (cell 198), a field on the path that the same step asks up to the prison (the map has no other NPC; the actor is -1). It only enters when the package does not place him anywhere.
@@ -1438,13 +1438,13 @@ Ten rooms of ten by the branch through 8543 and six of six by the direct branch 
 
 **Quest 3 by sockets, start to end** (`character_plays_quest_3_to_the_end_over_sockets`, 17 s, without `#[ignore]`; replaces the test that stopped at step 5): starts with the real answer 1637 (`M3`); steps 2, 3 and 4 as  (3000, 6000 and 6500 XP plus 500 kamas); step 5: talk with 488 on 2060, the real walk of 24 map changes to the prison (area 3, objective 284, is only marked at 1048), back to 7396 and the delivery of item 6864 to 449 (12500 XP); step 32: objectives 148, 315 and 314 are marked in the delivery itself, the level 120 character beats monster 482 alone on 7402 and the quest pays 15000 XP and 2500 kamas and ends (056). Real steps: start by the dialogue table, real exits and grades, notices 054, 055, 056, 08, 045, 022. Test stand-ins: the delivery rules of NPC 449 and items 306 and 6864 in the bag.
 
-**Astrub quests that now really start and close by sockets:** quest 3 joins those of a later change to a later change. **Still stand-ins:** the map and question of NPC 488, what completes 148 and 315 (no seed nor growth exists in the server), the map, cell and return of monster 482. In Astrub no quest remains blocked in the rounds a later change to a later change; what remains are the stand-ins listed in them.
+**Astrub quests that now really start and close by sockets:** quest 3 joins those to a later version. **Still stand-ins:** the map and question of NPC 488, what completes 148 and 315 (no seed nor growth exists in the server), the map, cell and return of monster 482. In Astrub no quest remains blocked in the rounds a later version to a later version; what remains are the stand-ins listed in them.
 
-## T246 (the other dungeons with a buyable key played by sockets; the hole in 777 was NPC 778, not the chain of rooms)
+## The other dungeons with a buyable key played by sockets; the hole in 777 was NPC 778, not the chain of rooms
 
 **Finding for 777.** The table's chain "stopping at room 9525" was not a fault of the room importer: 9525 is a passage room, and the continuation comes from the exits by cell (cell 67 leads to room 9527, the other cells lead to 9526, which goes back), which the exit table already carries. The real hole was NPC 778 of room 9527: its script is of flat form (no maps table) and builds the answers with `table.insert`, a form that no converter read, so the package had no rule for him. The dirty room's converter (`gerar_roteiros_masmorra.py`) gained the branch `converte_guarda_plano_de_chave` (test `test_guarda_plano_de_chave_oferece_duas_salas_com_a_chave_e_a_terceira_sem_ela`): key 8142 opens one of two rooms (9528 and 9529), the answer 2800 without the key leads to room 9530; the key ring branch stays out, as with the other guards. The regenerated `roteiros-masmorra.txt` table (five new rules, 292 to 297 lines) was installed in the package. In Rust, engine test `a_gate_with_two_key_rooms_and_a_keyless_way_picks_by_the_key_held` fixes the choice of rules by the key in the bag.
 
-**Helper and tests.** The test for 780 became `play_dungeon_over_sockets` (key bought from NPC 786, entry with the guardian's own question when there is one, room stages, walks by the real exits and NPC answer stages, and exit); 780 repeats the 7 of 7 of a later change. The walk to the guardian does not fight groups of more than three times the group's size (waits for them to leave and goes around the blocked exit). New tests, all `#[ignore]`: 775, 772, 781 and 777, with the `PARTY_STATE` store of a later change and the group size given by the starting cells (`posicoes-luta.txt`).
+**Helper and tests.** The test for 780 became `play_dungeon_over_sockets` (key bought from NPC 786, entry with the guardian's own question when there is one, room stages, walks by the real exits and NPC answer stages, and exit); 780 repeats the 7 of 7. The walk to the guardian does not fight groups of more than three times the group's size (waits for them to leave and goes around the blocked exit). New tests, all `#[ignore]`: 775, 772, 781 and 777, with the `PARTY_STATE` store and the group size given by the starting cells (`posicoes-luta.txt`).
 
 | dungeon | key (price) | group | fight rooms | result |
 |---|---|---|---|---|
@@ -1456,7 +1456,7 @@ Test times: 775, 40 s; 777, 38 s; 781, 48 s; 772, 26 s (`--release` build).
 
 **Missing.** (i) 781 and 772: the saved level 40 group loses the boss of 781 and room 9583 of 772; 772 only accepts two characters in room 9586 (two starting cells), which is why it is the hardest. (ii) 777 by the other route (key 8142, rooms 9528 and 9529) and 778 with the key ring. (iii) 798 (key with no source in the package) and 797 (no route).
 
-## T247 (room 9784 of 781 won: the test player did not know the summons' resistances; 772 stays lost at 9583)
+## Room 9784 of 781 won: the test player did not know the summons' resistances; 772 stays lost at 9583
 
 **1. Check against the reference (read only, of behaviour).** The sheets of the boss (monster 797: life 1500 to 1900, 8 AP, 3 MP, resistances of 20 to 24 %), of monsters 194, 198, 240, 241 and 795 and of spells 786 to 790 and 368 in the package match those of the reference. The reference's AI 3 (monsters 795 and 797) attacks and then **flees** (`moveFarIfPossible` in the movement turn); the Rust server already does the same (spec 44), and the boss indeed runs around the room. Spell 790 summons a creature 798 per cast (the five lines 181 are grades 1 to 5), of 150 life; **each grade of 798 is immune (100 %) to one element** (grade 1 earth, 2 fire, 3 water, 4 air, 5 neutral) and monsters 194, 198, 240 and 241 are too (100 % to one element, -50 % to the opposite). There is no server error.
 
@@ -1468,7 +1468,7 @@ Test times: 775, 40 s; 777, 38 s; 781, 48 s; 772, 26 s (`--release` build).
 
 **5. Missing.** 772: characters of higher level (the climb with a resume point of two characters) or equipment with AP and MP dodge; the kamas (about 600,000 each) were already almost all spent on the capes. The other dungeons of (775, 777, 780) were not redone with the new player.
 
-## T248 (772 with two characters: wisdom wins room 9583; the climb stopped early)
+## 772 with two characters: wisdom wins room 9583; the climb stopped early
 
 **Finding.** The monsters 293 cast spell 470 (loss of 1 to 2 AP for 4 turns, across the whole map, wait of 5 turns); the chance of losing each point is (total AP / maximum AP) × the caster's dodge / the target's dodge × 50 %. With wisdom 4 the target's dodge is 1 and the loss is certain (start-of-turn AP 2 to 3 of 6). No object in the package gives AP or MP dodge; there are only capes with +1 AP or +1 MP (the +1 AP one in place of cape 958 is worse: 0 of 9 rooms). NPC 794 (hat +1 AP, level 45) is not in the world.
 
@@ -1478,7 +1478,7 @@ Test times: 775, 40 s; 777, 38 s; 781, 48 s; 772, 26 s (`--release` build).
 
 **Missing.** Winning 9586 and rooms 9587, 9588 and 9580; climbing the pair for real (level 45 to 48) with the wisdom build from the start.
 
-## 8. The 26 dungeons proven by data (T267, 18/12/2026)
+## 8. The 26 dungeons proven by data
 
 **What the server serves.** Each of the 26 `E` lines of `masmorras.txt` (guardian by NPC model) opens a dungeon: the entry rule of §2 (key, key ring, direct form or with an opening), the chain of rooms of §3 (`S` and `R`, fixed group per room in `grupos-fixos.txt`), the return of whoever loses from §4 (common fight rule) and the exit by the exit maps, by the cells with a script and by the talks of `roteiros-masmorra.txt`.
 
@@ -1490,9 +1490,9 @@ Test times: 775, 40 s; 777, 38 s; 781, 48 s; 772, 26 s (`--release` build).
 
 **Monster sheets.** 85 grade sheets and 5 models that the importer generates and the package did not have were added (monster 607 was of a room of the dungeon of guardian 706 and had no sheet at any grade).
 
-**Gaps that the test freezes by number (state after a later change, §9).** P-M7: 1162 (the treasure room has only one NPC who speaks; the reference does not take the player anywhere), the only dungeon with no exit, and 707 with no room; the other three exits (758, 783, 797) and the drawn boss of 774 (P-M8) closed in §9.
+**Gaps that the test freezes by number (state after a later version, §9).** P-M7: 1162 (the treasure room has only one NPC who speaks; the reference does not take the player anywhere), the only dungeon with no exit, and 707 with no room; the other three exits (758, 783, 797) and the drawn boss of 774 (P-M8) closed in §9.
 
-## 9. The rest of the dungeons (T295, 18/12/2026)
+## 9. The rest of the dungeons
 
 **Result.** 26 of 26 dungeons served by the data test (`the_real_pack_serves_each_dungeon_from_the_door_to_the_way_out`, 212 rooms with a group): the door, the chain of rooms, the destination of each victory and the exit. 707 is door and first map (the reference lists no rooms for it) and 1162 ends in a room where the only NPC only speaks (the reference does not move the player; the test lists it in `NO_WAY_OUT_IN_REFERENCE`, the only one).
 
@@ -1515,7 +1515,7 @@ Test times: 775, 40 s; 777, 38 s; 781, 48 s; 772, 26 s (`--release` build).
 
 **Data.** `roteiros-masmorra.txt` went from 383 to 483 lines and `masmorras.txt` from 392 to 393 (no line lost; copies `.bak-t295` in the package).
 
-## T304 (the stand-ins 1 to 6 of quests checked against the reference)
+## The stand-ins 1 to 6 of quests checked against the reference
 
 Each stand-in list (b) 1 to 6 of `PORTE.md` was looked for in the dump's tables (`quest_objective`, `npcs`, `npc_template`) and in all of the reference's data scripts (maps, NPCs, quests, the wanted board). Result, item by item:
 
@@ -1528,7 +1528,7 @@ Each stand-in list (b) 1 to 6 of `PORTE.md` was looked for in the dump's tables 
 
 **Package.** Regenerate `missoes.txt` (without deleting the copy): `gerar_missoes.py` (in `ferramentas/servidor/` of the decompiled repository) with the output to `missoes.txt` in the data pack's server folder. Until it is regenerated, the server uses the language hint, as before.
 
-## 10. The 14 dungeons with no list keeper (21/12/2026)
+## 10. The 14 dungeons with no list keeper
 
 Fourteen dungeons (the keeper NPCs and cells listed below, three of them seasonal)
 have no `E` record in `masmorras.txt`: their door is an NPC's own

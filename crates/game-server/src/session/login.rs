@@ -158,7 +158,7 @@ pub(super) fn worn_bonus(c: &Character, inventories: &Inventories, items: &ItemT
     }
     // the class pieces worn on the rings, belt, boots, hat and cape change the character's spells; a spell takes the first
     // change it is given, the pieces read by position. The game reads the text of the model (the object's own text has the
-    // value rolled away), spec 50 T227
+    // value rolled away), spec 50
     for position in slot::RING_LEFT..=slot::CAPE {
         for item in worn.iter().filter(|i| i.position == Some(position)) {
             let mods = items.get(item.model).map_or_else(Vec::new, |m| Bonus::class_mods_of(&m.effects));

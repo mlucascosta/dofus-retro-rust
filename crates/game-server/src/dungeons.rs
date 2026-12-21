@@ -178,7 +178,7 @@ impl Dungeons {
     }
 
     /// Where the winners go when the fight on `map` defeated `killed` (monster model and how many of it): the rule of the
-    /// room that matches, else the destination of the room (spec 50 T223).
+    /// room that matches, else the destination of the room (spec 50).
     pub fn win_destination_after(&self, map: u32, killed: &[(u32, u32)]) -> Option<(u32, i32)> {
         for (&(rule_map, model), rules) in &self.rules {
             if rule_map != map {

@@ -106,7 +106,7 @@ pub struct Hero {
     pub stats: FightStats,
     /// What the worn class pieces change in the character's spells (see [`ClassMod`]); empty without them.
     pub class_mods: Vec<ClassMod>,
-    /// The weapon the character wears (spec 50 T228); None: it strikes with its fist.
+    /// The weapon the character wears (spec 50); None: it strikes with its fist.
     pub weapon: Option<Weapon>,
     /// The character's fighter line without its cell, id and team, which the fight
     /// gives when the character joins (spec 43, R8-O1).

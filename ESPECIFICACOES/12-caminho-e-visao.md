@@ -51,7 +51,7 @@ cross (`tamanho` steps in each fight direction), `L` line (`tamanho` steps past 
 with no straight line, only the target); `P` and those not implemented on the server (`T`,
 `O`, `D`, `R`) = only the target. Only cells inside the map enter, without repeats.
 
-## Checked (19/11/2026, cloud)
+## Checked
 
 rig against the real server, on 150 real maps (one per ~60 server map scripts),
 fixed draw: **2.480 search paths accepted with the same number of steps and the same path returned; 1.483

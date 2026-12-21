@@ -89,7 +89,7 @@ A table `guildas` in the game file (format 9): per guild, id, name, crest, level
 collectors allowed, spells, characteristics, creation date and the members (character, rank, share, experience
 given, rights, last connection). It is stored at the end of each action that changes the guild.
 
-### 1.10 Pending items of this iteration
+### 1.10 Pending items
 
 - The dialog answer that opens the creation panel: done in §6.
 - The text the game shows when the leader tries to leave with other members inside.
@@ -320,7 +320,7 @@ with zeros and the collector does not change.
 - The text shown to whoever opens the panel without the item.
 - The maps without start points and those marked without a collector. The subarea data comes from `mapas-posicao.txt` (§6.5); until the file is in the package, the rule never refuses.
 
-### 6.5 Subarea limit, defenders, AI and the guild's enclosure (18/12)
+### 6.5 Subarea limit, defenders, AI and the guild's enclosure
 
 - **Subarea.** After the wait, the game refuses the collector with `Im1168;1` when the guild already has another in the same subarea of the
   map. The server has the rule (`Collectors::subarea_taken`) and the map position table (`mapas-posicao.txt`, `load_map_positions`, spec 46 §31): the subarea of each map comes from it, and

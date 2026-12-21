@@ -212,7 +212,7 @@ billions of passwords be guessed per second.
   change. P10. The check of an account that does not exist does not spend the time of a hash, which lets a local attacker
   discover account names by timing; irrelevant while the login only listens on 127.0.0.1.
 
-## 13. Marriage, paddocks, gifts and eaten objects (T281, format 11)
+## 13. Marriage, paddocks, gifts and eaten objects (format 11)
 
 The file format goes from 10 to 11 (older files open: the new tables are born empty). Four new tables,
 each with its own record version (1), written only for the lines that changed (`sync_numbers`/`sync_texts`) and read in
@@ -231,7 +231,7 @@ of the paddocks, which spends durability, through `save_paddocks_of`), `save_gif
 refused) and one restart-per-state test on the server (`persist::testing::reload` reads what the file stored).
 Pending items: those of section 14.
 
-## 14. Nickname, secret question, channels, shortcuts, craft options, public workshop and average price (T282, format 12)
+## 14. Nickname, secret question, channels, shortcuts, craft options, public workshop and average price (format 12)
 
 The format goes from 11 to 12 (older files open: the new tables are born empty). The account record goes to version 3, which ends with the secret question (version 2 records read the question as empty). Five new tables, each with its own record version (1), written only for the lines that changed and read in `Store::load`:
 
@@ -253,7 +253,7 @@ Tests: one round trip per table in `store` (writes, repeats without writing, cha
 
 Exact list of what remains of P1 to P4 and P6 (section 9): P1, P2, P3 and P6 are done (sections 10 to 12); P4 (file backup), P5 (update the old texts of specs 21, 40, 41 and 46), P8 (password change), P9 (new hash when the parameters change) and P10 (time of the nonexistent account) remain.
 
-## 15. Prisms and sides of the conquest (T284, format 13)
+## 15. Prisms and sides of the conquest (format 13)
 
 The format goes from 12 to 13 (older files open: the new tables are born empty). Two tables, each with its own
 record version (1), written only for the lines that changed:
@@ -271,7 +271,7 @@ of a sub-area that the table does not know is left out). The prism's state (new 
 Tests: round trip per table in `store` (writes, repeats without writing, changes, removes, corrupted record refused) and a
 restart test on the server (`session/prism.rs`: the object places the prism, the recording is reread and the `Conquest` comes back the same).
 
-## 16. Secret answer and account points (T294, format 14)
+## 16. Secret answer and account points (format 14)
 
 The format goes from 13 to 14 (older files open). The account record (`account`) goes to version 4 and ends with the
 answer to the secret question (text) and the account points (number); version 3 is read with an empty answer and zero points.
@@ -284,6 +284,6 @@ answer to the secret question (text) and the account points (number); version 3 
 - Tests: round trip in `store` (answer and points written, read on their own, account that does not exist) and, in the game, deleting with the
   right, wrong and no stored answer, and buying with points (charges, refuses and takes nothing when they are missing).
 
-## 17. Last appearance of the bandit gang (T297, format 15)
+## 17. Last appearance of the bandit gang (format 15)
 
 The format goes from 14 to 15 (older files open). The time (milliseconds since 1970) of the bandit gang's last appearance is kept in the `meta` table, under the key `bandit_last` (an `i64`; absent: it never appeared here). `Store::put_bandit_last` writes only if it changed; `State::bandit_last` reads it. The server writes when the gang appears (`respawn_tick`) and, on startup, `Bandits::restore` keeps the later of the file's time and the catalog table's time, so the 6 to 18 hour wait is not drawn again on each restart. Test: `store` (write once and read) and `bandits.rs` (restore).

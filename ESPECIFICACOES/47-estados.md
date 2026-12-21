@@ -202,7 +202,7 @@ We did not port this branch, because two things are not clear and, per the autho
 
 The 31 to 34 branch stays as a pending item (§14), with these two doubts.
 
-## 14. Pending items of this loop
+## 14. Pending items of this part
 
 1. Rooted (6) and walking: the reference code does not block the rooted's walk; the community says it does not
    walk. We follow the code: the server does not block. Confirm with a real client.
@@ -218,7 +218,7 @@ The 31 to 34 branch stays as a pending item (§14), with these two doubts.
 8. Entry into a fight in progress: the helper `Fight::resent_states` exists, but is not hooked up; reconnection is missing, and the
    refusal to enter an already started fight is our rule (§12).
 
-## 15. Tests of this loop
+## 15. Tests of this part
 
 In `crates/game-server/src/fight/`:
 
@@ -228,7 +228,7 @@ In `crates/game-server/src/fight/`:
 - the entry helper sends, for each fighter, a `GA7;950` with `,1` per state, in team 1's order and then team 0's;
   with no state, it sends nothing.
 
-## 16. Tackling when leaving a cell (loop TK1)
+## 16. Tackling when leaving a cell
 
 Game rule: when the fighter whose turn it is asks for a path, the game looks at the living enemies on the four
 diagonal cells of the cell it is on now (`b`, `d`, `f`, `h`, in that order). For each of these enemies, in order, the
@@ -269,7 +269,7 @@ Difference from §10 and §11: §10 said tackling was not ported. From this loop
 neighbor: the walking fighter who is carried (8) still tackles, because the code only looks at the state of the walking
 fighter for the rooted.
 
-## 17. Swapping places (effect 8) (loop TK2)
+## 17. Swapping places (effect 8)
 
 Game rule: effect 8 swaps the caster's cell with a target's. Only the first target in the effect's target list is
 considered; the other targets of the same area are not handled. The swap is refused, with no packet, in this order:
@@ -332,7 +332,7 @@ On the swap (effect 8):
 - target with state 3 or 8 refused for any spell;
 - the two packets go out in §17's order, and the cells swap.
 
-## 20. Invisibility is not a state (inv loop, loop 1)
+## 20. Invisibility is not a state
 
 Invisibility (effect 150) does not go into the state table. It is a buff with turns, like the others: effect 951 does not remove it,
 and effect 950 does not put it. Whoever is hidden is whoever has buff 150 (spec 43 R11). State 6 and the carry states (3 and 8) do not
@@ -357,7 +357,7 @@ change because of it.
 **Pending items of this section:** those of spec 43 R11 (effect 202, spell 686, spectator, path for other players,
 real client).
 
-## 21. Tackling of the walking monster (loop TK2)
+## 21. Tackling of the walking monster
 
 Game rule: the monster's movement goes through the same tackle check of §16 as the character's movement. There is no
 special path for the monster: when its path leaves a cell with living enemies on the diagonals, the game draws in the
@@ -394,7 +394,7 @@ Not ported in this loop:
 - the invisible one: the community's text says the invisible one does not tackle; the reference code does not have that exception in
   the movement check. It stays as a pending item; effect 150 belongs to another loop.
 
-## 22. Swap test through the cast path (loop TK2)
+## 22. Swap test through the cast path
 
 §17 says that only the first target in the target list is swapped. Until now this point was covered only by the direct swap
 (`swap`), without going through the cast. This loop proves the real path: `Fight::cast`, with a spell table
@@ -418,7 +418,7 @@ Note: this loop's request cited "item 8 of §18". §18 has seven items; the test
 6. Fighter that walks carried (8) and tackling: the monster that walks carried is drawn like the character, per §16
    (pending item 4 of §18 also applies to it).
 
-## 24. Carry states and the carrying link (loop CA1)
+## 24. Carry states and the carrying link
 
 Carrying (effect 50) puts two states, and the game also keeps a link between the two fighters. The carrier's state
 is 3 and the carried one's is 8. The numbers are those of the table in §2; the link is not a state, it is what connects one to the other (it is
@@ -468,7 +468,7 @@ states and the link; `Fight::throw` removes them and puts the carried one on the
 3. Displacement effects (push and pull) on a carrier: the reference code releases the carried one. Not ported
    in this loop (it stays for loop CA2 or later).
 
-## 25. Hooks of the carry link: walking, death and teleport (loop CA2)
+## 25. Hooks of the carry link: walking, death and teleport
 
 The link of §24 changes at four moments of the game. All four are in the reference code; the community does not describe
 these details, so the rule comes only from the code.
@@ -520,7 +520,7 @@ carriers. `Fight::teleport` refuses with the link.
 4. Searches by cell of the AI in other areas (choice of enemy and of spell target of the monster) can still find the carried one,
    which is on the carrier's cell. Pending item of the AI area.
 
-## 26. Note on the "heavy" state and summary of the carry pending items (loop CA2)
+## 26. Note on the "heavy" state and summary of the carry pending items
 
 **Note ("heavy" state of the community).** The community says a "heavy" state prevents being carried. In the reference
 code, what prevents carrying (effect 50) is state 6 (rooted). No other state is checked for carrying, and the state
@@ -541,7 +541,7 @@ Effect 51 does not check state 6 of the carried one (the check is turned off in 
 
 **Tests of this loop:** those of §25.
 
-## 27. Push, pull, swap and AI searches with the carried one (loop CA3)
+## 27. Push, pull, swap and AI searches with the carried one
 
 This loop closes three points of the carry link that were pending in §25 and §24.
 

@@ -52,7 +52,7 @@ text (`characters.txt`), one line per character:
   on the creation screen). See §3c.
 - Equipment and inventory come from the database (table `item`, spec 49), not from the old text (`inventarios.txt`).
 
-### 3c. Appearance and sheet (iteration 88)
+### 3c. Appearance and sheet
 
 - Figure: `classe * 10 + sexo` (class 1 male = 10, class 2 female = 21). It goes in `ALK` (list), in `ASK` (choice)
   and in the map actor (`GM|+`, figure field with size `^100`). Before, the figure was the class, and the packet has no figure
@@ -145,7 +145,7 @@ size: it is left for when there is a connection from outside the test.
 - Grid: read from the map's packet file at `GC1`, on each connection. A map without a readable file: nothing walks (`GA;0`).
 - Missing: cell actions (S4 second part; map change through exits is in §4e); the step probe compared with the real server. The other players on the map already see the walk (§4d).
 
-### 4d. Other players on the map (iteration 84)
+### 4d. Other players on the map
 
 - Connection registry (`Presence`, `crates/game-server/src/presence.rs`, in `Shared`, with a lock like the one of
   characters): one entry per open connection, with the mailbox through which the other connections send it messages and, if
@@ -165,7 +165,7 @@ size: it is left for when there is a connection from outside the test.
   those on the map; whoever enters later sees the last cell; changing map leaves the old one and enters the new one); integration in
   `crates/server/tests/presence.rs` (§5c).
 
-### 4e. Map exits (iteration 85)
+### 4e. Map exits
 
 - **How the client asks for the change** (read in the Rust client, `crates/headless-client`, and in the protocol): it walks with `GA001`,
   receives `GA` with the path, announces `GKK` when the step ends and waits for `GDM`. With `GDM` of the new map, it asks for the content
@@ -197,7 +197,7 @@ size: it is left for when there is a connection from outside the test.
   `crates/server/tests/exits.rs` (§5d). The maps are synthetic (`retro_game::synthetic`), and the exit file of the
   test is written from their exits.
 
-### 4f. Chat: map and private (iteration 91)
+### 4f. Chat: map and private
 
 - **How the client speaks** (`retro-protocol`, `ClientMessage::Speak` and `Whisper`): `BM*|<texto>|` is the map channel;
   `BM<nome>|<texto>|` is a private message to the character with that name (name of two characters or more; a name of one
@@ -242,7 +242,7 @@ size: it is left for when there is a connection from outside the test.
   not Caio, the speaker receives the line; empty text is not said, text of 250 becomes 200; private reaches only Brisa with
   `cMKF`, the echo is `cMKT`; a name without a connected character receives `cMEf`). The maps and the packet are synthetic.
 
-### 4g. NPCs on the map (iteration 92)
+### 4g. NPCs on the map
 
 Table of `--npcs FILE` (in `server` and `game-server`), outside the repository. The generator outside the repository writes one line per
 NPC placed on a map: `mapa:casa:direção:modelo:figura:tamanho:sexo:cor1:cor2:cor3:acessórios:extraClip`. Color in
@@ -261,7 +261,7 @@ map outside the packet dropped) and `session/` (`the_npcs_of_the_map_come_after_
 real packet and the client without a window: on a start map with six NPCs, the client draws the six
 figures; without `--npcs`, the same map comes without them. The position of each NPC on screen was not checked by the frame.
 
-### 4h. Dialogs with NPCs (iteration 94)
+### 4h. Dialogs with NPCs
 
 Table of `--dialogs FILE` (in `server` and `game-server`), outside the repository. The generator outside the repository writes it as
 `dialogos.txt` from the dump, with numbers only: the question, the answers and the parameters. The text stays in the client's
@@ -302,7 +302,7 @@ tutorial: five exits, then `DC-2` on NPC 843 (`DCK-2`, `DQ3540|3135;3124`), answ
 (`DQ3557|3120`) and `DV`. The frame `0031-game-mapa10295-pergunta3540.png` shows the dialog box with the text of the
 question and the two answers. Not checked: position and font of the box against the official game.
 
-### 4h2. NPC scripts (iteration T058)
+### 4h2. NPC scripts
 
 In the Incarnam quests the speech of an NPC does not come from the question and answer table (§4h) but from a small script per NPC, read from `roteiros-npc.txt` (`--scripts FILE`, format in spec 46 §27). The file is optional: without it, or without rules for the NPC's model, the table of §4h applies, unchanged.
 
@@ -316,7 +316,7 @@ In the Incarnam quests the speech of an NPC does not come from the question and 
 - **Notices.** `Im055`, `Im056` and the reward go out together with the answer, before the `DV` when the dialog ends and after the question when it is shown.
 - **Test.** `an_npc_script_completes_objectives_takes_items_and_gives_experience` and `a_script_teleport_step_ends_the_dialog_and_moves_the_character`; `an_npc_script_drives_quest_185_through_its_four_states`, in `crates/game-server/src/session/quests.rs` (NPC 870, quest 185: offer 3718 with 3258 and 3257; 3258 starts 185; without items 3720; with items 3719 and the quest completes; completed 3721). Reader: `scripts::Scripts::parse`, with its own tests.
 
-### 4i. Monster groups on the map (iteration 95)
+### 4i. Monster groups on the map
 
 Tables of `--monsters DIR` (in `server` and `game-server`), outside the repository: `monstros.txt` and `grupos-mapas.txt`,
 generated by the generator outside the repository. In `monstros.txt`, one line per monster and grade:
@@ -343,7 +343,7 @@ same group on each load, actor fields, map without monsters, map without grid, b
 Proof with the real packet: map 25, start cell 433; the group comes out on the server, but the
 frame read does not show its figure on the screen (see the record).
 
-### 4j. Fight against a group: start and placement (iteration 99)
+### 4j. Fight against a group: start and placement
 
 How the game starts a fight against a group of monsters, with its own terms:
 when the character's walk ends and a group of the map is within attraction range, the fight is created; the group leaves the
@@ -386,7 +386,7 @@ receives the character's and the group's exit; whoever enters later does not see
 - **Map placement cells.** The reference server places each team on the map's `positions` cells (two lists, one per team; the group has at most 8, the highest `mobGroupsMaxSize` of the scripts). `posicoes-luta.txt` (`mapa:casas-do-time-0:casas-do-time-1`, 9008 maps, generated from each map's script and, failing that, from the dump's `places` column) goes to `MapIndex::fight_places`; `Fight::new_on` puts the character on the team 0 cell closest to where he stopped and the group on the team 1 cells, in order. A map with no line (and the collector fight) follows our rule: the closest cells, with at most 8 for the group. Tests: `the_cells_of_the_map_place_both_teams_when_it_has_them` and `fights_use_the_placement_cells_of_the_real_map`.
 - **Real maps in the Astrub tests.** The Astrub quests, the defeat and victory fights, the cobbler, the exchange and the zaapis run in `real_astrub_session`/`real_server` (the real server's state: every table and every map of the packet), on the real maps; what remains as support is only what each test describes (NPC scripts, filtered groups, items in the bag). Real differences found: (1) several exits of `saidas.txt` cannot be reached on foot from the arrival cell (maps 2056, 2060 and 7365 are cut in two parts), so the long routes come from `real_route` (search over the real grids, with the exits within the same map); (2) a real map has several groups and the group next to the stop cell beat the group on the cell: `meet_group` now prefers the group on the cell where the walk ends and only then the neighbor; (3) the test of wanted 30 asks for spell 141 from the fighting player, as the other fights do.
 
-### 4k. Fight against a group: turns, minimal AI, attack, death and end (iteration 101)
+### 4k. Fight against a group: turns, minimal AI, attack, death and end
 
 How the game runs the fight after the first turn, with its own terms: each
 fighter plays on their turn; whoever moves (with the MP), casts or passes (`Gt`); the turn ends with `GTF`, the next one begins
@@ -428,7 +428,7 @@ the character dies and the monsters win, with no turn after the end) and `sessio
 character; a spell that kills the last monster gives `GE` followed by `GDM` and the fight leaves the session). No proof against the real server in this step.
 
 
-### 4l. Spells: table, SL on entry and cost, range and damage in the fight (iteration 103)
+### 4l. Spells: table, SL on entry and cost, range and damage in the fight
 
 - **Tables outside the repository** (the data pack's server folder, generated by a generator outside the repository): `feiticos.txt` (one line per spell and level: `feitico:nivel:PA:alcance-min:alcance-max:LDV:efeito,min,max|...`)
   and `feiticos-classe.txt` (`classe:feitico:nivel:posicao`, the starting spells). Sources: the dump's `sorts` table and the
@@ -525,7 +525,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   draw between the limits), `fight/` (cost, damage and range of a known spell; refusals for an unknown spell,
   out of range and without AP), `session/` (the class's `SL` on entering). Synthetic tables; no real id.
 
-### 4m. Real sheets: monsters, character and saved life (iteration 105)
+### 4m. Real sheets: monsters, character and saved life
 
 - **Sheet table** (`monstros-fichas.txt` in the data pack's server folder, generated by a generator outside the repository):
   one line per monster and grade, `monstro:grau:nivel:vida:PA:PM:iniciativa:r1,...,r7:feitico@nivel,...`. Sources: columns
@@ -546,7 +546,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   walks to range and casts, and a monster with no spell that hits for 5 (`fight/`); character sheet by level and saved
   life (`session/`).
 
-### 4n. Fight rewards: experience, level, kamas and file (iteration 106)
+### 4n. Fight rewards: experience, level, kamas and file
 
 - Table: `monstros-recompensas.txt` (`monstro:grau:experiencia:kamas-min:kamas-max`, generated by a generator outside the repository
   from the columns `exps`, `minKamas` and `maxKamas` of the dump; the kamas range is per monster, repeated on each grade). Level table:
@@ -571,7 +571,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   level, colors and place (spec 49). XP with no line: starts at the level's floor. The level never goes down.
 - Left out of this step: item drops (later).
 
-### 4o. End of the fight in Retro's format and on screen (iteration 107)
+### 4o. End of the fight in Retro's format and on screen
 
 - Format of `GE` (checked in the game; the Rust client reads it through `retro_protocol::fight::read_fight_end`):
   header `<tempo>|<personagem>|<tipo>|` (type 0 in our fights) and one entry per character, ended by `|`:
@@ -586,7 +586,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   (`AN6`, then `As`, then the map) is in the session test.
 - The `server` now loads `experiencia.txt` (`--monsters`), as the `game-server` already did; without it the level did not rise in the proof.
 
-### 4p. Several groups per map, reappearance and fight with any group (iteration 108)
+### 4p. Several groups per map, reappearance and fight with any group
 
 - Each map of the packet gets the groups the dump gives (the map's groups column; without a value, one group). Each group has
   its id: `-1000`, `-1001`, ... (up to 50 groups; below the NPC ids). The number of monsters in a group comes from the dump's
@@ -613,7 +613,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   map. The victory and the reappearance did not happen in this proof; the reappearance after victory remains only in the tests.
   The client's log seemed to cut the line at 130 characters, so the group count did not come from it.
 
-### 4q. Inventory on the server (iteration 110)
+### 4q. Inventory on the server
 
 - Item models: `itens.txt` in the data folder, outside the repository, generated by a generator outside the repository from the
   dump (`item_template`, plus the `UPDATE`s of `05-`). One line per model: `modelo:tipo:nivel:peso:preco:posicoes:efeitos`.
@@ -648,7 +648,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   of the three models come from the packet (`itens/16/20`, `itens/6`, `itens/12`, by each model's type); none was missing. Not checked: the number `3` of the
   potion stack does not read in the frame (the stack label exists in the code, `character.rs`).
 
-### 4r. Drops at the end of the fight (iterations 112 and 113)
+### 4r. Drops at the end of the fight
 
 - Table `drops.txt` (data folder, outside the repository), generated by a generator outside the repository from the
   `drops` table of the dump and the patches `05` to `09`. One line per monster and object: `monstro:objeto:acao:condicao:teto:chance-grau1,...,chance-grau5`,
@@ -704,7 +704,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - Not done: drops with a condition (actions 2, 3 and 5 to 9),
   prospecting by attribute, seed with the map group's id.
 
-### 4s. Attribute effects on the sheet (iteration 114)
+### 4s. Attribute effects on the sheet
 
 - Text of the object's effects (`efeitos` field of the `item` table and of `itens.txt`): entries separated by `,`; each one `id#a#b#c#d` in
   hexadecimal. Read like this: the value is the fourth field when it is not zero
@@ -741,7 +741,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   (`fight::tests::the_ap_and_mp_of_the_worn_objects_are_the_ones_of_the_turn`), `As` with the equipment part
   (`retro-protocol/tests/map.rs`).
 
-### 4t. NPC shop: buy and sell (iteration 115)
+### 4t. NPC shop: buy and sell
 
 - Table `lojas.txt` (`--shops`, in the data folder, outside the repository; a generator outside the repository writes it
   from the dump, `ventes` column of `npc_template`, plus the conditional sale lists of the NPC scripts, of which only
@@ -781,7 +781,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   Quantity above 100000: no reply (as the game does). Pet (type 18) in quantity greater than 1: warning
   `texts::PET_ONE_ONLY` and nothing changes. Tests in `session/shop.rs` and `shops.rs`.
 
-### 4v. Trade between players (iteration 119)
+### 4v. Trade between players
 
 - Who: two characters of the same game connection or of different connections, on the same map (both on the map's list, without
   fight, dialog or shop). Code: `trades::Trades` (state: open invitations and trades, only for those on the map) and
@@ -815,7 +815,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   refusal with its own message (the protocol has none; the client stays as it is); trade of an object with mixed effects on
   the same side (one unit leaves per object, as `add`); trade with the bank and with the market.
 
-### 4w. Party of players (iteration 122)
+### 4w. Party of players
 
 - **State**: `parties::Parties`, in `Presence` (field `parties`), with a group = leader (character) and members (connection
   and character, up to 8). Rule of the sessions in `session::party_*`. The group does not depend on the map: changing map does not remove
@@ -852,7 +852,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   reaches Brisa and not Caio; Brisa leaves and Arco receives `PV`).
 - **Not done**: real proof with two clients (script `grupo:NOME` and `entrar-grupo`), which is left for the next step.
 
-### 4x. Group fight: pure rules (iteration 123)
+### 4x. Group fight: pure rules
 
 - **Scope of this step**: the group fight rules as pure functions in `fight/`, with tests. The server binding
   (the fight kept per map and not per connection, the `GA903` that joins a fight, the turn order with several characters
@@ -873,7 +873,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - **Tests**: unit in `fight/` (`group_rules_tests`): refusals and their order; turns by initiative and tie;
   sharing between one and two winners; without a loser, nothing.
 
-### 4y. Fight kept on the server (iteration 124)
+### 4y. Fight kept on the server
 
 - **Structure, no new behavior**: the fight leaves the `Session` and goes to `Fights` (`fights.rs`), in the server's state
   (`Shared.fights`, a `Mutex`, like the presence). The session keeps only the fight's id (`FightId`). The `Fight` has `heroes`
@@ -889,7 +889,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - **Not done (done, §4z)**: `GA903`, XP sharing in the `GE`, drops per character, `GE` with
   one entry per character, return of each one to the map.
 
-### 4z. Group fight on the server (iteration 125)
+### 4z. Group fight on the server
 
 - **Entry, `GA903;<id>`** (`Session::join_fight`, `ClientMessage::JoinFight`): the character joins the fight of the character
   `<id>` during placement. Refusals by `join_refusal` (order: another map, fight started, team of 8 full),
@@ -952,7 +952,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
   ends on the configured map, with the character on the configured cell.
 - `server-common`: single-use ticket (in `tickets`) and generator.
 
-### 4u. Destroying an object and weight (iteration 118)
+### 4u. Destroying an object and weight
 
 - `Od<objeto>|<quantidade>` (client): takes the quantity from the bag; the object leaves when none is left, and a quantity above what there is takes everything (as the game does). Refused with `OdE` when the object is not the character's, is worn (position 0 to 15), the quantity is 0, the character is in a fight or the object does not exist. Accepted: `OR<objeto>` (it left) or `OQ<objeto>|<restante>`, then `As` and `Ow`. Saved in `inventarios.txt`. Code: `session::destroy_item`.
 - Weight (`Ow<usado>|<máximo>`): used = sum, over the bag's objects and the worn ones, of the model's weight (`itens.txt`) times the quantity. Maximum = 1000 plus 5 per point of strength of the worn objects, never below 1000, plus 9000, as the game adds. Constants `POD_BASE` and `POD_EXTRA` in `session/`; code `session::pods_of`. Still outside the count: base strength (the server does not keep the base attribute), the PODS of the objects and of the professions.
@@ -961,7 +961,7 @@ character; a spell that kills the last monster gives `GE` followed by `GDM` and 
 - Synthetic tests: `session::tests::destroying_takes_the_quantity_and_refuses_worn_or_strangers_and_pods_follow_weight_and_strength` (quantity, whole object, the refusals, weight and strength of the belt of 3 strength); the tests of purchase, sale, entry and movement started to accept the new `Ow`; `ui_roles::tests::the_inventory_window_writes_the_pods_number_on_the_weight_label` proves the label; `session::combat::tests::a_won_fight_that_gives_an_item_sends_the_new_weight` proves the `Ow` of the won fight.
 - Not done: `OU`, dropping on the ground, base strength and PODS in the maximum count.
 
-## 5b. End-to-end proof (iteration 83)
+## 5b. End-to-end proof
 
 Test `crates/server/tests/end_to_end.rs` (`create_enter_walk_reconnect_and_delete`): starts the login and the game on free ports
 of the process itself, like the `server` binary, with a temporary database (`--store`) and a synthetic packet
@@ -979,7 +979,7 @@ the types) and with the messages of `retro-protocol`. Script covered, in this or
 
 Not covered: secret answer and map exits (the other players and deleting a connected character are in §5c).
 
-## 5c. Two players on the same map (iteration 84)
+## 5c. Two players on the same map
 
 Test `crates/server/tests/presence.rs` (`players_on_the_same_map_see_each_other_and_a_character_in_the_game_is_kept`):
 two synthetic accounts (`alfa`, `bravo`) on the same synthetic map, and a third connection of account `alfa`. Script:
@@ -991,7 +991,7 @@ two synthetic accounts (`alfa`, `bravo`) on the same synthetic map, and a third 
 5. The third connection of `alfa` deletes Arco, who is in the game: `ADE`. After `alfa` drops, the deletion goes through; the
    retry is short because the connection close is seen a little later, and `alfa`'s list keeps only Dani.
 
-## 5d. Map change through an exit (iteration 85)
+## 5d. Map change through an exit
 
 Test `crates/server/tests/exits.rs` (`walking_onto_an_exit_changes_the_map`): two linked synthetic maps (the first
 one has an exit, to the right, into the next map), exit file written from the synthetic maps' exits and
@@ -1109,7 +1109,7 @@ In `crates/game-server/src/session/`, with two synthetic clients (two characters
 - the client that drops leaves the fight marked, the other receives `Im1182`, and the fight goes on;
 - the character who comes back receives the fight's packets in the order of §8, and does not receive the common map.
 
-## 11. Character leaving when the count reaches zero (iteration 126)
+## 11. Character leaving when the count reaches zero
 
 This section closes item 1 of §9 (removal at zero). Rule of the reference code, with no community source that confirms
 or denies it (two searches in French found nothing about this):
@@ -1137,7 +1137,7 @@ Pending items of this section:
   are applied by the game to every loser, including whoever dropped. Not ported: energy does not yet exist on the server.
 - The end-of-fight map (an end-of-fight action of the map, for example that of certain dungeon maps) is not applied.
 
-## 12. Abandon due to disconnections in the same fight (iteration 126)
+## 12. Abandon due to disconnections in the same fight
 
 This section closes item 2 of §9. Rule of the reference code:
 
@@ -1160,7 +1160,7 @@ Pending items of this section:
    not ported: the text was not checked with a real client.
 3. The searches in the community did not confirm or deny the number of five (or six) disconnections. We follow the code.
 
-## 13. End of the fight without a player action (iteration 126)
+## 13. End of the fight without a player action
 
 This section closes item 3 of §9. When the fight ends by a disconnection pass, by a clock pass, by the abandon
 (§12) or by the exit at zero (§11), the game ends the fight the same way as at the end of a player action. Each connected character
@@ -1179,7 +1179,7 @@ Pending items of this section:
 2. The `GE` with the type of loser or winner (`getGE(1)` or `getGE(2)` of the reference code) is not separated: the server
    sends the same format to everyone, as it already did.
 
-## 14. Tests of this round (iteration 126)
+## 14. Tests of this round
 
 In `crates/game-server/src/fight/`:
 
@@ -1195,7 +1195,7 @@ In `crates/game-server/src/session/`, with synthetic clients:
 - the clock that ends the fight sends the `GE` to the connected character;
 - the sixth disconnection that ends the fight sends the `GE` to the connected character, and the fight leaves the registry.
 
-## 14b. Count and size of the map's groups (iteration grp-2)
+## 14b. Count and size of the map's groups
 
 This section changes the rule of §4i and §4p at the two points below. It follows the format of `grupos-mapas.txt` of
 `46-formato-de-dados.md` §6.16. Closes **P-G2** and **P-G3** of that section.
@@ -1231,7 +1231,7 @@ drawn cell, one drawn grade per monster, and the reappearance time) is left for 
 fixed size field does not change the draw; empty interval falls on the curve and stays between 1 and 9; line with fixed group and no
 candidate, and line with fixed group after the candidates, are read with the cell and the grades.
 
-## 15. Character energy (iteration nrg)
+## 15. Character energy
 
 This section ports energy, which §11 left out (there it appears only as a pending item). Rules of the reference code.
 A community search (a French combat guide) confirmed two of them: energy drops at each lost fight, and at zero the
@@ -1306,7 +1306,7 @@ Tests of this section:
   energy keeps 1 life on the sheet, the new energy goes to the sheet and to the database, and the loss that takes it to zero leaves
   energy at `-1`. The worn weapon with resistance text goes down one (`OCO`); at zero it leaves (`OR` and `Im160`); the one in the bag stays.
 
-## 15b. Life outside the fight (iteration vida)
+## 15b. Life outside the fight
 
 Game rule, taken from the reference code (numbers only): outside a fight the character recovers **1 point of life every
 2000 ms standing** and **1 point every 1000 ms sitting**, without going past the maximum life. The interval notice is `ILS<ms>`
@@ -1335,7 +1335,7 @@ Tests of this section: `login.rs`, the life test that comes back with the clock 
 interval is lost, never goes past maximum life); `quests.rs`, the minimum level of 10295 (spec 31 §15) with life recovered
 between fights.
 
-## 16. Alignment in the draw of the groups (iteration grp2, part 1)
+## 16. Alignment in the draw of the groups (part 1)
 
 This section follows `46-formato-de-dados.md` §6.18. It adds the alignment rule to the draw of §11, which did not
 have it. It closes the alignment pending item of §11.
@@ -1354,7 +1354,7 @@ gets no random group, and the map's group count stays zero for that case. The gr
 a non-neutral candidate has no group; map with a neutral candidate and another non-neutral draws only the neutral one; line with eight and
 nine fields is still read.
 
-## 17. Fixed groups on the map and group limit (iteration grp2, part 2)
+## 17. Fixed groups on the map and group limit (part 2)
 
 This section follows `46-formato-de-dados.md` §6.19 and closes **P-G1** of the server (placement, limit and return).
 
@@ -1381,7 +1381,7 @@ the map's group set for the wait, which knows which one is fixed.
 **Synthetic tests** (invented ids and values): fixed group in the given cell with a grade drawn per monster (the two grades
 appear in different generations); cell `-1` falls on a free cell and the wait is the default; limit with `2F < N` and `2F >= N`;
 the random ones do not use a fixed group's cell; old line with no time uses 30 s; a time that is not a number is an error.
-## 18. Turn clock for every fighter (iteration tt-1)
+## 18. Turn clock for every fighter
 
 This section closes item 4 of §9 (turn time for whoever plays) and item 5 (time in the `GAMETURNSTART` of reconnection). Rule
 of the reference code; the community search (two searches and two pages of articles about Dofus 1.29) did not bring
@@ -1425,7 +1425,7 @@ Pending items of this section:
 4. Abandon and leaving by whoever is disconnected (§11, §12) stay as they were; this step only puts the clock on the
    connected fighter.
 
-## 19. Placement time (iteration tt-2)
+## 19. Placement time
 
 Rule of the reference code (the community did not confirm the number nor the automatic start; see the note in §18):
 
@@ -1448,7 +1448,7 @@ Pending items of this section:
 2. The placement time in a fight of several characters counts from the creation of the fight, as in the reference code;
    not confirmed with a real client.
 
-## 20. Tests of this round (iteration tt-1 and tt-2)
+## 20. Tests of this round
 
 In `crates/game-server/src/fight/`:
 
@@ -1463,7 +1463,7 @@ In `crates/game-server/src/session/`, with the fake clock:
 - two characters in a fight; the one who does not act has the turn passed at 32 s, and the other receives the pass;
 - a fight with the placement open starts by itself at 45 s, and the two characters receive the start packets.
 
-## 21. Fixed groups without time, orientation and cells (iteration grp3)
+## 21. Fixed groups without time, orientation and cells
 
 This section closes **P-G1b**, **P-G1c** and **P-G7** of `46-formato-de-dados.md` §6.19 and checks, against the game, the rule of
 distinct cells of §4i and §17. It replaces the 30 000 ms default of §6.19 with a game rule.
@@ -1520,7 +1520,7 @@ area; left for a later decision.
 is odd, and on map 11095 it is 3; two fixed groups given to the same cell both stay, and the random ones avoid that
 cell.
 
-## 22. Save point and the loser's return (iteration sv)
+## 22. Save point and the loser's return
 
 Each character has a save point: a map and a cell. The new character gets the server's starting point
 (`--start`). Rules of the reference game, checked in the reference code (reading):
@@ -1576,7 +1576,7 @@ Tests of this section:
   it on the point's cell; the one who won stays on the fight's cell; the loser with no energy stays on the fight's cell; the
   saved point survives a new server that reopens the database.
 
-## 23. Death by energy, ghost and return to life (iteration gh)
+## 23. Death by energy, ghost and return to life
 
 Rules of the reference game, checked in the reference code (reading). When energy (§15) reaches zero in a lost fight,
 the character dies; afterwards he can become a ghost and return to life through a phoenix statue.
@@ -1636,7 +1636,7 @@ Tests of this section:
   with a living character, or another cell, does not reply.
 - `characters.rs`: `set_life` keeps the life and reads it back.
 
-## 24. Zaap: list, travel and save point (iteration zp)
+## 24. Zaap: list, travel and save point
 
 Rules of the reference game, checked in the reference code (reading). The zaap is an interactive object of the map, with
 two abilities: recording the zaap (44) and using the zaap (114). The zaap graphics are 7000, 7026, 7029 and 4287. Each map
@@ -1740,7 +1740,7 @@ Tests of this section:
   do not reply; undiscovered destination closes with `WV`; destination with no line, or zaap cell that cannot be walked, sends
   `WUE` and the list stays open; the client's `WV` closes; a fight does not open the list; the count of the cost (including `-10`).
 
-## 25. Cell of the random group that comes back (iteration fix, closes P-G8)
+## 25. Cell of the random group that comes back (closes P-G8)
 
 This section closes **P-G8** of §21. When a defeated random group comes back, the game does the following, and the server now
 does the same:
@@ -2100,7 +2100,7 @@ Outside these steps: NPC that walks. The condition of the dialog question (`cond
 
 **Minimum level of the quests.** In the reference the level sits in the quest's availability condition (`availableTo`), not in the dialog nor in the script: the board of 606 gives 1, 7, 20, 30, 32, 32, 41, 50, 61, 81 and 91 to quests 34, 30, 115, 33, 32, 119, 35, 117, 116, 29 and 118, and the only other quest with a level is 191 (7); no `PL>` condition appears in the pack's dialogs. Below the level the quest does not start and the reference says nothing (no message, the dialog just ends). Here `quests::min_levels()` lists the levels, `QuestBooks::set_min_levels` receives them in both binaries and in the socket tests, and `level_ok` applies at two points: the script's `avail:<missão>` rule stops applying, and `dialog_begin_quest` (action `M` and step `quest:`) does not start the quest, with no message at all. A quest not in the list has no level. Tests: `a_quest_below_its_minimum_level_does_not_start_and_says_nothing` (session: level 90 refuses 118, level 91 starts it and gives `Im054`) and, by socket, `character_below_the_minimum_level_is_refused_a_wanted_quest_over_sockets` (level 80 facing 118, which needs 91: answer 2553 starts nothing, the dialog ends and 118 does not enter the book).
 
-## 27. Monster aggression (iteration T190)
+## 27. Monster aggression
 
 **Data.** Each monster has an aggression distance (column `aggroDistance` of the monster table of the dump; the `UPDATE`s of patches
 05 to 09 can change it). The dirty room's converter writes it to `monstros-agressao.txt`, `monstro:distancia`, only for
@@ -2131,7 +2131,7 @@ not read. (c) Monster 118 (miner) loses its reach outside sub-areas 29, 31 and 9
 done. (d) Arriving at a map by the entry (`GI`) does not fight, as in the reference; only the walk fights. (e) On a stop
 in the middle of the path the part of the walk left over is discarded.
 
-## 28. Alignment, honor, ranks, wings and conquest (iteration T253)
+## 28. Alignment, honor, ranks, wings and conquest
 
 **Reference rule (checked in the code).**
 1. **Side.** 0 neutral, 1 and 2 the two cities, 3 mercenary. Entering a side zeroes honor and dishonor, puts on the wings (`wings`)
@@ -2177,7 +2177,7 @@ other character sees the `GM`, honor with rank notice, cost and swap of the wing
 done in §35c. (c) Effects of dishonor: zaap with dishonor 3, zaapi with 2 and channel done (§35c); the bank, the enclosure and aggression by duel request are missing. (d) Leaving the
 side when leaving the alignment guild. (e) Design of the `UI_Conquest` template in `Ui` (today only the model in `retro_game::conquest`).
 
-## 29. Challenge (duel) and aggression (iteration T254)
+## 29. Challenge (duel) and aggression
 
 **Reference.** Two fights between characters: the challenge (type 0) and the aggression (type 1).
 
@@ -2195,7 +2195,7 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Tests.** Unit: pure rules and `honor_change` in `pvp`; engine in `fight::pvp` (teams, placement per team, `GJK` by type, start with both ready, no end by time in the challenge, who lost, the two formats of the `GE`); session in `session/pvp.rs` (ask, busy, off the map, refuse and cancel, leave the map, accept, take up the fight, end of the challenge, differing sides, neutral's dishonor, honor of the winner and of the loser, zero floor, dishonor returned, aggressor's defeat); protocol (`GA900` to `GA906`, `GE` of honor and of loser); socket session in `crates/server/tests/pvp.rs` (duel with request, cancellation, acceptance, placement and start; aggression of one side against a neutral).
 
-## 30. Fight options, fight list and leaving placement (iteration T255)
+## 30. Fight options, fight list and leaving placement
 
 **Reference.** The game's `f` packets and `GQ`:
 
@@ -2210,7 +2210,7 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Tests.** Unit: `fight::options` (chief and options, list and details of a fight against monsters, leaving placement), `session/fight_options.rs` (list, sides in aggression, details, the four options with `Go` and notice, whoever is not chief, entry into a challenge and aggression team, block and group only, `GQ` leaving, expulsion, cancellation and started fight), protocol (`fL`, `fD`, `Go`, `GV`, the seven client requests) and client (`tests/fight_options.rs`: list, details, options per chief, requests, `GV`, the 19 templates in the real pack). Socket session in `crates/server/tests/fight_options.rs`: duel, list and details seen by a third party, block with `Go` to the map and refusal `f`, the chief's `GQ` with `GV` for both.
 
-## 31. Fight challenges (iteration T257)
+## 31. Fight challenges
 
 **Reference.** In the fight against monsters (and only there) the server draws, at the start, a challenge from the database table (46 rows: number, XP, drop, bonus per monster, condition bits). The bits: 1 requires several enemies, 2 several allies, 4 both sexes among the allies, 8 an even number of enemies, 16 enemies in a number greater than or equal to the allies' (rules 44 to 47 also require more than one character). Special cases: 48 only with a level difference between allies (the reference's count gives "difference" also for two of the same level below 190, which we kept), 5 outside a chief, 36 only with some enemy 5 cells or more away, 19 only with a class of indirect damage, and lists of challenges forbidden per chief. The challenges that tie to a class spell (7, 12, 14, 15) leave the draw without the spell. The draw picks a row at random, without repeats, and at most one of each group that does not match (movement, target, spell, who kills, healing). The challenge's XP and drop add the group's bonus per monster.
 
@@ -2224,7 +2224,7 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Tests.** `fight/challenges/tests.rs`: table, conditions, draw, initial message, XP and drop, one rule per test (1 to 6, 8 to 11, 17 to 25, 28 to 50), one cast through the watch (effect, life and loss) and the passing of the turn.
 
-## 32. Market: sell, search and buy (iteration T258)
+## 32. Market: sell, search and buy
 
 **Reference.** The market is a map with one row in the database table (`hdvs`): object types it lists, rate in percentage, maximum level, listings per account and sale hours. Two windows: the sell window (`ER10`) and the buy window (`ER11`). Whoever has 5 or more dishonor receives `Im183`. A listing is an object with a price and a lot of 1, 10 or 100 units; the listings of the same model and of the same effects form a row, which shows the lowest price of each lot size.
 
@@ -2244,7 +2244,7 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Tests.** Unit: `markets.rs` (table, rate, lots, rows and lowest price, tie-break, types, count per account, average, expiry, saved rows), `session/market.rs` (open the two windows, dishonor, busy, sale with fee, listing and kamas limit, withdrawal, search, purchase, refusals, notice to the seller, expiry, leave), `store::markets`, `retro-protocol` (`market_packets_round_trip`) and `retro_game::market` and `tests/market.rs`.
 
-## 33. Stall, merchant mode, shortcuts, obvijevan and public workshop (iteration T260)
+## 33. Stall, merchant mode, shortcuts, obvijevan and public workshop
 
 **Reference.** The stall is the list of the character's objects for sale, each with the price of one. Two windows open: the character's own (`ER6`) and a map merchant's (`ER4|<número>`). In the own one, `EMO+<objeto>|<quantidade>|<preço>` takes the object out of the bag and puts it on the stall (the same model and the same effects join, and an object already on the stall only changes price) and `EMO-` returns it. `Eq` asks the fee for leaving the character as a merchant and `EQ` pays it: the character leaves the map as a player, stays in it as a merchant turned towards one of three directions, the connection closes. Whoever enters the map sees the merchant with the actor of type -5. At someone else's stall, `EB<objeto>|<quantidade>` buys (the kamas go to the merchant; buying the last object removes the merchant from the map and closes the window). When the character returns to play, he stops being a merchant and the stall stays as it was.
 
@@ -2258,7 +2258,7 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Tests.** Unit: `merchants.rs` (limits per map, prices, fee, merchant per map and saved rows, actor, public workshop), `shortcuts.rs`, `obvijevans.rs` (types, removing, feeding, appearance), `session/merchant.rs` (open the windows, put and take, fee and refusals, pay and close the connection, buy, refusals, last object, return to play), `session/object.rs` (shortcuts, obvijevan, open window), `session/artisan.rs`, `store` (table `merchant_stands`), `retro-protocol` and `retro-game` (`tests/stand.rs`).
 
-## 34. Account: queue, gifts, random name, revive, mimibiote and switch character (iteration T263)
+## 34. Account: queue, gifts, random name, revive, mimibiote and switch character
 
 **Reference.** The game's 16 `A`/`H` packets: `AA`, `AB`, `AD`, `AL`, `AS`, `AT`, `AV` already existed; `Af`, `Ag`, `AG`, `Ai`, `Ak`, `AR`, `AP`, `AE` and `HS` come in.
 
@@ -2280,7 +2280,7 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Tests.** Unit, one per packet or rule: `session/account.rs` (`Af`, `Ai`/`Ak`, `Ag` with and without gifts, `AG` one at a time, `AG` refused, perfect gift, `AP`, `AR` and refusals, `HS`, mimibiote: associate, refusals, no mimibiote, dissociate), `gifts.rs`, `names.rs`, `mimibiotes.rs`, `retro-protocol/tests/messages.rs`, `retro_game::account`.
 
-## 35. Remaining game actions: prism, marriage, fight marks and cell actions (iteration T265)
+## 35. Remaining game actions: prism, marriage, fight marks and cell actions
 
 **Reference.** The `G` packets that were missing: `GA512` (prism menu), `GA618`/`GA619` (marriage answer), `GA912` (attack on the prism), `Gd` (target of a challenge), `Gf` (cell mark) and `GF` (become a ghost).
 
@@ -2300,7 +2300,7 @@ side when leaving the alignment guild. (e) Design of the `UI_Conquest` template 
 
 **Tests.** Unit, one per packet and rule: protocol (`tests/messages.rs`: the five requests, `Wp`, `GF`), `session/prism.rs` (list with cost, neutral and dishonor, attack passes and refusals), `session/wedding.rs` (yes, both yes, no, already married, no one on the cell, the priest opens and holds the two, held does not walk and the ceremony releases, priest refuses married, divorce with kamas and saved), `session/fight_marks.rs` (challenge target, outside a fight, team mark), `session/cell_action.rs` (step with kamas and notice, teleport, cell with no rule, lever by skill, busy), `cell_actions.rs`, `marriages.rs`, `conquest.rs`.
 
-## 35b. Prisms: table, number, place, remove and state (iteration T284)
+## 35b. Prisms: table, number, place, remove and state
 
 **Reference (checked in the code).** 1. **Table.** Each sub-area has area, neighbours, side and the conquerable mark; only the conquerable
 ones enter the counts of `Cb` and `CW`. The prism has a negative number (the first `-105`, each new one three below the smallest), side,
@@ -2331,7 +2331,7 @@ the object that places the prism with `am`, `aM` and `GM`, each refusal with its
 normal, `CIJ` by the real state, the `GM` line, the prism seen on entering, sub-area by the positions and area by the table, reading the
 file, restart), `store/prisms.rs` and `importer/catalogs.rs` (table joined).
 
-## 35c. The fight against the prism (iteration T287)
+## 35c. The fight against the prism
 
 **Reference (checked in the code).** 1. **Attack.** `GA912<número>` passes the checks of §35b and starts a fight of type 2 (the conquest): the character is team 0 and the prism the only fighter of team 1; the map sees it leave, the prism's side receives `CA<mapa>|<x>|<y>` and the
 lists `Cp+<prisma>|<id>;<nome>;<nível>;0;...` (attackers) and `CP+<prisma>|<id>;<nome>;<figura>;<nível>;<cores>;<lotado>;...`
@@ -2367,7 +2367,7 @@ by duel request were not done. The colours of the `CP` lines go as `-1`.
 or with a fight already started, the team choice by `GA903`, a prism that dies is taken, a prism that wins stands again, honor with defenders,
 action 23), `session/zaap.rs` (dishonor), protocol (`tests/messages.rs`, `CA` and `CP`).
 
-## 36. Base values by class and energy: tavern, object, script and statues (iteration T268)
+## 36. Base values by class and energy: tavern, object, script and statues
 
 Rules of the reference game, checked in the reference code (reading). It closes what §15 left open.
 
@@ -2410,7 +2410,7 @@ Tests of this section:
   point of vitality of class 11 gives 2 life per 1 of capital; the script step `energy` raises the energy and sends the sheet.
 - `retro-protocol`: `IH<lista>` and an empty `IH` go and come back.
 
-## 37. Objects on the ground (iteration T289)
+## 37. Objects on the ground
 
 Module `crate::ground` (`GroundItems`, in `Presence::ground`), `session/object.rs`.
 
@@ -2431,7 +2431,7 @@ Module `crate::ground` (`GroundItems`, in `Presence::ground`), `session/object.r
 Tests: `ground.rs` (one cell, one object; the first to arrive takes it), `object.rs` (drop on the four cells, everything at once,
 object not from the bag; pick up when walking and join the stack; whoever enters receives the objects).
 
-## 38. Spectator, fight flag, energy of whoever leaves and spell challenges (iteration T293)
+## 38. Spectator, fight flag, energy of whoever leaves and spell challenges
 
 **Reference.** `GA903<luta>` (one field only) makes the character watch the fight of number `<luta>` on his map; with two fields (`<luta>;<alvo>`) it enters the target's team, as before. Whoever watches needs a fight already started, cannot be in another fight and, if `fS` is on, is refused with `Im157`. On entering: leaves the map (`GM|-` for the others), receives `GJK` with the active fight state and the spectator mark, `GS`, the fighters, the turn order and the open turn; the fight hears `Im036;<nome>`. From then on he hears everything the fight sends; `GQ` returns him to the map (`GV`); `fS` on returns all who watch (`GV`); at the end he receives the `GE` and the map. The fight, on being born, puts a flag on the map (`Gc+<chefe>;<tipo>|<chefe>;<célula>;<aparência>|<outro>;<célula>;<aparência>`, type 0 between characters, 4 against monsters, 5 against a collector) and removes it (`Gc-<chefe>`) when the fight starts or is cancelled; the map hears `fC<n>` with how many fights it has when one ends or is cancelled. Whoever leaves the placement of his own will, or cancels the fight being the chief, loses energy in a fight against monsters, aggression, collector and prism (10 per level, plus 3000 against a collector; the duel does not charge, and neither does the one expelled by the chief): `Im034;<perda>`, life 1 if energy remains, death by energy if it reaches zero. The challenges 7, 12, 14 and 15 are those of the spells 367, 373, 101 and 370: they only come up in the draw if an ally knows the spell; 7, 12 and 15 lose at the end of the turn of whoever knows it and has it ready (no wait); 14 loses if the spell was ready at the start of the turn and was not cast.
 
@@ -2441,11 +2441,11 @@ object not from the bag; pick up when walking and join the stack; whoever enters
 
 **Tests.** Unit: protocol (`GA903<luta>`, `Gc+`, `Gc-`), `fight/options.rs` (started fight watchable until `fS`), `fight/challenges/tests.rs` (draw by known spell, 7, 12, 15 with and without wait, 14 cast or not), `energy.rs`, `session/fight_options.rs` (flag, spectator enters and hears, refusal in placement, `fS` returns, `GQ` of the spectator, chief who cancels loses energy and the duel does not, whoever leaves loses and the one expelled does not).
 
-## 39. Escort in the session (iteration T293)
+## 39. Escort in the session
 
 **Reference.** The escort quest (type 10) takes an NPC that walks behind the character to the objective's coordinates (spec 31 §24). **Ours.** `session/escort.rs`: while `QuestBooks::escorting` says there is an open escort objective, entering the map (`GI`) places the NPC (`WalkingNpc`, actor `-3000000 - personagem`, stand-in appearance: the pack does not name the escorted one) on a free cell next to the character, the others on the map receive `GM|+`, and whoever enters later receives it among the actors (`Presence::escort_actors`, only with the owner on the map); at each end of walk the NPC walks to a neighbouring cell with a movement `GA` to the map (`Escorts::follow`); on a map change it leaves the old map with the character (`Presence::leave`) and appears on the new one at `GI`; on reaching the coordinates (`QuestBooks::arrive`) the next entry ends it. **Deviations.** The patrol by route (`patrol`) does not yet have a tick in the session; the escorted one does not survive a server restart (it returns on the first entry to the map if the objective is still open). **Test.** `an_escort_quest_shows_the_walking_npc_follows_the_walk_changes_map_and_ends_on_arrival` (`session/quests.rs`) and `the_escorts_of_a_map_are_listed_with_their_characters` (`escort.rs`).
 
-## 40. Turn order, real start, save point and accessories on the map (iteration T297)
+## 40. Turn order, real start, save point and accessories on the map
 
 **Reference.** The turn order is born at the start of the fight: each team lists its fighters by initiative, from the largest to the smallest; the team with the largest initiative opens, the teams alternate and what is left of the larger team closes (tie between the two best: team 1 opens; tie between two of the same team: whoever is further ahead in the team's list plays first, because the reference picks the largest with "greater or equal" and the last equal wins; its table's iteration order is not copied, the fight's list applies). The `fL` list shows the time the fight really began, not that of the placement, plus the raw offset of the machine's time zone (`Fight::listed_begin`, with `SERVER_UTC_OFFSET_HOURS`, today 0). Whoever cancels the fight and still has energy goes to the save point (with no energy, dies). What the character wears (weapon, hat, cape, pet, shield; hat and cape can show another object through the mimibiote) goes in the map's `GM` and, when wearing, when taking off and when removing the mimibiote's appearance from a worn object, in `Oa<personagem>|<arma>,<chapéu>,<capa>,<mascote>,<escudo>` to the whole map.
 
@@ -2455,7 +2455,7 @@ object not from the bag; pick up when walking and join the stack; whoever enters
 
 **Tests.** `fight/mod.rs` (teams that alternate, order redone only when asked), `fight/clock.rs` (real start noted once), `session/fight_options.rs` (save point of whoever cancels, duel with no notice), `presence.rs` (`Oa` and the next entry), `session/account.rs` (worn model, mimibiote appearance).
 
-## 41. Reconnection checked and the delay of the monster's turn (iteration T301)
+## 41. Reconnection checked and the delay of the monster's turn
 
 **Reference.** On reconnecting to the fight the server sends the team packet (`Gt`), the states and, in buff order, action 149 (morph) and 150 (invisibility) before each one's `GIE`; in placement, places and the states of carried and carrier. Our code already did all this (`Fight::rejoin`, `resent_buffs`, `team_packet`, `placement_states`); the "what is missing" list was out of date. The turn clock comes back with the time that remains (`turn_time_left`).
 

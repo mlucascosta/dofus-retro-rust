@@ -219,7 +219,7 @@ The group fight on map 10295 (`grupos-mapas.txt` `10295:3:1:0:5:974,1|973,1|972,
 - **Finding:** the exit from map 10280 to 10303 (cell 347) falls on a cell that the client's map does not let be walked; the script goes through 10306 (cell 22).
 - New step in the script: `Friend(nome)` asks for friendship like the friends window.
 
-## 21a. Screen differences fixed (rounds 52 and 53)
+## 21a. Screen differences fixed
 
 - The `//` mark in front of the sub-area names comes out when reading the language (`player_name`, in `retro-data/src/typed_lang.rs`); the top of the screen shows "Incarnam (Saída do Templo) [0,3]" on map 10295. The emote that the language does not name (32) keeps an empty label instead of `[texto 32]` (`emote_name`, in `retro-game/src/character.rs`). New tests in both crates.
 - Long chat lines break into several lines within the width of the box, and the newest keep going underneath (`break_line` and the drawing of the `ChatArea`, in `retro-game/src/template.rs`; the chat's line window went from 5 to 20, in `retro-game/src/ui.rs`). New test in `retro-game/tests/real_server_differences.rs`.
@@ -231,7 +231,7 @@ The group fight on map 10295 (`grupos-mapas.txt` `10295:3:1:0:5:974,1|973,1|972,
 
 - Entry screen and server choice: the "Registrar" button came out misaligned with the OK button. The orange band (`_mcSubscribe`) is a single frame, with no other frame to rest on, and the template does not check its anchor (`ancora_conferida` false): drawn, the band is 46 pixels to the left of the label. As "Registrar" is the site's registration offer, and the offline game has nowhere to send the player, the band and the label are hidden (`UI_Login` in `retro-game/src/ui_roles.rs`; the text left `texts.rs`). Test `login_hides_the_registrar_offer` in `retro-game/tests/pack_ui.rs`. In the server choice, clicking an empty card (no server) removed the mark of the chosen server, and "Selecionar" did nothing: now the click on the empty card does not change the choice (`click` in `retro-game/src/ui.rs`). Test `servers_are_chosen_by_the_card_box` in the same file. Not done: double click to enter (the core enters only with "Selecionar"); the "Criar um personagem" button appears on the server screen but has no role there.
 
-## 21a-2. Entry, servers and creation (round 68)
+## 21a-2. Entry, servers and creation
 
 - **Registrar.** The offer comes back on the entry screen: it is the create-account button, and it is meant to exist. The band `_mcSubscribe` (a single frame, sheet `simbolo-798`, anchor not checked) came out 46 px to the left of the label, because the package draws the piece shifted by the anchor. The measured shift is `REGISTER_BAND_SHIFT` in `retro-game/src/ui_roles.rs`, applied by `Fill::Shift` in `retro-game/src/template.rs`: the band is centered under the label and the text appears on top of it (frame `tela-entrada.png`). The click on the button only stores the intention (`register_requested`). **Pending decision:** create an account in the offline game (there is no site).
 - **Vantagens da Assinatura** stays on the entry screen.
@@ -245,7 +245,7 @@ The group fight on map 10295 (`grupos-mapas.txt` `10295:3:1:0:5:974,1|973,1|972,
 
 - None open in this section. The level-up frame was done (see 21d).
 
-## 21d. New level frame (24/11)
+## 21d. New level frame
 
 - **Where it comes from.** `AN<nível>` (`LevelUp`): the state stores the level in `level_up` and the client opens the frame until the
   "OK" button is clicked. The line in the chat stays as before.
@@ -259,7 +259,7 @@ The group fight on map 10295 (`grupos-mapas.txt` `10295:3:1:0:5:974,1|973,1|972,
 - **Test.** `real_server_differences.rs::a_new_level_opens_a_box_that_its_ok_button_closes`.
 - **Not done.** Not seen against the real server; the official game may show a frame with other art and another position.
 
-## 22. Gathering against the real server (round 56)
+## 22. Gathering against the real server
 
 - Numbers used: NPC 849 on map 10302 (cell 293); questions and answers 3596→3182, 3597→3185, 3599→3190; console
   `TP 10302 18` to reach the NPC; map with wheat 10312 (wheat on cells 65, 78 to 81, 94, 110, 123, 136 to 139, 153,
@@ -289,7 +289,7 @@ The group fight on map 10295 (`grupos-mapas.txt` `10295:3:1:0:5:974,1|973,1|972,
 - `Oa` changes the actor's accessories the same way the `GM` reads them; the screen does not yet show any of that.
 - New tests in `crates/retro-game/tests/real_server_differences.rs`.
 
-## 21b. Server illustration (23/11)
+## 21b. Server illustration
 
 - The profile `ilustracoes` generated `ilustracoes/<sub>/<n>/` in the package; the servers are in `ilustracoes/servers/<id>`.
 - Each card on the server screen draws its server's illustration in the `GAPILoader` box (`_css<i>/GAPILoader#0`, in `ui_roles.rs`), by `windows::server_art` (frame 0 of the `raiz` animation, origin at the corner of the box, no centering or scaling).
@@ -297,7 +297,7 @@ The group fight on map 10295 (`grupos-mapas.txt` `10295:3:1:0:5:974,1|973,1|972,
 - `client --shot ... --only servidores` records only the frames whose name contains the word (the frame is still computed in full).
 - Highlight of the chosen card: the `clipe#1` of the `ChooseServerSprite` template (`ui_roles::SERVER_SLOT_HIGHLIGHT`) appears only on the chosen card; the others hide it (`ui_roles::server_card_hides`, with test). The old thin yellow outline left. Frame with the real package: the chosen 601 shows the green border of the template, the others do not.
 
-## 21c. Quest mark over the NPC (24/11)
+## 21c. Quest mark over the NPC
 
 - **Where it comes from.** The NPC's `GM` brings, after the accessories, the extra clip (`GX<clipe>|<ator>` changes it later; `GX-|<ator>` removes it). On the real server, the quest table gives three numbers: 4 (simple quest available, green "!"), 6 (account quest, purple "!") and 7 (repeatable quest, blue "!"). The server only sends a mark for a quest the player can still accept; on accepting it, the mark disappears (`GX-`). There is no delivery "?" on this server: Retro's question mark does not appear here.
 - **Art.** Clip 4 is `clips/extra/4.swf` of the official client (a `raiz` animation, 60 frames per second, repeated frames). Converted with the `interface` profile (`--so clips/extra`) to `<data-pack>/interface/clips/extra/<n>` (family `icones`). Clips 0 to 3, 8 to 10 are trade icons, not marks; 5 (white star with blue "!") is not used by the server.
@@ -308,7 +308,7 @@ The group fight on map 10295 (`grupos-mapas.txt` `10295:3:1:0:5:974,1|973,1|972,
 
 **Dungeon with the real group:** the test `newborn_breed_8_walks_the_first_dungeon_with_the_pack_groups_over_sockets` takes the class 8 character to level 14 fighting in the real groups of Incarnam, spends the capital on strength and the spell points on 141 (`SB141`, cost equal to the current level; level 5 costs 3 AP and gives two casts per turn, level 4 costs 4 AP and gives one) and wins rooms 10360 and 10361 through the socket with the real data; room 10362 still loses at levels 14 and 16. The `feiticos.txt` table does not bring a minimum character level per spell level, so the server does not impose that rule.
 
-## 23. Exit from Incarnam to Astrub (T137)
+## 23. Exit from Incarnam to Astrub
 
 - **Finding:** map 666 is a moderation map and nothing leads to it; the link `666:268>7411:311` is only from the console command `ASTRUB`. The link `10286:225>2196:328` is right (it comes from the script of map 10286; 2196 is an Astrub map, not a converter error).
 - **Real exit 1, by NPC:** NPC 888 (map 10318, cell 198) takes the character, on answer 3373 of question 3840, to the class statue in Astrub (one destination per class; class 8: 7427 cell 267). The answer is a complex action (`X`) in `dialogos.txt`, so the script generator started to emit a rule `breed:<classe>` with `tp:` per class in `roteiros-npc.txt` (12 rules, NPC 888). The saved position and the exit animation are not reproduced.
@@ -316,7 +316,7 @@ The group fight on map 10295 (`grupos-mapas.txt` `10295:3:1:0:5:974,1|973,1|972,
 - **Proven over the network:** `newborn_breed_8_walks_the_real_exits_from_incarnam_to_astrub_7411_over_sockets` (from the birth map to 7411 only through the real exits, with no console) and `newborn_breed_8_leaves_incarnam_through_npc_888_over_sockets` (answer 3373 takes to 7427).
 - **Fight in Astrub:** `newborn_wins_a_real_astrub_group_with_xp_and_drop_over_sockets` leaves 7411 through the real exit 22, enters 7410 and defeats the weakest group of the real line (491 grade 2, 491 grade 5 and 236 grade 5) with spell 141 at level 5 (the state the dungeon walk reaches; a level 1 character loses to every group of 7410). The end of the fight brings experience and an object, and the bag receives `OAKO` or `OQ`.
 
-## 24. Quests in batch in the engine (T273, 17/12)
+## 24. Quests in batch in the engine
 
 The test `the_real_pack_quests_play_to_the_end_at_the_engine_level` (crate `game-server`, only with `DOFUS_RETRO_DADOS`) builds the catalog as the server does (the quests written by hand, then `missoes.txt`) and plays the 362 quests from start to end calling the engine directly (`begin`, `talk`, `deliver`, `defeat`, `arrive`, `answer`, `complete`, `advance`), with no socket: the items come given, the monster groups count as defeated and a script objective (`Complete` in `roteiros-npc.txt`) counts as fulfilled by the script. It runs in under a second. Result: **320 of 362 fulfilled**.
 

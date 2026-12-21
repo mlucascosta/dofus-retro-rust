@@ -70,7 +70,7 @@ generator seeded from the system: it serves local testing, it is not cryptograph
   list arrive as refusals.
 - None of this opens the game server: S2 is the one that will use the ticket.
 
-## 8c. Account already connected, count, server state and authorized addresses (loop T294)
+## 8c. Account already connected, count, server state and authorized addresses
 
 - **Account already connected (`AlEd`).** The shared ticket repository (`server_common::TicketStore`, the same one the game reads) keeps
   the accounts that are on a game server: the game records the account when it accepts the ticket (`enter`) and removes it when the connection closes
@@ -88,7 +88,7 @@ generator seeded from the system: it serves local testing, it is not cryptograph
 - **Tests.** Unit in `session.rs` (`AlEd` in `Af` and in `AX` with the exit request, count in `Ax` and `AF`, `SERVERSTATE` with list,
   `AXEd` refusal and return, authorized address, from another address and from an account that does not exist) and in `server-common` (`TicketStore`).
 
-## 8b. Nickname, ban, friends, administration and exchange (loop T263)
+## 8b. Nickname, ban, friends, administration and exchange
 
 The login's ten handlers: version, account, password, nickname, `AF`, `Af`, `AX`, `Ax`, `BA` and `Ai`/`Ap` (read, no reply).
 

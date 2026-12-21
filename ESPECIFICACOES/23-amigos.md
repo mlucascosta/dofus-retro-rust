@@ -64,7 +64,7 @@ button's style.
 - Spouse (`FS`), private message from the list.
 - Proven against the fake server; against the real server, not.
 
-## 4. On the Rust server (iteration T112)
+## 4. On the Rust server
 
 - The list belongs to the account and lives in the embedded database (table `friends`, key the account, value the list of friend accounts in the order they were added; spec 49); `game_server::friends::Friends` keeps it in memory (in `Presence`) and `persist::save_friends` writes only the rows that changed.
 - `FL` / `iL` answer with the account's list. The entry carries the account name (the server does not store a nickname yet) and, when one of its characters is in the game, `;?;<nome>;<nível>;<alinhamento>;<classe>;<sexo>;<figura>`; level and alignment (0, still without alignments) only when the other account also has this one as a friend, otherwise `?` and −1.

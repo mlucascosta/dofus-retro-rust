@@ -104,7 +104,7 @@ pub struct Room {
 }
 
 /// A room's end-of-fight function that chooses the destination by how many monsters of a model were defeated: with
-/// exactly `count` of `monster` the winners go to `then`, else to `otherwise` (spec 50 T223).
+/// exactly `count` of `monster` the winners go to `then`, else to `otherwise` (spec 50).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CountRule {
     pub map: i64,
@@ -275,7 +275,7 @@ pub fn count_rule_of(source: &str) -> Result<Option<CountRule>, String> {
 }
 
 /// A room rule of a dungeon whose rooms send the winners by the kind of monster they beat: with exactly `count` monsters
-/// of `monster` defeated the winners go to `dest` (spec 50 T267).
+/// of `monster` defeated the winners go to `dest` (spec 50).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExitRule {
     pub map: i64,

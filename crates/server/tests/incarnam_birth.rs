@@ -11134,7 +11134,7 @@ fn party_from_state_subset(
 
 /// Quest 151 played by the party together (the single character plays it in `play_quest_151`): every member takes it from
 /// NPC 810, and the groups are fought by all four, so each member has the objectives marked (the reference credits every
-/// winner of a fight against monsters, spec 50 T208). Returns the map and the cells
+/// winner of a fight against monsters, spec 50). Returns the map and the cells
 /// of the last fight. Stand-ins are those of quest 151.
 fn play_quest_151_together(party: &mut Party, pack: &Path) -> u32 {
     let (members, cells) = (&mut party.members, &mut party.cells);

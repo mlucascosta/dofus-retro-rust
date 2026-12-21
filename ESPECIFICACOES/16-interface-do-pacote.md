@@ -160,7 +160,7 @@ frame), `mapa-<n>.png` (map with the package's game bar) and, with `--fight`, `l
 `luta-<n>-turno.png` (spell range and a spell effect playing on the monster: the first animation of
 `feiticos/` of the package).
 
-## 6. Rules checked against the real art (20/11/2026)
+## 6. Rules checked against the real art
 
 Found when recording the first frames with the real data package; each one has its place in the code.
 
@@ -238,7 +238,7 @@ package's bar to choose the spell and get ready and checks the drawn effect). Ag
 structure (`real_templates.rs`). The real art was opened on the development machine (§6); the point-by-point equality
 with the original remains the check against the original.
 
-## 8. Chat, menu, options, shortcuts and door code (`retro_game::menus`, 17/12/2026)
+## 8. Chat, menu, options, shortcuts and door code (`retro_game::menus`)
 
 Seven screens that are not the character's windows, each with a **table** (template, controls by selector, what it hides on
 opening), **layout** measured from the template (`MenuLayout`: box of each control, control under a point, paddings) and
@@ -272,7 +272,7 @@ Still to connect: the drawing of these screens in the `Ui` (today the tables, th
 the real templates; the `Ui` still uses the chat and the bar of the `UI_Banner`), the saving of options and shortcuts, and the chat packages
 (S5b). Tests: `retro-game/tests/menus.rs` (states always; real templates with `DOFUS_RETRO_DADOS`).
 
-### 8.1 Drawn in the `Ui` (T275, 18/12/2026)
+### 8.1 Drawn in the `Ui`
 
 `retro_game::menu_ui::MenuUi` (field `Ui::menus`) joins the state of each screen of `menus` (`ChatBox`, `Options`, `MainMenu`,
 `ShortcutsWindow`, `KeyCode`, `SlotBar`) with the layout measured from the template and draws everything with `template::draw`, with no
@@ -287,7 +287,7 @@ quit becomes `Request::Disconnect`, close closes the window, "opções" swaps th
 Test: `retro-game/tests/menu_ui.rs` (real package; checks the texts of the drawing list and the state after the click, with no window and no image).
 **Missing:** the part templates (shortcut line, bar frames, code cells, line notice, `ChatFilters`, effects line), cell choice in the smiley and emote grids, and the saving of options and shortcuts.
 
-### 8.2 Inventory, item sheet and equipment sets in the `Ui` (T276, 18/12/2026)
+### 8.2 Inventory, item sheet and equipment sets in the `Ui`
 
 `retro_game::items_ui::ItemsUi` (field `Ui::items`, `Ui::toggle_items`) draws by `template::draw` and connects to the client's state
 (bag, worn items, item effects, lang) the screens below; a click goes back to the state model and becomes a request
@@ -318,7 +318,7 @@ frames of the shortcut bar (`UI_ShortcutsPanelContainer*`, highlight on the last
 image). **Missing:** `UI_Gifts` and `UI_GiftsSprite`, `UI_ChooseItemSkin`, `LivingItemsViewer`, `BuffViewer`, the selectors and the
 `UI_MakeMimibiote`.
 
-### 8.3 Profession, workbench, guild, house and mount in the `Ui` (T277, 18/12/2026)
+### 8.3 Profession, workbench, guild, house and mount in the `Ui`
 
 `retro_game::window_ui::WindowUi` (field `Ui::panels`, `Ui::toggle_panel`) draws by `template::draw` and connects to the client's state
 the screens below; a click goes back to the state model and becomes a request. Which controls are which was read from the package's names and
@@ -351,7 +351,7 @@ Tests: `retro-game/tests/window_ui.rs` (real package; drawing list and state aft
 the 3 `UI_StatsJobContainer*`, the bonus tabs, collectors, enclosures and houses of `UI_Guild`, the mount card in the stable, the
 content of the collector's chest, the real crest color selector (today the click chooses by position) and the key to open each screen.
 
-## 9. Conquest window (`retro_game::conquest`, 18/12/2026)
+## 9. Conquest window (`retro_game::conquest`)
 
 The template `UI_Conquest` (742 × 432, the brown window at 492,28) has the controls `_btnTabStats`, `_btnTabZones`,
 `_btnTabJoin`, `_btnClose`, `_lblTitle` and `_ctrAlignment`; the labels inside have meaningless byte names, so only the
@@ -362,7 +362,7 @@ what it shows (`ConquestWindow::questions`); the client's state keeps the side (
 conquest answers. Texts in `texts.rs` (pt-BR). Drawing still has to be connected in the `Ui`. Test: `retro-game/tests/conquest.rs`
 (model always; the controls against the real template with `DOFUS_RETRO_DADOS`).
 
-## 10. Inventory, profession, guild, house, travel and shops (`retro_game::window_panels`, 18/12/2026)
+## 10. Inventory, profession, guild, house, travel and shops (`retro_game::window_panels`)
 
 Second third of the screens: 78 templates of the package come into use (from 85 to 163 of 295). Families: inventory and item sheets
 (`Inventory*`, `ItemViewer*`, item lists, exchange grids, `ChooseItemSkin`), saved sets (`CustomSet*`), profession
@@ -378,7 +378,7 @@ is zero, which takes it off sale): validating sends `hS<preço>`, canceling and 
 Drawing still has to be connected in the `Ui`, along with the inventory filters by type and the panels the server does not yet send (guild house
 rights, saved sets). Test: `retro-game/tests/window_panels.rs`.
 
-## 11. The rest of the templates (`retro_game::extra_panels`, 18/12/2026)
+## 11. The rest of the templates (`retro_game::extra_panels`)
 
 Last third of the screens: 182 templates come into use and close the 295 of 295 (the package folder has 351 files; all have an owner and the
 test `every_template_of_the_pack_is_in_use` checks it). Families: `Ask*` (26), `Popup*` (7), banner (20), cards (8), `Quests*`
@@ -393,7 +393,7 @@ page and closing (`DocumentClose`); and the table of the banner's icons and of t
 named controls checked against the package (`SCREENS`). Texts in `texts.rs` (pt-BR). Drawing still has to be connected in the `Ui`, and the packages
 The server does not send (cards, Temporis). Test: `retro-game/tests/extra_panels.rs`.
 
-## 12. Travel, shops and world (`retro_game::travel_ui`, 18/12/2026)
+## 12. Travel, shops and world (`retro_game::travel_ui`)
 
 The `Ui` draws 25 templates by `template::draw`, in the field `Ui::travel`, in the order the screens open (the newest on top). The texts come from the client's state and from `texts.rs` (pt-BR); the click goes back to the state model and becomes a request. The screens the game state opens and closes by itself: zaap and zaapi list (`GameState::waypoints`), subway (`Subway`, coming from `Wp`), buy and sell market (`GameState::market`), another merchant's stall and one's own stall (`GameState::stand`, `seller`) and the group strip (`GameState::party`). The others open by click: search by name and of souls, notice and image of the paid zone, and the world explorer.
 
@@ -407,7 +407,7 @@ The `Ui` draws 25 templates by `template::draw`, in the field `Ui::travel`, in t
 
 The two variants `UI_BigStoreBuy_TripleFramerate` and `UI_PayZoneIcon_TripleFramerate` have no drawing of their own. Which controls are which was read from the package's names and is not yet checked against the original. Test: `retro-game/tests/travel_ui.rs`.
 
-## 13. Questions, popups, banner, cards, help and documents (`retro_game::help_ui`, 18/12/2026)
+## 13. Questions, popups, banner, cards, help and documents (`retro_game::help_ui`)
 
 The `Ui` draws 78 templates by `template::draw`, in the field `Ui::help`, over the travel and the shops. The texts come from the client's state and from `texts.rs` (pt-BR); the click goes back to the state model (the models of `extra_panels`: the question, the quantity, the search, the document, the tabs) and becomes a request. The game state opens and closes the invitation question (`GameState::guild_invite`, `party_invite`) and the document (`GameState::document`) by itself; the rest opens by call (`HelpUi::ask`, `ask_quantity`, `play_cinematic`, `open`, `Ui::toggle_help`).
 
@@ -420,13 +420,13 @@ The `Ui` draws 78 templates by `template::draw`, in the field `Ui::help`, over t
 
 Which controls are which was read from the package's names and is not yet checked against the original, as is the size of the question frame (the original fits it to the content) and the position of the banner's frame marks. Test: `retro-game/tests/help_ui.rs`.
 
-## 14. Fight result, options, fights, conquest and the rest of the templates (`retro_game::result_ui` and `rest_ui`, 18/12/2026)
+## 14. Fight result, options, fights, conquest and the rest of the templates (`retro_game::result_ui` and `rest_ui`)
 
 `result_ui` (field `Ui::results`) draws, by the package's templates and the client's state, the end-of-fight screen (`UI_GameResult*`, winners and losers with level, bar and XP gain, kamas, items, guild and mount; in the alignment fight, honor and grade; challenges fulfilled and duration), the light version, the defeat screen (`UI_GameOver`, one click closes it), the fight options bar (five buttons from the leader at placement and two from the client afterwards; each face is the "up" or "down" template of the state in `FightsState`; `_TripleFramerate` variants with `set_triple_framerate`), the list and details of the map's fights (`FightList`, `FightDetails`, `JoinFight`) and the conquest window (tabs, wings, honor). The two sets of bar buttons share the same place: the click is read by the fight's phase.
 
 `rest_ui` (field `Ui::rest`) draws the 46 remaining screens: the parts of the entry (servers, migration, waiting, gifts), the item tools (skin, selector, summoner, utility, mimibiote, feed, reward), the spell and boost cards, the buffs and the effects of a fighter, and the loose HUD pieces. The fixed texts live in `texts::rest_label`; the rest comes from the state. Screens that follow the game (map information, challenge menu, buffs, dialogue frame) open and close by `sync`. The controls were read by the names in the package and are not yet checked against the original. Data tests in `tests/result_ui.rs` and `tests/rest_ui.rs`; the latter fails if any template of the families is not called by a module.
 
-## 15. Keys that open the screens (`retro_game::shortcut_keys`, T296, 18/12/2026)
+## 15. Keys that open the screens (`retro_game::shortcut_keys`)
 
 Each screen drawn opens by a key, by the same state models the click uses (`Ui::toggle`,
 `toggle_menu`, `toggle_items`, `toggle_help`, `toggle_results`, `toggle_rest`, `toggle_travel`, `toggle_panel`), gathered in
@@ -451,7 +451,7 @@ key -> screen opened.
 - **Tests.** `retro_game/tests/shortcut_keys.rs` (7: keys, switch and close, chat, outside the game, browser with and without
   the package) and `client/tests/shortcut_keys.rs` (4, through `App::key`); plus 5 unit tests in the module.
 
-## 16. Client leftovers (T300, 19/12/2026)
+## 16. Client leftovers
 
 - **Main menu (`AskMainMenu`).** The three buttons leave an exit request in `HelpUi::exits` (`Exit::Disconnect`,
   `Exit::ChangeCharacter`, `Exit::Quit`); the `Ui` translates it into `Request::Disconnect`, `Request::Send(SwitchCharacter)`

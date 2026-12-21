@@ -26,7 +26,7 @@ pub struct Model {
     pub two_handed: bool,
     /// The condition text of wearing it (spec 48 §3); empty: none; from the rules file.
     pub conditions: String,
-    /// What a weapon strike reads of the model (spec 50 T228); None for what is not a weapon; from the weapons file.
+    /// What a weapon strike reads of the model (spec 50); None for what is not a weapon; from the weapons file.
     pub weapon: Option<WeaponSheet>,
 }
 
@@ -261,7 +261,7 @@ pub struct Bonus {
     pub stats: crate::formulas::FightStats,
     /// What the worn class pieces change in the spells (object effects 281 to 291, see `fight::ClassMod`).
     pub class_mods: Vec<crate::fight::ClassMod>,
-    /// The weapon worn (spec 50 T228); None without one.
+    /// The weapon worn (spec 50); None without one.
     pub weapon: Option<crate::fight::Weapon>,
 }
 

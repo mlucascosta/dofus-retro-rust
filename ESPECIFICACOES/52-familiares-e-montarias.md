@@ -124,7 +124,7 @@ points are `sum over all the item's souls of floor(counter / q) * ganho`, where 
 of that soul in characteristic `e` (0 counts as 1). The points have the cut of the `teto`. If the item already has characteristic `e`
 with a value greater than the points, it keeps the value. The characteristic now is worth the points.
 
-### 1.10 Pending items (round 1)
+### 1.10 Pending items
 
 - P-F1: (resolved) the potion follows the game: only the item is marked, the state does not change (1.7).
 - P-F2: (resolved in section 7.9) the exchange with the NPC that revives the familiar.
@@ -232,7 +232,7 @@ The state of each mount goes to the bank (format 6): number, owner, color, sex, 
 maturity, love, resistance, state, reproduction, size, wild, ancestors, capabilities, whether it is equipped and the
 percentage of experience. Being mounted is not stored.
 
-### 2.9 Pending items (round 2)
+### 2.9 Pending items
 
 - P-M1: (resolved in section 5) the certificate, the stable and equipping exist; breeding (P-C2) stays pending.
 - P-M2: the rest of tiredness (the game takes 10 of tiredness from every mount each hour) and the tiredness that rises in the paddock stay
@@ -292,7 +292,7 @@ adds the name and the emblem of the owning guild; the guild does not exist here,
   the character enters the map; the automatic movement of the mounts.
 - P-C5: the rest of 10 tiredness per hour of the mounts (section 2, P-M2).
 
-## 4. The experience percentage on the character (round 3, round 1)
+## 4. The experience percentage on the character
 
 Resolves P-M5. In the game the percentage that the character gives the mount (0 to 90) is a field of the **character**, not of the mount.
 Therefore:
@@ -309,7 +309,7 @@ Therefore:
 
 P-M5 is resolved.
 
-## 5. The stable and the mount certificate (round 3, round 2)
+## 5. The stable and the mount certificate
 
 Resolves the stable part of P-C1 and P-M1. Breeding (`Ep`, objects, young ones) and the purchase of the paddock stay
 pending (P-C2, P-C3).
@@ -372,7 +372,7 @@ does not exist.
 - P-S6: the game creates the mount of a certificate delivered as an account gift (gelded and at the maximum); gifts do not exist
   here, so only the certificate of a mount that exists counts.
 
-## 6. The new familiar (round 3, round 3)
+## 6. The new familiar
 
 Resolves the clear part of P-F7. When creating a familiar object (type 18) by any normal path (shop, drop, profession,
 NPC gift), the game does **not** copy the model's effect text: the object is born with no numeric characteristic;
@@ -391,7 +391,7 @@ Pending items of this section:
 - P-M6 (energy falling when entering a fight with high tiredness) and P-M2 (the rest of tiredness) stay pending: they were not read
   in this section with the rigor of the other rules, and the fight and the mount clock do not exist here.
 
-## 7. Breeding, paddocks and the remaining `R` packets (S15, 18/12)
+## 7. Breeding, paddocks and the remaining `R` packets (S15)
 
 With this section the 11 `R` packets exist (`Rd`, `Rp`, `Rf`, `Rn`, `Rr`, `Rx`, `Rc`, `Rb`, `Rs`, `Rv`, `Ro`). Code:
 `game_server::breeding` (pure rules, tested with fixed draws), `session/park.rs` (packets), `mounts` (state) and
@@ -461,7 +461,7 @@ stable and of the paddock (`ECK16`, `Ee`, `Ef`, `Rd`, `Rv`) in `GameState::mount
 - P-C2b, P-C6, P-F2: resolved in section 7.9.
 - P-C4: resolved in part (7.9): the mounts are map actors; the path is missing: the mount does not walk around the paddock on its own.
 
-### 7.9 Objects placed, mount on the map and the ghost exchange (T289, 18/12/2026)
+### 7.9 Objects placed, mount on the map and the ghost exchange
 
 - **`OU<objeto>|<alvo>|<célula>`** (`UseItemAt`): puts a breeding object (model from the bands of `kind_of`) on the cell of the paddock of the
   map. Refusals, in this order: no guild and a cell that does not take an object or is already occupied, answer `BN`; without the paddock right

@@ -69,7 +69,7 @@ same as casting in the same step; the difference is only in screen timing.
 - Stage: phase 3 (walking), with `moveToAttack` and the path.
 - Later: AI 2 and AI 3, and the summons (`Blocker`, `monster of AI 107`, `monster of AI 102`, `monster of AI 100`).
 
-## 5. What is in Rust (round 2)
+## 5. What is in Rust
 
 - `Sheet.ia` and `Fighter.ia`: the AI number comes from the field `ia` of `monstros.txt`, through the grade table; the hero and
   the common summons stay at `0`.
@@ -90,7 +90,7 @@ same as casting in the same step; the difference is only in screen timing.
 - Missing: the `friend` mode of phase 2 (allies as target), the exact walking rule of phase 3, and the step loop
   (`count`). The monster without a ported AI keeps working as before.
 
-## 6. AI 2 (reading of 25/11, round 6)
+## 6. AI 2 (reading)
 
 Game decision order, by phases (loop with a count of 7 steps):
 
@@ -115,7 +115,7 @@ range and AP. It is not port: summons, phase 5 again, the enemy buff (132) and t
 - Stage: AI 2 in code: buff, adjacent attack, **heal** of a wounded ally (`Fight::monster_heal`, the monster itself counts,
   the nearest first), then walk to the nearest. AI 1 does not heal (separate test).
 
-## 7. Walking to range (round 7)
+## 7. Walking to range
 
 Game rule for walking to range: the monster only walks if it cannot cast the spell from where it
 is and is not stuck to the target. Before walking, if the spell's minimum range is greater than 1 and it is too close,
@@ -137,7 +137,7 @@ pass through a cell of range; here the step back simply stops when there is no f
 **Tests:** `a_monster_too_close_for_its_spell_steps_back_and_then_casts_it` (fight-level: the monster stuck to the hero
 steps back to distance 2 and casts; the hero loses only the 4 of the spell, without a melee blow).
 
-## 8. The phase 3 of AI 2 is the attack without moving, from any range (round 8)
+## 8. The phase 3 of AI 2 is the attack without moving, from any range
 
 Rule read. The doubt in section 6 is resolved: phase 3 is **not** only the
 adjacent attack.
@@ -159,7 +159,7 @@ out (the `Chosen` does not have that data).
 **Note:** the attack without moving at range already existed in the general path of `monster_turn` (after the heal). The change is only of
 order for AI 2 and of range for the attack before the heal.
 
-## 9. The summon step (round 9)
+## 9. The summon step
 
 - **AI 1 does not summon.** Rule: the phases are buff, random attack
   and walk to the nearest. There is no summon step; so AI 1 gains nothing.
@@ -183,7 +183,7 @@ summon appears next to the hero, a second one does not appear while the first li
 **Left out:** the bosses and the class summon spells (the summon by states 35 to 38, with the
 monsters 424, 1091 and 1092): they depend on fight state that does not exist yet.
 
-## 10. AI 3 (reading of 25/11, round 10)
+## 10. AI 3 (reading)
 
 Rule: six phases in a loop, with the same order as AI 2 in the first five:
 1. summon; 2. buff; 3. high-priority attack, without moving; 4. heal; 5. attack (high
@@ -196,7 +196,7 @@ does not have phase 6: when there is nothing to attack, it behaves as before (wa
 difference left out. Test: `ia_2_and_ia_3_attack_a_foe_in_reach_before_they_heal_an_ally` and the summon test
 cover AI 3 in the same decisions.
 
-## 11. The summon AIs (item 5, round 11): blocked, partly confirmed
+## 11. The summon AIs (item 5): blocked, partly confirmed
 
 - **`Blocker` (clone):** rule read. Order: find the nearest enemy; walk beside it or walk around
   it; then cast the best damage spell at the target (the AI 110 to 121 version) and repeat.
@@ -212,7 +212,7 @@ cover AI 3 in the same decisions.
   Next step: confirm the rules for walking beside, walking around, healing with a limit and the nearest ally
   that is not a summon.
 
-## 12. Pending supporting rules (round 12, documentation only)
+## 12. Pending supporting rules (documentation only)
 
 Nothing here was ported. What follows is only what remains to be confirmed.
 
@@ -223,7 +223,7 @@ Nothing here was ported. What follows is only what remains to be confirmed.
   the real effect (none) or the apparent intention. Not in the reference: copy the real effect.
 - Pending: in the rule for influence of effects, effect 265 does not stop and falls to 765. Copy exactly, with a note.
 
-## 13. Helper for the nearest ally that is not a summon (round 13)
+## 13. Helper for the nearest ally that is not a summon
 
 Game rule: among the fighters of the fight, the ally nearest to the fighter itself
 that is alive, is not itself and is not a summon. The summon condition, confirmed, reduces to "is not a summon".
@@ -239,7 +239,7 @@ which is the first to use it. In this section, the test is only of the helper.
 **Doubts:** the game compares the team by a field of its own, which may not be the same as the `team`. It is assumed they are
 the same for monsters and the character (one side of the fight each). If the table generator shows otherwise, review.
 
-## 14. Helper for walking away (round 14, used by phase 6 of AI 3 and by the monster of AI 102 without an ally)
+## 14. Helper for walking away (used by phase 6 of AI 3 and by the monster of AI 102 without an ally)
 
 Game rule: the monster walks away from the enemies, one step at a time, never more than the MP. At each step, it chooses
 among the four diagonal neighbouring cells (deviations +15, +14, -15, -14) the one that leaves more enemies farther away
@@ -271,7 +271,7 @@ tests only the helper `Fight::far_from_foes`, which returns the cells to walk to
 **Doubts:** the game's number of steps is MP + 1 (`i <= MP`); the code uses MP (the cut of the path covers the rest).
 If phase 6 shows a difference, review.
 
-## 15. Helper for healing with a limit (round 15, used by the monster of AI 102)
+## 15. Helper for healing with a limit (used by the monster of AI 102)
 
 Process note: in this section the code came out before the writing of this section (my mistake, corrected here). The rule below is
 the one confirmed in stage (integer form; the boolean form is not used by the monster of AI 102).
@@ -298,7 +298,7 @@ wrong cell; not verified. Not in the reference: range from the ally's cell, as i
 **Decision:** the rules for walking beside and walking around will not be ported while only the `Blocker`
 uses them, and the `Blocker` remains blocked (no clones in the fight).
 
-## 16. The base of spell with need and what the monster of AI 102 uses from it (round 16)
+## 16. The base of spell with need and what the monster of AI 102 uses from it
 
 Rule read in this section: the base of spell with need (integer), the monster of AI 102 (integer) and the choice of the best buff.
 
@@ -332,7 +332,7 @@ best buff for the ally and casts it (or walks until it can cast); in phases 1 an
   type 1, and leave out others. Not verified against the real types: not in the reference, until the table carries the type.
 - The game orders the buffs by influence; without it, the monster of AI 102 may cast a different buff from the one the game would choose.
 
-## 17. Walking until it can cast at an ally (round 17)
+## 17. Walking until it can cast at an ally
 
 Rule read in this section: the targeted form of walking until it can cast. Only the path with `doneMove = true` (the one that
 the monster of AI 102 calls) enters in this section.
@@ -367,7 +367,7 @@ casting cell, the stop is the last cell reached.
 the far monster walks to range and stops at the first casting cell; already in range, it does not walk; without AP, it does not walk;
 with MP 1, it walks one cell and stops.
 
-## 18. The monster of AI 102 (AI 102, round 18)
+## 18. The monster of AI 102 (AI 102)
 
 **Game rule, per step:**
 - If stopped, without turn or without count, it stops for good (`stop`).
@@ -405,7 +405,7 @@ with MP 1, it walks one cell and stops.
 `a_ia102_buffs_its_hurt_ally_and_then_heals_it_in_the_same_turn` and
 `a_ia102_without_a_friend_walks_away_from_its_foes`. Tests: 524, all green; clippy clean.
 
-## 19. The monster of AI 100 (AI 100, round 19): known rule, no code yet
+## 19. The monster of AI 100 (AI 100): known rule, no code yet
 
 The helpers it uses are in the pending list of §12.
 
@@ -446,7 +446,7 @@ the porting only because the `Blocker` was the only one using them.
 
 **Doubts:** the draw (1 in 3) and the cast limit per target are the biggest points without data confirmation.
 
-## 20. Rule of walking beside (round 20): specified before the code
+## 20. Rule of walking beside : specified before the code
 
 Applies to any fighter with MP who wants to stand next to a target; the `Blocker` (clone) remains unused, because
 there is no clones.
@@ -474,7 +474,7 @@ from an already validated grid, so the case does not appear here; (b) "beside" i
 **Planned tests (fight already started):** walks until the MP and stays far from the target when the target is far; stops next to the
 target when it is in range; does not walk when already beside or with no MP; no cell of the path belongs to another fighter.
 
-## 21. Lowest-PDV enemy and rule of walking around (round 21): part ported
+## 21. Lowest-PDV enemy and rule of walking around : part ported
 
 The rule of walking around has not been ported yet, because it depends on the rule of the cell around (GA version, see §22),
 which is not yet confirmed (next stage).
@@ -500,7 +500,7 @@ effect (not in the reference).
 **Pending:** the exact meaning of the rule of the cell around T (GA version: which cell, and the tie-break rule),
 which decides the destination. next stage: confirm this rule before porting the rule of walking around.
 
-## 22. Pending items for the cell around (round 22): no code
+## 22. Pending items for the cell around : no code
 
 - Neighbourhood between cells: neighbours when the second is a+14, a+15, a-14 or a-15 (cell id, not distance). Matches
   the `grid.distance == 1` on the current grid; to be confirmed with the real map (not in the reference).
@@ -511,7 +511,7 @@ which decides the destination. next stage: confirm this rule before porting the 
   glyphs (spell 476 is an exception). It is not the rule requested.
 - **Pending:** the rule of the cell around (GA version), not yet confirmed. This part of the game still needs confirmation.
 
-## 23. The monster of AI 100 (AI 100, round 23): rule confirmed in round 28; code reverted
+## 23. The monster of AI 100 (AI 100): rule confirmed in ; code reverted
 
 The code ported in stage was reverted in stage, because it had rules that were not confirmed in the game.
 
@@ -548,7 +548,7 @@ best spell for the target, AI 110 to 121 version).
 **Confirmed and correct (can be reused):** the 1-in-3 draw and its moment; the rule "target becomes enemy" (the conditional is on the
 ally); `flag++` at every step with a target; the stop with AP and MP at zero.
 
-## 24. The monster of AI 107 (AI 107, round 24): known rule, blocked, no code
+## 24. The monster of AI 107 (AI 107): known rule, blocked, no code
 
 **Game rule, per step:**
 - Only acts if it is not stopped (`stop`), can play (`canPlay`) and has a count (greater than 0); otherwise stops for good.
@@ -561,7 +561,7 @@ ally); `flag++` at every step with a target; the stop with AP and MP at zero.
 1674 and 1675 are not in the data (the search in the data finds nothing); the straight-line rule and the direction rule between two cells
 are not confirmed. Not ported.
 
-## 25. Rule pending items (round 26, no code)
+## 25. Rule pending items (no code)
 
 - Rule of the cell around (GA version, §22): pending; no code.
 - Rule of enemy around (used by the monster of AI 100, phase 0): pending.
@@ -570,13 +570,13 @@ are not confirmed. Not ported.
   `monster_turn`, AI 3 already walks to range or beside the target before, and the comparison with AI 2 gave the same
   result. Without the exact order of phases 4 and 5 of AI 3, phase 6 stays pending.
 
-## 26. Harvesting (S13): blocked in round 27
+## 26. Harvesting (S13): blocked in
 
 Pending: the server rule for `GA500` on an interactive object and what it sends (`GA0;501`, `GKK0`, `OAKO`, `IQ`).
 The client rule is in `ESPECIFICACOES/28-colheita.md`. A harvesting server with skill 6, wheat 100 and
 quantity 2 was written and **discarded** because it was an invented rule. Nothing in the repository.
 
-## 27. AI 1 (round 1 of the 25/11 round, complete rules)
+## 27. AI 1 (complete rules)
 
 This section **replaces §2** where the two differ (see "Corrections" below).
 
@@ -653,7 +653,7 @@ allows: see pending items). Without a path, it does not walk.
 9. Repetitions without count: there is no cap in the game; they stop by AP, wait and the limit per turn. The port keeps without a cap; a zero-cost spell
    that repeated without stopping would be a loop, and that was not seen (no zero-cost spell was checked).
 
-## 28. Spell type in our data (round 1 of the 25/11 round, late)
+## 28. Spell type in our data (late)
 
 File `feiticos-tipos.txt`, which the table generator writes next to `feiticos.txt`. One line per spell:
 `feitico:tipo`. The type is the game's type field (0 attack, 1 ally buff, 2 enemy buff, 3 heal,
@@ -671,7 +671,7 @@ Not in this section: the assembly of the AI 1 lists, the order of the monster's 
 the choice of AI. No new game rule: the file only carries to the program a datum that the generator already reads from the
 game's spell table.
 
-## 29. The new AI 1, by the lists by type (round 2 of the 25/11 round, late)
+## 29. The new AI 1, by the lists by type (late)
 
 Base: §27 (steps, phases, repetition, lists) and §28 (types). Nothing beyond what §27 describes; where §27 asks, what
 follows is the choice, marked.
@@ -720,7 +720,7 @@ is not AI 1's under §27: AI 1 only does adjacent attack and walking to the near
 they are (`is_buff_level` continues in them). Fight tests that asserted these the AI 1 choices are adapted and
 say so in the note of the stage.
 
-## 30. Cleanup of our AI 1 choices (25/11 round, round 1 of round 2)
+## 30. Cleanup of our AI 1 choices
 
 Author's rule: only the Dofus Retro rule; what the game does not do goes. This section reviews choices (a) to (e) of §29.
 
@@ -744,7 +744,7 @@ Author's rule: only the Dofus Retro rule; what the game does not do goes. This s
 
 Tests: 589 pass (588 + 1 new).
 
-## 31. AI 2 (round 2 of round 2, rules only: code in the next round)
+## 31. AI 2 (rules only: code in the next round)
 
 **Step.** Runs the phase, then adds 1 to the phase, then schedules the count drop with a wait. Same as AI 1 (§27).
 Repeating an action undoes the step: phase and count stay as they were. The stop by zero AP and MP (`stop`, 1000 ms)
@@ -808,7 +808,7 @@ whole when the new AI 2 comes in. AI 3 (§10) uses the same chain, and the phase
 
 No game rule invented in this section: only rules and map. Tests: 589, no code change.
 
-## 32. The new AI 2, by the six game phases (round 3, round 1)
+## 32. The new AI 2, by the six game phases
 
 Base: §31 (phases, counts, repetition, phase 6), §8 (attack without moving), §9 (summon) and §29 (buff lists and the
 repetition of AI 1). No new rule in this section: what §31 left open stays out, as pending. AI 2
@@ -862,7 +862,7 @@ follows the phases above. The old heal spell (effect 108) is no longer chosen by
 attack with walking, walk to the nearest with repetition of phase 6 while MP remains. Old AI 2 tests that asserted the heal and the old chain
 are adapted and say so in the note of the stage.
 
-## 33. The new AI 3, by the six game phases (round 3, round 2)
+## 33. The new AI 3, by the six game phases
 
 This section confirms §10 (phases 1 to 5 the same as AI 2's), closes pending 4 of §25 (phases 4 and 5) and phase 6, which
 §10 left out.
@@ -899,7 +899,7 @@ in the note of the stage.
 (distance grows) and that of AI 2 approaches. The heal test of the previous stage now asserts that AI 3 also does not heal
 (phase 4 is out for both): it is an adaptation, stated in the note of the stage.
 
-## 34. The monster of AI 102 by the lists by type (round 3, round 3)
+## 34. The monster of AI 102 by the lists by type
 
 Base: §18 (rule of the monster of AI 102), §15 (rule of healing with a limit and heal influence) and §28 (types).
 
@@ -926,7 +926,7 @@ monster of AI 102 covers its place.
 with a type 3 spell and not with an effect 108 spell without a type. Heal tests of the rule of healing with a limit get type 3 in the
 table (the old guess went out). Fight tests of the monster of AI 102 receive the types in the table.
 
-## 35. The phase 4 (heal) of AI 2 and AI 3 (round 4, round 1)
+## 35. The phase 4 (heal) of AI 2 and AI 3
 
 This section closes pending 1 of §32 and the phase 4 that §33 left out.
 
@@ -962,7 +962,7 @@ heals itself and life never goes above the maximum (55 to 60); (c) a full ally i
 the full monster does not change; (d) a wounded ally 5 cells away with 6 MP: walks and heals in the same turn. (e) The tests of §33
 that asserted "no heal" were adapted (stated in the note of the stage).
 
-## 36. The `friend` signal in the attack rule of AI 2 and AI 3 (round 4, round 2: rules only)
+## 36. The `friend` signal in the attack rule of AI 2 and AI 3
 
 This section closes item 2 of the stage list.
 
@@ -988,7 +988,7 @@ as in `ia2_reach_items`. No code change.
 stage"): the duration (turn or fight) has not yet been confirmed. The rule itself is not the invention, but the project's rule
 requires leaving the uncertain part out when there is no confirmation.
 
-## 37. The summon cell is drawn among the free ones (round 4, round 3)
+## 37. The summon cell is drawn among the free ones
 
 Base: §9 (the rule of summon) and §22 (the rule of free cell around draws the order of directions and returns the first
 free and walkable cell in fight).
@@ -1018,7 +1018,7 @@ result with the same seed is fixed). The order of enemies with equal path follow
 (different turn numbers) are exactly the free ones around the hero that are in range; none outside the range
 comes out, and all the valid ones come out. (b) An occupied cell never comes out. (c) The existing summon tests stay green.
 
-## 38. The best buff of the monster of AI 102 by influence (round 4, round 4)
+## 38. The best buff of the monster of AI 102 by influence
 
 This section confirms the rule of the best buff and that of the influence of effects. There is no other form of the rule of the average value of the dice.
 
@@ -1051,7 +1051,7 @@ not confirmed). The heal of §15 does not change: the heal influence is still no
 with any jet; the half of `2d6+1` is 7; an unreadable jet is worth 0. (b) monster of AI 102 with two buffs: the first in order (132, -2000
 on the ally) and the one with the greatest influence (96 with `0d0+1`, -100): it chooses the second. (c) The tests of the monster of AI 102 of §34 stay green.
 
-## 39. The monster of AI 100 (AI 100) and the monster of AI 107 (AI 107) in this round: blocked (round 4, round 5, no code)
+## 39. The monster of AI 100 (AI 100) and the monster of AI 107 (AI 107) in this round: blocked (no code)
 
 In this section there was no new rule for the monster of AI 100: §23 already says what the game does, and what blocks the full port remains the
 same. So as not to repeat the error of stage (code that had unconfirmed rules), nothing was ported.
@@ -1074,7 +1074,7 @@ stop with AP and MP at zero (§23).
 **Pending for the next stage:** confirm the best spell for the target (AI 110 to 121 version), the rule of self buff, that of
 nearest ally and enemy, and the rules of enemy around and of cell around (see §22).
 
-## 40. The "ours" in `fight/` that are game rules (round 4, round 6)
+## 40. The "ours" in `fight/` that are game rules
 
 List of the comments with the origin mark used in the code, in `crates/game-server/src/fight/` (33 marks), with the class of each one.
 None was switched off in this section: the current behaviour is what the fight tests cover, and switching it off without the rule
@@ -1106,7 +1106,7 @@ would change the whole AI. It stays recorded as pending; whoever takes the stage
 of the attacks of AI 2 and AI 3 is not cast from the monster's cell, as the game does; the `may_cast_at` tests the
 enemy's cell with range 0 up to 0, which never passes at distance 1. Fixed in stage (§41).
 
-## 41. Range 0 of AI 2 and AI 3: cast from the monster's own cell (round 5, round 1)
+## 41. Range 0 of AI 2 and AI 3: cast from the monster's own cell
 
 **Rule confirmed in this section** (attack rule of AI 2 and AI 3). For each enemy target and each spell that has no
 effect 6 nor 4 (the line and teleport branches are not ported in this section), the range 0 block is this:
@@ -1138,7 +1138,7 @@ stays the same. The range 0 buffs on itself do not change.
   follows the attack rule (§36); the AP and limit check follows `monster_may_launch`, as before.
 - Spells with effect 6 (line) and 4 (teleport) stay out of the list of AI 2 and AI 3 (§31, item 5).
 
-## 42. Monster of AI 100 (AI 100), heal jet and traps: rules of round 5, round 2 (no code)
+## 42. Monster of AI 100 (AI 100), heal jet and traps: rules of (no code)
 
 No new code: the three parts still missing depend on rules not yet confirmed.
 
@@ -1186,7 +1186,7 @@ and the display.
 4. Check the jet of effect 108 in the generated data before switching `heal_influence`.
 5. Confirm the trap trigger on movement and the rest of the glyph rules.
 
-## 43. Cell-around rule (GA version) ported (round 6, round 1)
+## 43. Cell-around rule (GA version) ported
 
 Rule confirmed in this section.
 
@@ -1211,7 +1211,7 @@ Pending items of this section:
 2. No caller of the cell-around rule exists yet (the rule of walking around of the monster of AI 100, §21/§25), so it comes in
    with `#[allow(dead_code)]` and fight tests.
 
-## 44. Nearest ally, with the summon rule (round 6, round 2)
+## 44. Nearest ally, with the summon rule
 
 Rule confirmed in this section:
 - counts the `f` if: it is not dead; `f` is not a summon, or who asks is a summon; `f` is not hidden; `f` is not who asks;
@@ -1232,7 +1232,7 @@ Pending:
 1. The order of the game's fighter list against that of the `fighters` vector: it only affects a tie. Not confirmed.
 2. No caller yet: the monster of AI 100 (AI 100) comes later, with `#[allow(dead_code)]`.
 
-## 45. Monster of AI 100 (AI 100): full rule, no code (round 6, round 3)
+## 45. Monster of AI 100 (AI 100): full rule, no code
 
 Rule confirmed in this section. The code does not come in this section because the pieces it calls do not exist on the side.
 The order of the logic, in the game:
@@ -1281,7 +1281,7 @@ Switching `heal_influence` to `100 × middle_jet` with the current data zeroes t
 (which requires influence above zero). So the switch stays pending until the real jet of effect 108 is checked in the
 generated `feiticos.txt`.
 
-## 46. Damage influence, best spell for the target and self buff: confirmed rules (round 7, round 1, no code)
+## 46. Damage influence, best spell for the target and self buff: confirmed rules (no code)
 
 Confirmed in this section. There is no change in Rust.
 
@@ -1319,7 +1319,7 @@ any other id is worth the average jet. That table is different from §38's (the 
 five branches, if the maximum jet can be confirmed in the data. The best spell for the target and the self buff stay for later,
 after the full casting check.
 
-## 47. Full casting check: rule confirmed, no code (round 7, round 2)
+## 47. Full casting check: rule confirmed, no code
 
 Confirmed in this section. The function was not in the functions file; it lives in the fight file. Signature: who casts,
 the spell, the cell and the target cell (with -1 for "the cell itself").
@@ -1364,7 +1364,7 @@ are only for the player; the boolean return is what the monster uses.
 3. Line of sight and straight-line rule: check whether the grid has the same rule before saying that steps 8 and 9
    are the same.
 
-## 48. Damage influence ported (round 7, round 3)
+## 48. Damage influence ported
 
 Rule of the maximum and average jet confirmed in this section (see §46). Result:
 - `getMaxJet(jet)` = `des` times `faces`, plus `add`. Without the special case of `0d0` (that case is only for the draw of the jet).
@@ -1388,7 +1388,7 @@ and unit tests, like `nearest_cell_around_ga` in §43.
 
 **Tests:** five branches (91 to 100, 101, 168, 950, default) plus a case with an effect without data.
 
-## 55. The `friend` signal of AI 1: what the game does and how long it lasts (round c, round 1)
+## 55. The `friend` signal of AI 1: what the game does and how long it lasts
 
 Rule confirmed in this section.
 
@@ -1417,7 +1417,7 @@ dead. The test checks only the living. The attack list never has a dead target, 
 **Tests of this section:** `ia_1_friend_flag_skips_allies_in_its_attack_list` (with `friend` false the list has the ally
 and the enemy, with `friend` on only the enemy; both at 1 cell from the monster). No existing test changed.
 
-## 60. Line spell (effect 6) in phase 3 of AI 2 and AI 3 (round 8, round 1)
+## 60. Line spell (effect 6) in phase 3 of AI 2 and AI 3
 
 **Rule of the line branch (already confirmed in §41; only the line branch).** A spell enters the monster's attack list by
 two filters of the assembly. The first: if the spell has exactly one effect 6, it only enters when the monster's path to the
@@ -1451,7 +1451,7 @@ straight line stays out.
 - The position at the start is confirmed, but the order among the enemies follows `ia1_ranked`, not the game's (which breaks ties
   in another way when there are equal paths).
 
-## 61. Teleport (effect 4) in phase 3 of AI 2 and AI 3 (round 8, round 2)
+## 61. Teleport (effect 4) in phase 3 of AI 2 and AI 3
 
 **Rule of the teleport (same file).** A spell with exactly one effect 4 enters the assembly with no other path test beyond the casting rule
 with the enemy's cell. The assembly of the teleport branch only acts when the monster's path to the enemy has more steps than the current MP.
@@ -1485,7 +1485,7 @@ current MP:
 - Whether the teleport fits when the cell is outside the minimum range: the game does not test the range here; the test checks it, for
   consistency with the execution. Pending to check in the game.
 
-## 62. Spell 67 and the spell's straight line (messages 1173 and 1174), for the monster's choice (round 8, round 3)
+## 62. Spell 67 and the spell's straight line (messages 1173 and 1174), for the monster's choice
 
 **Rule confirmed.** The full casting check (the place of the casting checks in the game) is not confirmed,
 not even in this section (see §41 and §43). What there is from §43 is the refusal order of the character: straight line (message 1173), spell 67
@@ -1504,7 +1504,7 @@ defined for us, and it is not invent it.
   is checked neither for the character nor for the monster.
 - Message 1174 is only checked when the neighbouring cell exists on the map; a neighbour off the map is not handled separately.
 
-## 63. Tests of this round (round 8)
+## 63. Tests of this round
 
 - `a_line_spell_on_a_foe_out_of_walking_reach_is_listed_and_launched_from_the_foe_cell`: monster with the effect 6 spell two cells from the hero, in line, with MP 0:
   the attack is in the list and is cast; spends the AP.
@@ -1521,13 +1521,13 @@ defined for us, and it is not invent it.
 The tests use a grid with free sight (`free_sight`), because the default test grid blocks sight at some
 points: a test without that care would pass for the wrong reason.
 
-## 64. State at the end of this round (round 8)
+## 64. State at the end of this round
 
 Done: §60 (line, code and tests), §61 (teleport, code and tests), §62 (straight line and 67 for the monster, code and
 tests). Pending: the straight-line rule and the direction of 67 off the line, not confirmed; the full casting check and
 "can be cast" remain unconfirmed (see §41); the exact position of the game's A* path (§61).
 
-### Addendum (round 8, round 4): full casting check (§47) compared with `may_cast_at`
+### Addendum : full casting check (§47) compared with `may_cast_at`
 
 Request from the coordination: check, point by point, the order of §47 against the monster's casting checks. Result:
 
@@ -1553,7 +1553,7 @@ middle cell between the caster and the target blocks the sight.
 **Pending of this addendum:** the effect 400 (trap) and the states (step 5) and the kraken (step 13) stay out,
 because the fight does not yet have traps or states; step 8 stays with the straight line (§60).
 
-## 56. Order of the enemies by PDV: selection is by life, output follows the map's order (round c, round 2)
+## 56. Order of the enemies by PDV: selection is by life, output follows the map's order
 
 Rule confirmed in this section. Closes the doubt of §21: the return is a hash map, now decided by the game.
 
@@ -1594,7 +1594,7 @@ calculation is deterministic and has no choice of not in the reference beyond re
 capacity 32; and `foes_low_life_first` in the test fight with the two monsters, PDV 10 and 30: the selection puts the one with PDV 10
 first, and the output puts -2001 before -2000 (the bucket order).
 
-## 57. "Hidden" state as the AI's target: pending (round c, round 3, no code)
+## 57. "Hidden" state as the AI's target: pending (no code)
 
 **Where the game tests hidden (rules of §27, §44 and §56).** The hidden state appears in four target filters:
 - buff: candidates of the buff are the living, non-hidden allies (§27);
@@ -1629,7 +1629,7 @@ same points.
 6. Filter of the random attack rule with a null target: the game tests the first fighter of the cell, alive or dead (§55);
    the test checks the living. No effect today.
 
-## 59. Closing of round c (25/11/2026)
+## 59. Closing of round c
 
 - Stage (§55): `friend` signal of AI 1 confirmed as already ported; orphan comment removed; new test.
 - Stage (§56): order of the enemies by PDV: selection by PDV and output by the bucket order of the game's hash map
@@ -1640,7 +1640,7 @@ same points.
   `java_map_order_walks...` and `the_low_life_helper...`). A test of `retro-game/tests/character_windows.rs` (swap) failed
   once under load and passed in three consecutive re-runs; outside the area, not touched.
 
-## 50. Self buff and best spell for the target, on top of `get_influence` (round 1)
+## 50. Self buff and best spell for the target, on top of `get_influence`
 
 Rules re-read in this section. Both depend on the full casting check (§47); in the code, the equivalent check is
 `may_cast_at` (range, line of sight, AP, wait, limit per turn and per target), which already exists and was not
@@ -1674,7 +1674,7 @@ different from zero. The outer loop and the two inner ones are copied as in the 
 greatest influence, the choice of a negative influence when it is the only one, and the spell without AP that is skipped;
 `best_spell_for_target` with a single spell, with the sum of two, and the return rule of the outer loop (§50, point 1).
 
-## 65. Monster of AI 102's buff by the game's rule: choice without our filters (round i, round 1)
+## 65. Monster of AI 102's buff by the game's rule: choice without our filters
 
 **Rules re-read in this section:** the whole monster of AI 102, the best buff rule, the monster's casting rule and the final part of the
 casting check (AP, cooldown, limit per turn and per target). The name of the function that contains that part
@@ -1720,7 +1720,7 @@ Nothing differs from what was ported here.
 - New: the ally that already carries the best buff still receives the choice (the game's rule); the fight test
   `a_ia102_buffs_its_hurt_ally...` stays green.
 
-## 51. Enemy around: rule not confirmed, no code (round 2)
+## 51. Enemy around: rule not confirmed, no code
 
 The rule appears in the reading of the monster of AI 100: the rule of enemy around a cell, with the flag of summons. The call is of
 paths, so the expected place is the paths file. Places searched:
@@ -1735,7 +1735,7 @@ paths, so the expected place is the paths file. Places searched:
 rule of walking around (§21), phase 0 of the monster of AI 100, and the rule "other enemy around" of phases 1-3 (with the summon flag
 turned off). Pending: find the declaration elsewhere (or confirm that it does not exist) before porting anything.
 
-## 52. Traps and glyphs: pending items for the port (round 3, no code)
+## 52. Traps and glyphs: pending items for the port (no code)
 
 Goal of the queue: place a trap and trigger it when a fighter enters the zone, with the packages of §43. Not ported,
 because these points are missing, and none can be closed with what there is:
@@ -1764,14 +1764,14 @@ are closed.
 - Without the monster of AI 100, the self buff rule and the best spell for the target rule have no caller; phase -1 and phases 1 to 3
   only come in when phase 0 and the target of the monster of AI 100 exist.
 
-## 54. Closing of the stage (round 4, stop)
+## 54. Closing of the stage (stop)
 
 Rounds of this section: stage (§50, code and tests, on main); stage (§51, rule not confirmed, no code); stage
 (§52, trap pending items, no code). The queue was done up to the point where each item has a closed and recorded block.
 Stop by block, not by time: the next code stage depends on the rule of enemy around (§51) or on the points of
 §52 that are open. The two queue items that depended on them (the monster of AI 100 and traps) have no possible port today.
 
-## 66. Direction between two cells and edge: game rule (round i, round 2)
+## 66. Direction between two cells and edge: game rule
 
 Checked in this section. Where the check differs from the earlier reading, the check holds. The line numbers below
 are not cited: the rule is described in the own words.
@@ -1819,7 +1819,7 @@ move. This is question 1 of §43, now answered by the check.
 - Fight: the push of a target off the origin's line does not move the target and does not send `GA;5`. The existing push and pull
   tests (diagonal) stay green.
 
-## 67. "Turn" MP gain only for the caster (round i, round 3)
+## 67. "Turn" MP gain only for the caster
 
 **Rule confirmed in this section.** `setCurPm` adds to the fight's MP; `canPlay` is a field of the fighter, turned on at the start of the turn and
 off at the end. The MP effects are: the caster's own gain in the act, effect 115 and the other MP gains, and
@@ -1847,7 +1847,7 @@ Nothing changes in the production code.
 - `an_mp_gain_on_oneself_is_a_buff_and_raises_the_mp_of_the_turn_at_once` (already existed, stays green).
 - New: an MP gain given to an ally (`target != caster`) does not raise the ally's MP in the act; the ally only gets the buff.
 
-## 75. Enemy-around rule ported, and confirmed (round 1)
+## 75. Enemy-around rule ported, and confirmed
 
 **Finding.** The rule is in the paths part of the check, in a passage that the earlier readings did not cover. §51
 said that it did not exist in the file; that was wrong. The pending item of §51 and §43 is closed by this section.
@@ -1869,7 +1869,7 @@ The function is read-only, with no draw.
 **Pending of this piece:** none on the data side. The order of the list (b, d, f, h) matters for the random choice of §77
 (the target drawn among the remaining enemies), and so it is fixed.
 
-## 76. Walking-around rule ported (round 1)
+## 76. Walking-around rule ported
 
 Rule checked in this section. Caller: phase 0 of the monster of AI 100 (§77).
 
@@ -1896,7 +1896,7 @@ Rule checked in this section. Caller: phase 0 of the monster of AI 100 (§77).
 **Tests of this section:** the destination cell is the first that the search finds; without a free cell around `T`, it falls to the enemy of
 lowest life; it walks only the MP; it does not walk when it is next to `T`, without MP or without a path.
 
-## 70. Teleport without the minimum of range, and the check cell (round k, round 1)
+## 70. Teleport without the minimum of range, and the check cell
 
 **Check.** In this section the rule was checked in an open copy; where it differs from the earlier reading, the copy holds.
 Checked: the maximum-cell rule for teleport, the constructor and the assembly of the attack AI, and the A* path rule.
@@ -1921,7 +1921,7 @@ the casting checks (§47, steps 8 and 9; §43) that the game does not test in th
 **Tests that changed.** None of the tests asserted the exclusion by the minimum nor the old cell of `dist - 1`; none was
 adapted. Three new tests come in (§72).
 
-## 71. Direction between two cells: game rule (round k, round 2)
+## 71. Direction between two cells: game rule
 
 **Finding.** The rule of direction between two cells is confirmed in the check: it tests the directions `b`, `d`, `f`, `h`,
 in that order, walking up to 65 steps in each (`i <= 64`), and returns the first that reaches the second cell; 0 when none
@@ -1937,7 +1937,7 @@ does not change the result: the map is smaller than 70 steps on any diagonal.
 nonexistent neighbouring cell (-1). The result depends on how the game treats the cell -1 (coordinate arithmetic with a
 negative value, 300 steps). It is not replicate this without inventing, so spell 67 off the diagonal stays without a check (§73).
 
-## 72. Tests of this round (round k, rounds 1 and 2)
+## 72. Tests of this round
 
 - `a_teleport_with_a_minimum_range_is_listed_on_its_landing_cell`: minimum 3, maximum 4, monster three cells away with MP 0; the
   landing cell (two cells from the monster, below the minimum) is listed and executed.
@@ -1962,7 +1962,7 @@ negative value, 300 steps). It is not replicate this without inventing, so spell
 Done: §70 (rule of teleport without minimum; cell and path condition ported from the check; code and tests).
 §71 checked: the direction between two cells is `straight_direction`, with no new code. Pending items of §73.
 
-## 77. Monster of AI 100 (AI 100) ported (round 2)
+## 77. Monster of AI 100 (AI 100) ported
 
 Rule checked in this section. The order is that of §45. This text notes only what changed and what the check showed differently.
 
@@ -2027,7 +2027,7 @@ path of phase 0 with four enemies and the 1-in-3 draw of the ally have no fight 
 code. Adjustment of the port to the fixture: the table of the monster of AI 100 takes jet data (`1d1+0`), otherwise the influence would be 0 and phase 1
 would not choose a spell (the old fixture, without data, belongs to other tests and does not change).
 
-## 78. Limit of casts per target (round 2)
+## 78. Limit of casts per target
 
 - Game rule: the limit of casts on the same target is the statistics field that keeps the maximum per target (14th column of the spell's
   statistics line). Zero means no limit.
@@ -2037,7 +2037,7 @@ would not choose a spell (the old fixture, without data, belongs to other tests 
   is not in the repository, so the position stays as an assumption.
 - Use by the monster of AI 100: only the comparison with 1 (§77, point 4 of step 4). The other limits are already used by `monster_may_launch`.
 
-## 79. Monster of AI 107 (AI 107): known rule, no code; pending items (round 3)
+## 79. Monster of AI 107 (AI 107): known rule, no code; pending items
 
 Not ported: what it needs does not exist on the side, and the rule says to leave out what has no data.
 
@@ -2057,7 +2057,7 @@ The count falls at each step (four).
 
 **Future port, when 1 to 3 exist:** the same form as the monster of AI 100 (§77): count 4 per turn, state per turn.
 
-## 80. Closing of the round (25/11/2026)
+## 80. Closing of the round
 
 - Stage (§75, §76): enemy-around rule ported; walking around ported.
 - Stage (§77, §78): monster of AI 100 ported, with the self buff rule, the best spell for the target rule and the influence linked, without
@@ -2071,7 +2071,7 @@ Open pending items linked to this section (each with its section):
 - Column position of the limit per target in the raw file, not checked (§78).
 - A* path that swaps the destination without a free cell around (§76).
 
-## 81. AI of the clone (effect 180): `Blocker` (round 1)
+## 81. AI of the clone (effect 180): `Blocker`
 
 **Rule checked.** The AI selection gives `Blocker` (count 4) to every fighter without a creature model that is a clone, before
 looking at the AI number. A clone has no creature model (the returned model is null). The AI is born each time the
@@ -2095,7 +2095,7 @@ stays the blank AI. There is no time delay (`time`): the convention, as in the o
   clone's turn always ends at the end of the steps; there is no test case for this branch.
 - Phase 4 or more (after the `-1` plus the advances) has no case: nothing happens. The port copies that.
 
-## 82. `blocker_turn` ported and the clone's tests (round 1)
+## 82. `blocker_turn` ported and the clone's tests
 
 **Done.** `blocker_turn` in `crates/game-server/src/fight/`, called by `monster_turn` before the AI number for every
 fighter `clone`. The phase and the count start at 0 and 4 at each turn. With no living enemy, the step only spends the count. In phases
@@ -2111,7 +2111,7 @@ game does.
 **Not covered yet.** The path "walks around the enemy" (walking around) only has a unit test (`move_autour_*`),
 not a clone turn test. Pending for a next stage.
 
-## 83. Casting limits (wait, per turn, per target) (round 2)
+## 83. Casting limits (wait, per turn, per target)
 
 **Rule checked.** The clone's complete casting check checks, in this order: invalid and needed states, AP
 (current AP less than the cost), wait, limit per turn and, if there is a cell, limit per target with the fighter of the cell. The monsters
@@ -2141,7 +2141,7 @@ wait reduction (object 286) applies only to players (type 1), so it does not com
 as the game's casting check does. There is no rule difference to correct: the comparison showed that the three limits match
 the game. No limit code changes in this section.
 
-## 84. Tests of the monster's casting limits (round 2)
+## 84. Tests of the monster's casting limits
 
 **Done.** No limit changed its rule; this section locks in with tests what the game does, seen through the three checks of the caster:
 - `a_monster_wait_of_one_blocks_its_turn_and_frees_it_at_the_next`: wait 1 blocks the turn in which it cast and is free
@@ -2180,7 +2180,7 @@ have already been handled in sections 77 to 84; each one says where.
 - Heal jet (effect 108) in the generated data, before switching the heal influence (§42, §45).
 - Order of the actions of AI 2 and AI 3 (six-phase loop) (§32, §33).
 
-## Review of the invented rules (25/11/2026, afternoon)
+## Review of the invented rules
 
 Author's rule: only the rules of Dofus Retro; nothing invented. When the rule is not confirmed, the behaviour stays out and
 the item goes to the pending list. Checked in this review:
@@ -2206,7 +2206,7 @@ Update: no choice of not in the reference was turned off. The rule of the cell a
 rule of enemy around (§43, pending 1) stays unconfirmed in the game: the behaviour of enemy around in phase 0 is that of §75,
 and the rule of the first living enemy around was not confirmed. Next step: confirm the rule in the game.
 
-## R9-OURS — Teleport of AI 2 and AI 3: our sight and direction go (round 9, round 2)
+## R9-OURS — Teleport of AI 2 and AI 3: our sight and direction go
 
 This section takes out of the teleport branch two checks that are not the game's. The other items of the list of invented rules
 are in §42.
@@ -2249,7 +2249,7 @@ sight in this branch, and the rule stays as it is.
 - The rule of needed and forbidden state (`hasInvalidState` / `hasNeededState` of the game) does not come into the teleport
   branch; pending, as the rest of §60.
 
-## R9-OURS (round 3) — Heal influence: the middle of the game's die, not the average of minimum and maximum
+## R9-OURS — Heal influence: the middle of the game's die, not the average of minimum and maximum
 
 **1. What the game does.** The influence of a heal is 100 times the middle of the jet of each effect 108. The middle of a jet
 `n d f + a` is `((1 + f) / 2) * n + a`, with integer division at the middle of the die (the game treats `(1 + f) / 2` as an integer).
@@ -2278,7 +2278,7 @@ influence; there is nothing to confirm outside the reference code. The count of 
   without jet take the average). When the package brings the jet of every heal, the branch without jet goes out.
 - The tie-break of the best heal spell (§15) and the order of the game's set stay as they are.
 
-## R10 — Entry into the fight, monster of AI 102, hidden, `friend` and order of iteration (round ours2, single round)
+## R10 — Entry into the fight, monster of AI 102, hidden, `friend` and order of iteration (single round)
 
 This section closes the five items of `fight/` that were still marked as the choices (§40). For each one: what the
 game does, what was not in the reference, how it stands, what the community research brought and what stayed pending. Research: the community's
@@ -2360,7 +2360,7 @@ articles on states and combat do not describe any of these points in detail; the
 6. The map check on entry (the guard, at the end), and the IP and alignment checks, not ported.
 7. Outside this section: the hidden check in the cell around (§75) and the order of the attack candidates (item 3 above).
 
-## 85. Tackle of the monster that walks (round TK2)
+## 85. Tackle of the monster that walks
 
 Rule of the game: every movement of the monster, of any AI, goes through the tackle check that the character also suffers
 (spec 47 §16 and §21). The monster that leaves a cell next to living enemies is drawn against them, in the order `b`, `d`,
@@ -2400,7 +2400,7 @@ also for the monster; and the challenges after a tackle (spec 47 §23.5).
 3. The tackle of the invisible monster: the community says the invisible one does not get tackled; the code does not have that exception. Not
    ported (effect 150 is from another stage).
 
-## 86. Monster of AI 107 (AI 107) and the boss helper (AI 23) ported (round l, round 1)
+## 86. Monster of AI 107 (AI 107) and the boss helper (AI 23) ported
 
 **Queue of models.** Of the 25 AI models of the game, 1, 2, 3, 100, 102 and the clone's are ported. Count of monsters per
 model in the game's data (what is still missing, from the most used to the least): 11 (6 monsters), 18, 20 and 112, 114 (4, 4, 2, 2), 107 and 23
@@ -2437,7 +2437,7 @@ AI 23: walks up to the friend; next to it, heals the wounded one.
 2. The loaded barrel and the cell of the load: 1675 comes out of the barrel's own cell; what it does comes from the effects.
 3. The other models (11, 18, 20, 22, 110 to 121, 10, 17) stay without code.
 
-## 87. Kraken tentacle (AI 11) ported (round l, round 2)
+## 87. Kraken tentacle (AI 11) ported
 
 Second of the queue (6 monsters). Count 2 per turn, a new AI each turn, step without the waiting time.
 
@@ -2474,7 +2474,7 @@ The draw is seeded.
 2. The "static" information of the fighter exists only in a special fight of the game; not ported.
 3. The "first fighter of the cell" does not have the rule of the hidden ones (outside this section).
 
-## 88. Missing models and what each one asks for (round l, round 3, no code)
+## 88. Missing models and what each one asks for (no code)
 
 Ported: 1, 2, 3, 10 (see item 3), 11, 23, 100, 102, 107 and the clone's. This section's reading of the remaining ones shows, for each group, what is
 missing before porting (nothing was invented; no new code):
@@ -2504,7 +2504,7 @@ missing before porting (nothing was invented; no new code):
 5. **Model 0 (84 monsters):** the same, no model in the game; it keeps the empty model.
 6. **Hidden target in the choice** (§57, §79): pending, not of this section.
 
-## 89. Hidden target in the choice of target (round m, round 1)
+## 89. Hidden target in the choice of target
 
 **Review.** The hidden filters of the fighter searches (nearest enemy and ally, lowest-PDV enemy, candidates of AI
 1, cell around of §75, Kraken's lance) have been in since a later note and the previous stage, read as the invisibility buff
@@ -2534,7 +2534,7 @@ item, `CastAt`, which carries the drawn cell.
 3. The low priority (walk up to the hidden one and cast) also draws the cell; it stays out (only the visible enemies walk).
 4. The MP used in the sum is the target's current one (the game reads the fighter's MP field; not checked whether it is the base).
 
-## 90. Disciple (AI 18) and monster of AI 20 (AI 20) ported (round m, round 2)
+## 90. Disciple (AI 18) and monster of AI 20 (AI 20) ported
 
 Both use the fighter's glyph (`glyphs`, already ported) and the cast with a result (the cast "worked" or "did not
 work"). A cast that the check refuses, or of a spell the monster does not have, counts as "did not work".
@@ -2571,7 +2571,7 @@ start again each turn).** Each step:
 4. The game's `par` and `ímpar` stay as the AI's state, and only the state 29/30 of monster 1045 turns them on; who puts the states on monster 1045 is not
    from this area.
 
-## 91. AI 110 to 121 (AI 110 to 121) ported (round m, round 3)
+## 91. AI 110 to 121 (AI 110 to 121) ported
 
 **The common machine.** The 12 models are the same phase machine, with its own initial count (110 and 115: 5; the others: 4;
 a new AI each turn, phase 0, time 0). Each step, while the AI has not stopped and the count is greater than zero:
@@ -2631,7 +2631,7 @@ it can cast or cast on him, as in the phases above.
 5. Class 4 3 without an enemy, and phases without the spell in AI 110 to 121: the game fails; here the step does nothing.
 6. Class 12 4 and other "walk away": the simplified rule of §14.
 
-## 92. Monster of AI 22 (AI 22) ported and survey of the models of the playable path (T191)
+## 92. Monster of AI 22 (AI 22) ported and survey of the models of the playable path
 
 **Survey (`monstros.txt` package, AI column, cross-checked with `grupos-mapas.txt` and `grupos-fixos.txt`).** The monsters of the maps of
 Incarnam (10240 to 10370, including the rooms 10360 to 10364), of the rooms 2073 to 2083 and of the surroundings of Astrub (7300 to 8000) use only
@@ -2654,7 +2654,7 @@ and no living enemy.
 
 **Missing.** AI 17 (monster 1045): ported in the next stage (§93).
 
-## 93. Monster of AI 17 (monster 1045) ported; all the game's models are ported (T193)
+## 93. Monster of AI 17 (monster 1045) ported; all the game's models are ported
 
 **Final survey.** Of the 30 AI numbers of the package's monsters, the game handles 1, 2, 3, 10, 11, 17, 18, 20, 22, 23, 100, 102, 107 and 110 to
 121; with 17, all are ported. The numbers 0, 15, 16, 30 and 52 fall to the blank AI (nothing to port). Only monster 1045 uses AI 17.
@@ -2690,7 +2690,7 @@ summon of range 0 cast on its own cell; search for the enemy (summon only when i
 **Missing.** Nothing of the 25 models. The points of §88 to §91 remain (AI 110 to 121 with null summoner, staying in front of the target, back-off by minimum range;
 AI 20 with a far enemy).
 
-## 94. AI 110 to 121: staying in front of the target and back-off by minimum range (T270)
+## 94. AI 110 to 121: staying in front of the target and back-off by minimum range
 
 - **Staying in front (`move_in_front`, closes pending 3 of §91).** The monster with MP and outside the cell next to the target chooses,
   on the four lines that pass through the target, up to the spell's range, the free cell nearest to itself (the first wins the tie;
@@ -2706,7 +2706,7 @@ AI 20 with a far enemy).
   the step that avoids a trap.
 - **Tests** (`ai/ia110_121_tests.rs`): step to the line, no step next to the target or without MP, back-off to the minimum range.
 
-## 95. What was left of S9 (T290, 18/12/2026)
+## 95. What was left of S9
 
 - **Null summoner (AI 110 to 121).** The game treats the summoner in two ways. The helper functions (`moveToAttack`, `tryCastSpell`) accept a null target and do nothing: those steps stay without effect and the machine keeps counting. The steps that read the summoner's cell before looking at the spell (`canLaunchSpell(..., invocador.getCell)`) fail: the machine stops there and the turn is left to the clock. In the port, `friend_phase` and phase 1 of class 5 stop the machine (`Machine::stop`) when there is no summoner; phase 0 of class 2 (spell 23) is the version that does not read the cell and stays without effect. Phase 3 of class 4 without an enemy also fails (cell of nothing) and stops the machine.
 - **Summon of classes 10 and 5.** Phase 2 of class 10 (`(113, 2)`) and phase 0 of class 5 (`(117, 0)`) call `summon_step` (the game's `invocIfPossible`); that of class 10 records `(1, 3, 1500)` if it summoned, that of class 5 only the time 1500.
@@ -2714,7 +2714,7 @@ AI 20 with a far enemy).
 - **Trap step (AI 2 and AI 3, phase 6).** With a trap spell (type 5) and an enemy, the cells that the game lists around the enemy (free, walkable, without a trap, and the free neighbours of those) minus the monster's neighbours and the enemy's; one is drawn and each trap is tried on it; if one was cast, records `(2, 2)`. The cells with a trap already stay out of the list (`cells_around`). The enemy buff (132) stays out.
 - Tests: `ai/ia110_121_tests.rs`, `ai/glyphs_tests.rs` and `ai/tests.rs`.
 
-## 96. Enemy buff in phase 6 (T297, 18/12/2026)
+## 96. Enemy buff in phase 6
 
 - The collector's AI (model 7) was already done in `fight/ai/ia7.rs`; what was missing from S9 was only the enemy buff.
 - **Phase 6 (AI 2 and AI 3), before the trap.** With a type 2 spell and a living enemy: for each enemy (in the order of the fighters) and each type 2 spell, the spell with effect 132 skips the enemy that has more than 2 buffs put by the monster's team or at most 1 put by another. Otherwise walks up to the range (`move_to_cast`; state phase 2, count 3), or, if it already reaches, casts (phase 0, count 5) and the phase ends. With nothing, the trap follows and then the walk (§95). `Fight::ia2_enemy_buff`.

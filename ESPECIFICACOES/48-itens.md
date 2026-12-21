@@ -255,7 +255,7 @@ server clock mixed with the next object number.
 3. Exact order of the game's map for many effects with high ids: we follow the bucket rule of §9.
 4. Negative drawn values become nothing (as the game does); there is no error notice for a malformed die here.
 
-## 12. Dated certificate and incarnation weapon (T270)
+## 12. Dated certificate and incarnation weapon
 
 - **Class double certificate (models 10289 to 10300 and 6653, type 24).** The new object has no characteristic at all, only the creation date text:
   `325#<ano>#<mês*100+dia>#<hora*100+minuto>`, all in hexadecimal, with the month counted from 0, on the server clock in

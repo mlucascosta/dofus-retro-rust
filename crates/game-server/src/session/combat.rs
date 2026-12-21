@@ -329,7 +329,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
             // an `auto` quest whose first step this kill would mark starts first, then the kill counts (spec 46 §28)
             let started = super::quests::begin_listed(world, me, &world.quest_books.kill_starts(&killed));
             own.extend(super::quests::start_notices(&started));
-            // defeating that many of a model marks the objective for every winner, mates or not (spec 41 §26, spec 50 T208)
+            // defeating that many of a model marks the objective for every winner, mates or not (spec 41 §26, spec 50)
             let mut gains = world.quest_books.defeat(me, &killed);
             world.quest_books.withhold_wide_start(me, &started, &mut gains);
             // the reference moves a step on as soon as its last objective is done, a win included
@@ -397,7 +397,7 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
     let collector_entry = super::collector::collector_after_fight(world, &fight);
     // the winners of a fight against monsters in a dungeon room go to the next room (spec 50 §3)
     if fight.outcome() == Some(0) && fight.group.is_some() {
-        // the room may choose by the monsters of the group (spec 50 T223)
+        // the room may choose by the monsters of the group (spec 50)
         let mut defeated: Vec<(u32, u32)> = Vec::new();
         for monster in fight.fighters.iter().filter(|f| f.team == 1).filter_map(|f| f.template) {
             match defeated.iter_mut().find(|(m, _)| *m == monster) {

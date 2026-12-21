@@ -41,7 +41,7 @@ engine from the game's behavior, one effect at a time (`PORTE.md`).
 Entries used by the 274 animation files: destination 55, origin 32, angle 27, level 23, rotation 14, computed
 angle 11. Auras: 2 `linha_do_tempo`, 2 `particulas` (timer and draw). Cinematics: 11 `linha_do_tempo`.
 
-## Executor in the scene (19/11/2026)
+## Executor in the scene
 
 The effect of a spell cast in a fight plays on the scene by the animation number the server sends (`GA;300`): see
 `16-interface-do-pacote.md` §4 (place per type, events, end). Particles: there is a new executor

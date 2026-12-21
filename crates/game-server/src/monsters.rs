@@ -492,7 +492,7 @@ impl Table {
         if let Ok(text) = read("grupos-fixos.txt") {
             table = table.with_fixed_groups(&text)?;
         }
-        // The wanted monsters of the board of NPC 606 are in no group of the reference: stand-ins place them (spec 50 T244).
+        // The wanted monsters of the board of NPC 606 are in no group of the reference: stand-ins place them (spec 50).
         Ok(table.with_wanted_stand_ins())
     }
 
@@ -550,7 +550,7 @@ impl Table {
         Ok(self)
     }
 
-    /// Places the wanted monsters of the board of NPC 606 that no group of the table holds (spec 41 §26, spec 50 T244).
+    /// Places the wanted monsters of the board of NPC 606 that no group of the table holds (spec 41 §26, spec 50).
     /// The reference has no spawn rule for them (no random or fixed group, no script), so each one stands alone on a map
     /// of [`WANTED_STAND_INS`] as a fixed group of grade 1 that comes back [`WANTED_RESPAWN_MS`] after its fight is won.
     /// A monster with no sheet of grade 1 or already in a group is left alone.

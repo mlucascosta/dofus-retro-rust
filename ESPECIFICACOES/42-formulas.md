@@ -57,7 +57,7 @@ gives the same range with another distribution. The table `feiticos.txt` does no
 `formulas::tests` (17 synthetic cases, one per rule above). The fight uses the formulas in `Fight::hit` for the character's spell
 and the monster's; the earlier fight tests stay the same, because their monsters have resistance 0.
 
-## R7-E1 — Buff packet (GIE), mount and duration marks (round 7, area e, iteration 1)
+## R7-E1 — Buff packet (GIE), mount and duration marks (area e)
 
 This section has no code: it records what the game sends and what is missing.
 
@@ -95,7 +95,7 @@ mounted depends on the mount data, which does not exist here.
 4. pending: mount, with no mount data on the server; depends on a mount table (outside this area).
 5. pending: PA and PM theft rule (`steal_points`, effects 84 and 77), to be confirmed against the game.
 
-## R7-G1 — GIE buff packet and duration sent (round 7, area g, iteration 1)
+## R7-G1 — GIE buff packet and duration sent (area g)
 
 Checked: no difference that would change the port.
 
@@ -138,7 +138,7 @@ on) sends the GIE after the buff's own `GA`, as the game does.
    on, and branches 84 and 77 with GA off): handled case by case later.
 7. The characteristic theft pairs have not been confirmed against the game; GIE is not sent for them.
 
-## R7-G2 — PA (84) and PM (77) theft: duration and messages (round 7, area g, iteration 2)
+## R7-G2 — PA (84) and PM (77) theft: duration and messages (area g)
 
 Checked: same buff calls (101/127 with `turns == 0 ? 1 : turns`, without GA; 111 with 0 and 128 with `turns` for
 the caster) and same messages GA 308/309, 101/127 (raw turn) and 111/128. The constants: 101, 111, 127, 128. Only difference in form:
@@ -176,7 +176,7 @@ casts it with `GA;111`/`GA;128` without a turn value. This is replaced by what t
 3. pending: the count of lost points uses the same letter for PA and PM in the game; the calculation that already exists is kept
    (`formulas::points_lost`), without changing the criterion. Confirm the letter used for PM, if it is different.
 
-## R8-N1 — Raw effect arguments (`Effect`): the third value (round 8, area n, iteration 1)
+## R8-N1 — Raw effect arguments (`Effect`): the third value (area n)
 
 The game reads `args` as `valor;v2;v3;turnos;chance;dado` (value is `args[0]`, turns `args[3]`, chance `args[4]`, dice
 `args[5]`). The buff packet body still reads `args[1]` and `args[2]` per effect.
@@ -194,7 +194,7 @@ same, with `third = 0`. Nothing changes in behaviour: no effect reads `third` ye
    have `third = 0` and the effects that read `v3` (79, 788, 950) come out with that zero.
 2. The `:` arguments (effect 181) stay as they are: `min` and `max` keep the first value of each list.
 
-## R8-Q — Formulas of `formulas.rs` checked line by line against the game rule (round 8, area q, iterations 1 and 2)
+## R8-Q — Formulas of `formulas.rs` checked line by line against the game rule (area q)
 
 **1. Check, function by function.** "Same" means: same order of calculations and same constants.
 
@@ -269,7 +269,7 @@ Fixed, with two tests that fail in the previous version.
 of the raw reading), the heal's intelligence with loss, the multiplier 114 and the loss 186 in the damage, the negative rounding of the
 `points_lost` and the divisor 0.
 
-## R8-N2 — GIE packet body by effect family (round 8, area n, iteration 2)
+## R8-N2 — GIE packet body by effect family (area n)
 
 The body per effect is in the selection branch by id inside the buff packet function. The minimum and maximum of the data
 come from the data line's calculation; the stored turn `S` is written after the additions, and it is from it that the 788 packet
@@ -306,7 +306,7 @@ The PA and PM losses and gains (101, 127, 111, 128) stay on the default body.
 4. The `GIE` of 91 to 100 with turns uses the line's data (`min`, `máx`), not the roll: it matches the game, but there is
    no test against the client.
 
-## R8-S — Who calls the formulas in `fight/`: critical, `points_lost` and heal (round 8, area s)
+## R8-S — Who calls the formulas in `fight/`: critical, `points_lost` and heal (area s)
 
 This section only deals with the callers that are in the `fight/` area (critical roll and spell failure, call to
 `points_lost`, application of the heal and the heal's `effect_value`). The limits of `may_cast_at`, in `gie_packet`, are unchanged,
@@ -347,10 +347,10 @@ caster's base and the target's total (base plus buffs), as the game does.
 - Melee: the game does not heal when the attack is melee. `fight/` has no melee attack path: every cast,
   including monster spell 7, goes through the spell path (`false` in the game). The rule
   cannot trigger; the parameter is not created.
-- pending (outside the queue): spell 441 does not heal in the game. The heal application does not know it today; it is left for a later change
+- pending (outside the queue): spell 441 does not heal in the game. The heal application does not know it today; it is left for a later version
   that deals with the spell ids in the heal.
 
-## R8-Y — Chance of losing PA/PM: the target's total, not what was left in the turn (round 8, area y, iteration 1)
+## R8-Y — Chance of losing PA/PM: the target's total, not what was left in the turn (area y)
 
 This closes pending point 2 of a later note (the `points_lost` divergence).
 
@@ -381,7 +381,7 @@ It did not change:
 - Still pending: the character's `ptsMax`, which a later note left to the caller: the game reads the base PA through effect 111,
   and the code uses `max_ap`. It is not changed here.
 
-## R9-OURS — Cap of PA/PM lost: our cut by what the target has now is removed (round 9, iteration 1)
+## R9-OURS — Cap of PA/PM lost: our cut by what the target has now is removed
 
 The rule below, not taken from the reference, is removed. It is item 2 of the list of such rules:
 what falls here is the cut, not the chance.
@@ -415,7 +415,7 @@ whether the loss is limited to the turn's PA. So the game's rule (the reference 
   pending item, outside this section: it is not the cap.
 - The doc of `formulas::points_lost` still cites the "PA agora" wording (pending item of a later note, owner: `formulas.rs`).
 
-## R9-OURS (iteration 4) — Effect 788 with life and negative gain: the game as in the reference code
+## R9-OURS — Effect 788 with life and negative gain: the game as in the reference code
 
 Pending items 1 and 2 of the a later note-788 section of §43 are covered here.
 
@@ -448,7 +448,7 @@ The reference code applies, with no divergence noted.
 - Does the game check death after a negative gain that brings life to zero? The reference code, in this passage,
   only adds; who handles death afterwards is not confirmed. The code does not handle it at this point either.
 
-## TK1 — Tackling while walking: chance, roll and loss (iteration TK1)
+## TK1 — Tackling while walking: chance, roll and loss
 
 The chance is that of `formulas::tackle_chance`, unchanged: `300 × (agilidade do que tacla + 25) / (agilidade do que tacla +
 agilidade do alvo + 50) − 100`, with divisor 0 swapped for 1, and both agilities are the totals. The game checks the chance

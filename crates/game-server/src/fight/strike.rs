@@ -1,4 +1,4 @@
-//! The weapon strike (`GA303`, spec 50 T228): the character strikes a cell with the weapon it wears, or with its fist
+//! The weapon strike (`GA303`, spec 50): the character strikes a cell with the weapon it wears, or with its fist
 //! (spell 0) when it wears none. A strike costs the weapon's AP, reaches the weapon's range (no line of sight is needed),
 //! may fail (the critical failure: the strike does nothing and the turn ends) or be critical, and applies the damage
 //! lines of the weapon to the first fighter on the cell. The damage goes through the formulas of a spell with one more

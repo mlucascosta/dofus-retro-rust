@@ -142,7 +142,7 @@ gains now, in the current turn. Buffs with duration (which would continue in the
 3. A spell that mixes steal with healing is refused: the game was not read for that case.
 4. The target of the heal is an ally on the cell; the game may use the spell's area (not read in this section).
 
-## Group 4 — effects with duration and armors (25/11, review by the session's author)
+## Group 4 — effects with duration and armors (review by the session's author)
 
 Rules read: the buff function, the renewal of shield and buff at the end of the turn, the reading of stat effects,
 and effects 122 to 126, 265 and 266 to 271.
@@ -179,7 +179,7 @@ duration (111, 120, 78) and losses with duration (168, 169) remain unread (see a
 stays immediate; removal of buffs (`debuff`); the melee
 strike of the monster does not go through armor.
 
-## Group 4b — PA and PM with duration (iteration 2 of 25/11)
+## Group 4b — PA and PM with duration
 
 Rules read: loss of PA (101), loss of PM (127) and gain of PM (128).
 
@@ -203,7 +203,7 @@ Left out: the PA gains 111 and 120 and the PM gain 78 (no spell read), the losse
 Question: a PA loss with 0 turns on a monster becomes a buff of -1 (lasts the fight). That is what the game does; it is not
 prove that the real table carries 0 turns for 101.
 
-## Group 4c — vitality (125 and 153), iteration 3 of 25/11
+## Group 4c — vitality (125 and 153)
 
 Rules read: max life is the max base plus buffs 125, minus erosion; read life is the raw life plus buffs
 125; and the loss of max life through erosion.
@@ -221,7 +221,7 @@ Rules read: max life is the max base plus buffs 125, minus erosion; read life is
 Questions: (1) when the buff ends and the raw life falls below zero, the game does not check death at that moment; the code
 also do not (to be checked); (2) healing has no cap by max with buff: the game uses the max life with buff, which covers it.
 
-## Group 4e — undo spell (132), iteration 6 of 25/11
+## Group 4e — undo spell (132)
 
 Rule read in effect 132 and in the undo function.
 
@@ -245,7 +245,7 @@ Rule read in effect 132 and in the undo function.
 Questions: (1) the hidden state does not exist on the server; (2) the game uses the current PM/PA without the floor of
 zero (it is cut at zero).
 
-## Group 4d — effect chance (iteration 5 of 25/11)
+## Group 4d — effect chance
 
 Rule read in the application of the spell's effects.
 
@@ -267,7 +267,7 @@ is a class with several subclasses (monster, summon, clone). Not read in this
 beyond the buff function above.
 
 
-## Group 4f — poison and heal over time (iteration of 25/11, afternoon)
+## Group 4f — poison and heal over time
 
 - **Rule**: a damage (96 to 100), life steal (91 to 95) or heal (108) with turns greater than zero does not act on the
   cast. It stays as a buff on the target, with the cast's roll value and the effect stored to be rolled again.
@@ -286,7 +286,7 @@ beyond the buff function above.
 - **Tests**: `a_poison_does_nothing_at_the_cast_and_takes_life_at_each_turn_of_the_holder`,
   `a_poison_that_kills_the_holder_ends_its_turn_before_it_plays`, `a_heal_over_time_heals_at_each_turn_of_the_character_and_not_at_the_cast`.
 
-## Group 4g — summons (parts a and b), iteration of 25/11, afternoon
+## Group 4g — summons (parts a and b)
 
 - **What it is**: a fighter created in the middle of the fight by a fighter (summon fighter: keeps the summoner, has the sheet
   of a monster and, if the summoner is a character, raises stats 118, 119,
@@ -311,7 +311,7 @@ beyond the buff function above.
 - **Tests**: `a_summon_takes_the_turn_after_its_summoner_on_a_free_cell_and_a_taken_cell_is_refused`,
   `a_summon_plays_like_a_monster_against_the_other_team`, `a_summon_dies_with_its_summoner`.
 
-## Group 4h — summon messages (iteration of 25/11, night)
+## Group 4h — summon messages
 
 - **What it is**: when `Fight::summon` puts the summon in the fight, the client needs to know about it: the two messages that
   the server sends for the fight, in order.
@@ -331,7 +331,7 @@ beyond the buff function above.
 - **Questions**: whether the game's summon actor line carries the team at the end (here it does); whether the client accepts `GA;181`
   without the `GM|` message before it.
 
-## Group 4i — effect 181 (monster summon), iteration of 25/11, night
+## Group 4i — effect 181 (monster summon)
 
 - **What it is**: effect 181 of the spell summons a fighter for the caster (read earlier).
 - **Rules (read)**: it acts only if the target cell has no fighter and if the caster's living summons are fewer than the
@@ -355,7 +355,7 @@ beyond the buff function above.
 - **Questions**: whether the game places the target on the cell and not on the caster (here it is the caster; the cell goes separately); whether the
   character limit is 1 even without 182 (not in the reference); the seed of the grade roll is not the game's.
 
-## Pending items of this round (25/11, iterations 4 to 9 of the queue)
+## Pending items of this round
 
 - **Poison**: implemented. Rules: poison is effect 96 to 100
   with turns greater than zero (the cast puts the buff with value 0); the poison spells are 66, 164, 71, 196, 219, 181 and 200.
@@ -372,7 +372,7 @@ beyond the buff function above.
   of the summons was done as the rule, without reading the game's fighter death: to be checked.
 - **Monster AI, not done**: pending: depends on reading the monsters' whole AI; not started.
 
-## For the next round (25/11, night)
+## For the next round
 
 - **Done**: summon messages (a later step, `Fight::summon_messages`) and effect 181 (a later step,
   `Fight::summon_effect`, through `Fight::cast`, with `Fight::with_summon_sheets` and reading of `:` lists).
@@ -398,7 +398,7 @@ beyond the buff function above.
   - `a_heal_gives_an_ally_or_the_character_life_up_to_its_maximum`;
   - `a_spell_that_mixes_a_heal_with_a_hit_is_refused`.
 
-## Iteration 1 of 25/11, afternoon — stats and numbers of the monster sheet
+## — stats and numbers of the monster sheet
 
 The monster sheet (`monstros-fichas.txt`) may carry two more fields after
 the spells: `c1,...,c5` and `i1,...,i4`. The 9-field sheet remains valid (without stats). The line with 11 fields
@@ -415,7 +415,7 @@ Link to the grade's stats (`FightStats::of_monster_grade`):
 The monster summon limit (182) now comes from the fourth number `i4`. Tests in `monsters.rs`: the sheet with the two
 fields, the sheet without them, and the bad lines.
 
-## Iteration 2 of 25/11, afternoon — targets by area (`feiticos-alvos.txt`)
+## — targets by area (`feiticos-alvos.txt`)
 
 Each spell level may have a line in `feiticos-alvos.txt`: `feitico:nivel:area:alvos`.
 
@@ -432,7 +432,7 @@ Not yet wired to the cast: `SpellLevel::zone(num)` and `SpellLevel::target(num)`
 `Fight::cast` comes later. Tests in `spells.rs`: reading with area and targets, level without area, bad lines, and the loader
 with and without the file.
 
-## Iteration 3 of 25/11, afternoon — the cast chooses targets by area and by target number
+## — the cast chooses targets by area and by target number
 
 Game rule. For the effect with number `num` (in the level's order):
 
@@ -463,7 +463,7 @@ Tests in `fight/`:
 - the tests with invented rules were adapted (they say so in the name): an empty cell in range is already a valid target;
   a heal on a monster with target 4 does not heal it; the mix of teleport with damage is not refused.
 
-## Launch rules — iteration 1 of 25/11, night (reader of the new fields)
+## Launch rules (reader of the new fields)
 
 Launch rules come from the game, and the table generator, which now writes the line of `feiticos-alvos.txt` with ten fields:
 `spell:level:area:targets:line:empty:per_turn:per_target:cooldown:modifiable_range`.
@@ -490,7 +490,7 @@ Out of this section: the cast check and the record of casts.
 Tests (in `spells.rs`): a 10-field level reads the six values; a 4-field one keeps them at zero; a binary field
 with another value, a 10-field line with a wrong number and a negative number are refused with the line.
 
-## Launch rules — iteration 2 of 25/11, night (record of casts)
+## Launch rules (record of casts)
 
 Each successful cast by a fighter (character or monster) becomes a record with: the spell, the target (the living fighter on the target cell, or none)
 and the level's wait (`cooldown`).
@@ -510,7 +510,7 @@ in `end_turn_buffs`, queries `Fight::launches`, `Fight::on_cooldown`.
 Tests: a cast records the target and the wait; wait 2 blocks the next turn and leaves at its end; wait 0 leaves at the end
 of the caster's turn and does not block; the empty target records none; the count does not touch the records of another fighter.
 
-## Launch rules — iteration 3 of 25/11, night (character check)
+## Launch rules (character check)
 
 The game's order of checks. Items 2 (traps) and 3 (states) are left out, since they
 do not exist here. The order, and what each refusal sends to the client:
@@ -545,7 +545,7 @@ does not have are removed (the "damage spell only on an enemy" rule had already 
 Tests: one refusal per case (turn, PA, cell, line, 67, sight, range, wait, per turn, per target) and the message of
 each of the four with `Im` (1170, 1171, 1172, 1173, 1174); a cast that passes writes the record.
 
-## Launch rules — iteration 4 of 25/11, night (monster check)
+## Launch rules (monster check)
 
 Short check of the game for monsters: PA, wait, per-turn limit and per-target limit (on the fighter of the target cell).
 When choosing where to cast from, the range and sight of the character check also count (with `modifiable_range` and the caster's
@@ -569,7 +569,7 @@ Changes:
 Tests: a choice that fails by wait is not cast and the AI chooses another spell; the per-turn limit of a monster;
 the spell range with `modifiable_range` in the AI; a monster cast writes the record.
 
-## Launch rules — summary (25/11, night, iterations 1 to 5)
+## Launch rules — summary
 
 What the `Fight` does today, for each spell, following the game's rule (character check order and monster checks):
 
@@ -594,7 +594,7 @@ Pending items of this section (not checked against the game, so not invented):
 5. the ten-field format was proven only by the reading tests; a real `feiticos-alvos.txt` file, written by the
    table generator, has not yet been read.
 
-## Criticals and failure — iteration 1 of 25/11, afternoon (reader of `feiticos-criticos.txt`)
+## Criticals and failure (reader of `feiticos-criticos.txt`)
 
 New table that the table generator writes, next to `feiticos.txt` (optional). One line per spell and
 level, with nine fields separated by `:`: `spell:level:critical_rate:failure_rate:failure_ends_turn:sprite:sprite_infos:critical_targets:critical_effects`.
@@ -611,7 +611,7 @@ level, with nine fields separated by `:`: `spell:level:critical_rate:failure_rat
 
 Not yet wired to the launch: the failure, the critical and the refusal message.
 
-## Spell failure — iteration 2 of 25/11, afternoon (`GA;302`)
+## Spell failure (`GA;302`)
 
 Game rule, after the check and after taking the PA:
 
@@ -624,7 +624,7 @@ The implementation: the roll uses the cast's seed with another salt (the path of
 refusal with `Im` does not change here. Monsters are left for later: their AI calls other cast paths
 (`cast_heal`, `cast_without_moving`, summon), and each one gets the failure as its own change.
 
-## Critical hit — iteration 3 of 25/11, afternoon (`GA;300`, `GA;301`, critical effects)
+## Critical hit (`GA;300`, `GA;301`, critical effects)
 
 Game rule, after the failure and before the effects:
 
@@ -641,7 +641,7 @@ Game rule, after the failure and before the effects:
 The implementation: the critical roll has a different seed from the failure one. The 115 bonus and the agility come from
 `total_stats` (with buffs). The calculation is `formulas::critical_rate`. Monsters still have no critical.
 
-## Refusal with message — iteration 4 of 25/11, afternoon (`Im` and `GA;102 … -0`)
+## Refusal with message (`Im` and `GA;102 … -0`)
 
 Game rule: when the check refuses the cast and there is an `Im` message (PA, cell, line, sight, range), the game sends the message and then `GA;102;<lançador>;<lançador>,-0` (with nothing else). This replaces the `GA;0`
 (`ActionRefused`) that is sent after the message. The refusals with no message (turn, wait, limit, spell not
@@ -650,7 +650,7 @@ known) stay as before, with `GA;0`: the game does not give the `GA;102` line for
 The implementation: `refusal(caster, info)` sends `Im` and the `GA;102 … -0` line (without an action number, as in the refusal).
 The tests that expected `ActionRefused` after an `Im` now expect the new line .
 
-## Criticals, failure and refusal — summary (25/11, afternoon, iterations 1 to 4)
+## Criticals, failure and refusal — summary
 
 What the character's `Fight::cast` does now, after the check and after taking the PA (game rule):
 
@@ -671,7 +671,7 @@ Pending items (not checked against the game, so not invented):
 3. the real format of `feiticos-criticos.txt` (the table generator) has not yet been read from a real file;
 4. the seed of the rolls (salt of the failure and of the critical) is the detail, not the game's roll order.
 
-## Monster failure and critical, in the damage spell — iteration 5 of 25/11, afternoon
+## Monster failure and critical, in the damage spell
 
 Pending item 1 of the summary, in part: the damage spell that the AI (`monster_turn`) chooses goes through the same game rule.
 
@@ -685,20 +685,20 @@ Pending item 1 of the summary, in part: the damage spell that the AI (`monster_t
   messages and does not take life (`SpellLevel::critical_level.damage`).
 - The other monster paths (heal, buff, summon, `cast_heal`) still have no roll: pending.
 
-## Monster failure and critical in the heal — iteration 6 of 25/11, afternoon
+## Monster failure and critical in the heal
 
 Pending item 1 of the summary, in part: the monster's heal path (`cast_heal`, used by `monster_heal` and by the heal of
 AI 1 and 2) goes through the same monster cast rule: the failure sends `GA;302` and does not heal, without recording
 the cast; the critical sends `GA;300` and `GA;301` and applies the critical effects. Still without a roll: buff (`monster_buff`) and
 summon (`summon_step`).
 
-## Monster failure and critical in the buff — iteration 7 of 25/11, afternoon
+## Monster failure and critical in the buff
 
 `monster_buff` (the buff of an ally or of itself, AI 1 and 2) goes through the same rule: the failure sends `GA;302`, does not apply the buff
 and does not record the cast; the critical sends `GA;300` and `GA;301` and applies the critical effects. Only the
 summon (`summon_step`, effect 181 by AI 2 and 3) is left without a roll, a pending item of the summary.
 
-## Monster failure and critical in the summon — iteration 8 of 25/11, afternoon
+## Monster failure and critical in the summon
 
 `summon_step` (summon of effect 181 by AI 2 and 3) goes through the same rule. The failure comes before the creature is
 summoned: it sends `GA;302`, spends the PA, does not summon and does not record the cast. On a critical, the summon uses effect 181 from the
@@ -706,13 +706,13 @@ critical effects when the level has it; without it, the critical sends the messa
 (pending: the game was not checked in this case). With this, the monster cast paths (damage, heal, buff and summon) go through the failure and the
 critical; what is missing is the check against the game of the cases cited above.
 
-## Launcher's critical bonus — iteration 9 of 25/11, afternoon (test of effect 115)
+## Launcher's critical bonus (test of effect 115)
 
 Pending item 2 of the summary, closed with a test: the caster's effect 115 (with buffs) takes from the spell's critical rate before the
 calculation with agility. With rate 10 and agility 0, the character's rate is 12 without bonus (about 1 in 12), and with bonus 8
 the rate becomes 2 (half of the casts). The test checks that the bonus increases the criticals over 200 casts in a row.
 
-## Traps and glyphs — reading of round 5, iteration 2 (no code)
+## Traps and glyphs — reading of (no code)
 
 Trap and glyph rules read from the game. The server
 does not yet have a trap or glyph in the fight (spell type 5 exists only as a number in `spells.rs`).
@@ -739,7 +739,7 @@ The glyph trigger is different when the spell is 1072 or 1073 (not read).
 **Pending:** the point of the fighter's movement that triggers the trap (after the step), the rule of who may place it
 (type 5 and free cell), and the rest of the glyph.
 
-## R7-B1 — undo spell (132): what the game removes and what is already ported (iteration of 25/11, 15h40)
+## R7-B1 — undo spell (132): what the game removes and what is already ported (15h40)
 
 Rules read in the buff function and in the undo effect (section 4e). Not re-read in this section: the complete undo function.
 
@@ -753,7 +753,7 @@ Rules read in the buff function and in the undo effect (section 4e). Not re-read
   `false` were not checked (those from 177 to 179 pass `true`). It stays pending, without changing the code.
 - Pending, not touched: the step that puts back the buffs that stayed (by timer) and the hidden state.
 
-## R7-B2 — summon 180 (character caster's clone): what is missing (iteration of 25/11, 15h45)
+## R7-B2 — summon 180 (character caster's clone): what is missing (15h45)
 
 Game rule for effect 180 (read in the effect). It acts only if the cell
 is free and the caster is a character. It creates a clone with a negative internal id (`-id - 10000`), sets the life to max,
@@ -765,7 +765,7 @@ without the `GM|` prefix, then `GA;999` with the `GTL`, and calls the trap check
 - Pending: the clone does not count toward the caster's summon limit (the game does not count 180 in the summon limit);
   check the clone's death and exit along with the caster before porting.
 
-## R7-B3 — critical summon (181): the path is already the same (iteration of 25/11, 15h50)
+## R7-B3 — critical summon (181): the path is already the same (15h50)
 
 Rule read in effect 181. The game has no critical branch inside the effect: the critical changes only the level's effect list
 (`feiticos-criticos.txt`), and the same summon is made.
@@ -781,7 +781,7 @@ Rule read in effect 181. The game has no critical branch inside the effect: the 
 - Summon 180 for a character: missing the actor line and the character's clone.
 - Death and exit of the clone: not read.
 
-## R7-F1 — dispellable mark in the buff function (iteration of 25/11, 15h55)
+## R7-F1 — dispellable mark in the buff function (15h55)
 
 Read: the buff function and a sample of the effects' callers (the rest was not read).
 
@@ -803,7 +803,7 @@ Read: the buff function and a sample of the effects' callers (the rest was not r
 - Pending, another buff-function difference (turn count): the game adds the caster's turn only when the caster
   is not held; not in the reference always adds. Not ported.
 
-## R7-F2 — summon 180 for a character (clone): no actor line in fight (iteration of 25/11, 16h00)
+## R7-F2 — summon 180 for a character (clone): no actor line in fight (16h00)
 
 Checked on the side, without porting:
 - `crates/retro-protocol/src/fight.rs` has only the fight entry packets (`FightJoin`, `FightPlaces`) and the end one
@@ -821,7 +821,7 @@ Pending (not read in this section):
 - Count against the summon limit: the game does not count 180 in the limit; the `summon_limit` is
   the same for any summon, so the clone should not enter it when ported. To check with the test.
 
-## R7-J1 — character actor line in fight (iteration of 25/11, 16h40)
+## R7-J1 — character actor line in fight (16h40)
 
 Game rule for the character actor line (read only):
 - The fighter actor line builds `[GM|]<c><célula>;1;0;<id>;<nome>;<partes>;<equipe>[;<cor da montaria>]`. `c` is `+` (entry) or `~` (update);
@@ -860,7 +860,7 @@ Pending items of this section:
   The entry sending is not changed here.
 - Rule "nível + id" in the fifth part: copied as it is from the game (the sum is literal, it is not the error).
 
-## R7-J1 (check, 25/11, 16h45)
+## R7-J1 (check, 16h45)
 
 The check was made against the game's rule. The character actor line matches the one already ported:
 same order of the 19 parts, same constants (PA 111, PM 128, neutral 214, earth 210, fire 213, water 211, air 212,
@@ -871,7 +871,7 @@ What was missing from the previous check:
   constructors and the entry of a character into an existing fight. The server does not
   send this list; it stays pending (depends on the character's data in `Hero`).
 
-## R7-J2 — effect 180 (character caster's clone) (iteration of 25/11, 16h50)
+## R7-J2 — effect 180 (character caster's clone) (16h50)
 
 Game rule for effect 180 (read only):
 - Effect 180. Order: (1) leaves if the cell has a fighter;
@@ -908,7 +908,7 @@ Pending items of this section:
   rule. Pending port.
 - Clone's mount: not ported (`Hero` has no mount).
 
-## R8-O1 — `Hero` with the character's actor line data (iteration of 25/11, 16h50 Brasília)
+## R8-O1 — `Hero` with the character's actor line data (16h50 Brasília)
 
 Game rule, read only: the character's 19 parts. What the line asks of each character and where it comes from on the side:
 
@@ -940,7 +940,7 @@ Pending items of this section:
 - character's stat base (only the items' bonus reaches the line);
 - mount (mount color not read).
 
-## R8-O2 — fighter list (`GM`) on entry and at the start of a fight (iteration of 25/11, 16h58)
+## R8-O2 — fighter list (`GM`) on entry and at the start of a fight (16h58)
 
 Game rule, read only:
 - The fighter list is assembled once and sent to each fighter of the fight that is a character, online and not left.
@@ -969,7 +969,7 @@ Pending items of this section:
   filters by life. The update (`GM|~`) of a fighter already in the fight is not ported here.
 - A monster summon never enters the start list: the summon already sends its own line (`GA;181`).
 
-## R8-O3 — `GA;180` with the clone's actor line (iteration of 25/11, 17h10)
+## R8-O3 — `GA;180` with the clone's actor line (17h10)
 
 Game rule for effect 180 (steps 10 and 11, already read earlier): the clone sends `GA;180` with the caster's id and the body
 the `+` line of the clone without `GM|`; then sends `GA;999` with the `GTL`. The clone's line is the caster's (the clone uses the parts
@@ -988,7 +988,7 @@ Pending items of this section:
 - Clone's mount: not ported (`Hero` has no mount; the line goes out without it).
 - Order of `GA;180` relative to the turn's `GA;999`, and the trap check call (not read here).
 
-## R8-V1 — Effects 79, 606 to 611, 788 and 950: buff pendings (area v, iteration 1)
+## R8-V1 — Effects 79, 606 to 611, 788 and 950: buff pendings (area v)
 
 Checked this section: the application branch of each effect (79, 788 and 950) and the trigger block on buff.
 Nothing was ported: no new branch entered `apply_effect`.
@@ -1013,7 +1013,7 @@ go out in the game when the buff is ported.
 2. States (for 950): system missing.
 3. No code was changed in this section; therefore there are no new tests.
 
-## R8-W1 — effect 180 wired to the launch (iteration of 25/11, 17h25 Brasília)
+## R8-W1 — effect 180 wired to the launch (17h25 Brasília)
 
 Game rule for effect 180 (steps 3 to 11, already described earlier). The order is: creates the clone; puts it on the cell;
 puts it in the turn order right after the caster; sends `GA;180` with the clone's line; sends `GA;999` with the `GTL`.
@@ -1035,13 +1035,13 @@ Pending items of this section:
 - Clone blocking AI.
 - Trap check call after the clone (not ported).
 
-## R8-W2 — order of the start and entry messages in a fight (iteration of 25/11, 17h30 Brasília)
+## R8-W2 — order of the start and entry messages in a fight (17h30 Brasília)
 
 Pending in this section: the step was not started for lack of time at the schedule limit. The order of `GJK`, `GP`, `GM`
 and `GIC` in the game's constructor has not yet been checked; the `start_fight` and `join_fight` (in
-`session/`) keep the current order until a later change.
+`session/`) keep the current order until a later version.
 
-## R8-X1 — Effects 606 to 611: buff placement and trigger on receiving damage (area x, iteration 1)
+## R8-X1 — Effects 606 to 611: buff placement and trigger on receiving damage (area x)
 
 The game applies the trigger rule at each damage point, right after calculating the final damage and before taking the life,
 with no test on the damage value. The branches of 606 to 611 stay out of the common application (commented branches).
@@ -1082,7 +1082,7 @@ and the armor. The buff keeps the effect's line in an optional field (`on_hit`),
 with 782 on the target and with 781 on the caster). No old test was changed; only the `Buff` literals gained the
 field `on_hit`.
 
-## R9-79 — Effect 79: heal by chance or multiplied damage (area e, iteration of 26/11)
+## R9-79 — Effect 79: heal by chance or multiplied damage (area e)
 
 **Game rule.** Effect 79 has three numbers on the line: the damage factor (1st), the heal factor (2nd) and the chance,
 in percentage, that the damage received becomes a heal (3rd).
@@ -1120,7 +1120,7 @@ and that of 788. Only the damage branches 91 to 100 call the trigger (as in 606)
 with cap at the missing life), damage factor with the cap at the current life, and the distribution of the roll over many
 seeds (near the chance). Application: turns 0 does not put a buff; turns 3 puts a buff of value -1.
 
-## R9-788 — Effect 788: punishment that gives a stat by the damage received (area e, iteration of 26/11)
+## R9-788 — Effect 788: punishment that gives a stat by the damage received (area e)
 
 **Game rule.** The line has the stat (1st number, for example 125 for life), the cap per stat
 and per fight (2nd number) and the third number (used only by the message packet).
@@ -1160,7 +1160,7 @@ with the caster the game uses.
 gain is cut), the accumulation stored in the fighter, the life with the cap at the max, and spells 213 and 66 that do not
 trigger. Tests of 79 and 788 that do not change the behavior of 606 remain green.
 
-## R11 — Invisibility (effect 150): buff, hidden and when the fighter appears (round inv, iteration 1)
+## R11 — Invisibility (effect 150): buff, hidden and when the fighter appears
 
 This section ports effect 150 and what the game does with a hidden fighter. The charges (effects 50 and 51) are left for later,
 and the invisibility refusal by charge comes together with them.
@@ -1223,7 +1223,7 @@ The targets of spells 525, 546, 547 and 548 are the caster itself (like 180 and 
 
 **Tests in this section (fight, in `crates/game-server/src/fight/`):** see section 20 of spec 47 and the tests listed there.
 
-## R12 — Effects 50 (carry) and 51 (throw): target and packets (CA1 iteration)
+## R12 — Effects 50 (carry) and 51 (throw): target and packets
 
 Effect 50 puts a fighter on the caster (the caster carries the target). Effect 51 drops the carried one on a free cell.
 Both are cell effects: the game does not use the spell zone's target list, only the cast's cell. The state, bond and
@@ -1271,7 +1271,7 @@ of 51); the rule comes from spec 47 §24.
 **Pending items:** the walk, death and teleport points of the bond are in spec 47 §25; the note on the
 "heavy" state is in spec 47 §26.
 
-## R12 (CA3 iteration) — push, pull, swap and AI searches with the carried one
+## R12 — push, pull, swap and AI searches with the carried one
 
 This section covers what was left pending. The rules are in spec 47 §27.
 
@@ -1293,7 +1293,7 @@ fighter (carrying or carried). The check by the bond applies even after a 951 th
 2. Caster that already carries, caster as the first of its own cell and carried
    one dead: remain pending, because the code's rule is not clear enough to port.
 
-## R13 — Hidden as a target, effect 202 and spell 686 (resolves pending items 1 and 2 of R11; efx-1 iteration of 27/11)
+## R13 — Hidden as a target, effect 202 and spell 686 (resolves pending items 1 and 2 of R11; efx-1)
 
 **Hidden as a target.** The game does not remove the hidden one from an effect's target list: the zone and the target number choose the
 fighters as always, and a hidden one hit stays hidden (damage does not reveal, see a later note). What the game does differently with the
@@ -1324,7 +1324,7 @@ carries buff 150. `sight_clear_from` no longer counts hidden fighters as a block
 3. Community search: the search did not bring a description of how the game treats the hidden one as a target, nor of effect 202 (the
    pages found are class guides). Only the reference code is followed.
 
-## R14 — Traps and glyphs: placement, trigger, duration and removal (efx-2 iteration of 27/11)
+## R14 — Traps and glyphs: placement, trigger, duration and removal (efx-2)
 
 This section ports what the section "Traps and glyphs" only described, with the code read again. The spell data
 of the trap or glyph spell (the spell inside the line) is stored on placement, as the game does.
@@ -1389,7 +1389,7 @@ trap packets of a monster do not go out.
 9. Community search: the search brought only general trap descriptions (zone of size, triggers on stepping); the rule
    of trigger by distance up to the size and the path stop come from the reference code.
 
-## R15 — Other damage branches that trigger the received-damage buffs (resolves pending item 1 of R9-79; efx-3 iteration of 27/11)
+## R15 — Other damage branches that trigger the received-damage buffs (resolves pending item 1 of R9-79; efx-3)
 
 The game calls the trigger of the received-damage buffs (79, 788 and 606 to 611, in this order) in every branch that takes life from a
 target by damage, not only in effects 91 to 100. The other branches are effects 82, 85 to 90, 109, 671 and 672. This section ports those that
@@ -1427,7 +1427,7 @@ did not yet exist on the server, already with the trigger, for turns 0 (direct e
 **How it stands on the server.** `fight/life.rs` has `percent_life_damage` (85 to 89 and 671), `donate_life` (90) and `self_damage` (109); 82
 enters the branch of life steals. All call `on_hit_buffs`.
 
-## R16 — Traps seen by both teams, the monster's path and push near a trap (resolves pending items 2 and 3 of R14; efx2-1 iteration of 27/11)
+## R16 — Traps seen by both teams, the monster's path and push near a trap (resolves pending items 2 and 3 of R14; efx2-1)
 
 **Who receives the packets.** The game sends the trap packets only to players. The trap appears (`GDZ+`/`GDC...z3005`) to the
 caster's team when it is placed; to the team of whoever reveals it by effect 202 (the stored team) when it is revealed; and disappears (`GDZ-`/`GDC`)
@@ -1474,7 +1474,7 @@ reference there is the stop above, so the new one applies.
 5. Community search: the search did not bring the path stop rule nor the push-near-trap one (they only say that
    the trap triggers when one enters the zone). Only the code is followed.
 
-## R17 — Glyphs 1072 and 1073 (effects 1000 and 1001) and effect 672 (resolves pending item 4 of R14 and 2 of R15; efx2-2 iteration of 27/11)
+## R17 — Glyphs 1072 and 1073 (effects 1000 and 1001) and effect 672 (resolves pending item 4 of R14 and 2 of R15; efx2-2)
 
 **Placement (effects 1000 and 1001).** These are the effects of spells 1072 (even glyph, effect 1000) and 1073 (odd glyph, effect 1001). The line carries,
 like that of traps, the spell inside and its level (the die of the spell inside only serves the common glyph; for these two it is not
@@ -1527,7 +1527,7 @@ traps: no glyph.
    code. Note on the count: the cosine of 2π(p - 0,5) is 1 at half life and -1 at the extremes, so the rate is 1 at half of the caster's life
    and 0 at full life or near 0.
 
-## R18 — Damage branches with turns above 0, sacrifice (765) and spell return (106) (resolves pending items 1, 3 and 4 of R15; efx2-3 iteration of 27/11)
+## R18 — Damage branches with turns above 0, sacrifice (765) and spell return (106) (resolves pending items 1, 3 and 4 of R15; efx2-3)
 
 **Turns above 0.** In effects 82, 85 to 88, 89, 90, 109 and 671, a line with turns above 0 does not do the damage now: it puts a buff of the same
 effect (value 0, the line's turns; only 89 stores the first value of the line), with `GIE` and no `GA`. The buff of 82, 85 to 88 and 90 stays
@@ -1614,7 +1614,7 @@ Additional rules:
 - 1071: the element's reaction only with buff 214 (not worth 100 or 95): four buffs of 50 for 4 turns (5 stored, spell 1039, not removed) and a `GA;1039`. The 101 without turns becomes buff 111 of the first field for 1 turn. With turns, buff 111 of the roll and the PA is not given at once.
 - Sheet 1045 is entered below.
 
-## T290 iteration (18/12/2026): what was left of S6 and S7
+## what was left of S6 and S7
 
 Each rule has a unit test in `fight/effects/tests.rs`, `fight/strike/tests.rs` and `fight/ai/*_tests.rs` (no socket).
 
