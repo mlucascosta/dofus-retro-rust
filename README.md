@@ -25,6 +25,53 @@ the author's direction. The author reviews, tests and answers for every change t
 A work in progress. [PORTE.md](PORTE.md) lists every feature with its state and what is left; the
 specifications in [ESPECIFICACOES/](ESPECIFICACOES/) describe each format, message and game rule in plain words. The code follows the specifications, not the other way round.
 
+### Progress
+
+```
+Total    ██████████████████░░  91%
+Server   ███████████████████░  96%
+Client   █████████████████░░░  87%
+```
+
+What each bar counts (strict counting, from the tables of [PORTE.md](PORTE.md); a feature counts as done only when a test proves it against the reference, half when it works but something is still missing):
+
+- **Server (96%)**: 26 areas of the game server, from login and the world to fights, spells, monsters, quests,
+  jobs, trade, guilds, houses, mounts, alignment, dungeons, admin commands, saving and the data importer. What is
+  left is mostly data the reference itself does not have (empty tables, quests without a known start) and checks
+  against a running original server.
+- **Client (87%)**: 36 areas of the client: map and character drawing, animations, sound, every interface
+  window, fights, the shortcut bar, the inventory, keyboard shortcuts and the two shells. What is left needs a
+  person: looking at the screens and listening to the sounds side by side with the original, and playing whole
+  sessions with the window.
+- **Total (91%)**: the mean of the two.
+
+Other measures, from tests that use a real data pack:
+
+- every map of the pack loads and every exit lands on a map and a cell that exist;
+- 40 dungeons have their entrance, and 26 of them are played room by room by the tests;
+- 362 quests can start; 107 of them are played to the end by the server tests;
+- every spell of the 12 classes is cast in a fight and has an effect;
+- 313 controls of the interface are clicked by one test, which lists the ones that do nothing.
+
+Not done yet: a person playing the whole game from the first level, which is the next step.
+
+### How the lab works
+
+The port goes in small rounds, one feature at a time:
+
+1. **Read the reference.** Each round starts from the behaviour of the original client and server, written down
+   first as a specification in plain words.
+2. **Write the code and its test.** An AI coding agent writes the Rust code and a test that proves the behaviour,
+   each round in its own git worktree and branch.
+3. **Check before it enters.** A script builds the round, runs the tests and the lints of the crates it touched,
+   and a name guard refuses any proper name of the game in code, comments or tests. The author (with a reviewing
+   agent) reads the test changes of every round: a test may not be loosened, deleted or renamed to pass.
+4. **Test against real data.** Tests that need game data read the author's own data pack from outside the
+   repository and skip when it is absent, so the repository stays free of game files.
+5. **Play it.** Unattended runs drive the real client with scripts (walking every region, dungeons, quests) and
+   record frames; the author plays and reports what looks or sounds wrong, and those reports become rounds.
+6. **Count honestly.** After each round, [PORTE.md](PORTE.md) is updated by the strict counting above.
+
 ## Crates
 
 | Crate | What it is |
