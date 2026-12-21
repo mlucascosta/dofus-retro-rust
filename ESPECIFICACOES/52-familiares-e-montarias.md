@@ -126,8 +126,8 @@ with a value greater than the points, it keeps the value. The characteristic now
 
 ### 1.10 Pending items (round 1)
 
-- P-F1: (resolved on 27/11) the potion follows the game: only the item is marked, the state does not change (1.7).
-- P-F2: (resolved in section 7.9, T289) the exchange with the NPC that revives the familiar.
+- P-F1: (resolved) the potion follows the game: only the item is marked, the state does not change (1.7).
+- P-F2: (resolved in section 7.9) the exchange with the NPC that revives the familiar.
 - P-F3: using the potion item through the item menu (use action) stays pending; only feeding by position is done.
 - P-F4: the game goes through a familiar's characteristics by a hash table; the server goes through them in ascending
   number order. It only matters when a food appears in two characteristics.
@@ -250,7 +250,7 @@ percentage of experience. Being mounted is not stored.
 The guides say that the paddock is a piece of land that a guild buys; that mounts are bred in it; that a breeding object put in the
 paddock increases the love, the maturity or the resistance of the mount that passes through it; that two
 mounts, a female and a male, produce a young one after a gestation; and that the paddock has a stable, where the
-player keeps the mounts they are not breeding. The server carries, in this round, only the land and its notice to the client.
+player keeps the mounts they are not breeding. The server carries, in this section, only the land and its notice to the client.
 
 ### 3.2 The table `cercados.txt`
 
@@ -328,7 +328,7 @@ It is an item of type 97 (the model comes from the color, table `mount_colors`).
 `3e4####<dono>,3e5####<nome>,3e3#<número em hexa>###0d0+<número>`. The mount of a certificate is the one with the number equal to the
 effect 995. A color without a certificate in the table: nothing happens.
 
-**Certificate won in a fight (T294).** The certificate item that drops from a fight (`combat.rs`) brings a new mount of the model's color, at the maximum (level 100, love and resistance 10,000, energy and maturity full; `Mount::to_max`), of the player who won, and the three effects above; each certificate is its own object (`stable::win_certificate`). The other creation paths (shop, dialogue action, console) stay as in the reference: the certificate is born only with the model's text, and leaving the stable takes it out of the bag (§5, leaving the stable). The NPC exchange that creates the mount in the reference does not exist here.
+**Certificate won in a fight.** The certificate item that drops from a fight (`combat.rs`) brings a new mount of the model's color, at the maximum (level 100, love and resistance 10,000, energy and maturity full; `Mount::to_max`), of the player who won, and the three effects above; each certificate is its own object (`stable::win_certificate`). The other creation paths (shop, dialogue action, console) stay as in the reference: the certificate is born only with the model's text, and leaving the stable takes it out of the bag (§5, leaving the stable). The NPC exchange that creates the mount in the reference does not exist here.
 
 ### 5.3 Opening the stable
 
@@ -381,7 +381,7 @@ come with the meals. Only the "perfect" creation (the console, at the maximum) g
 `jet` field of the model (one of the options separated by `|`, with the same chance), at the maximum value of each effect. That part
 stays pending: the `jet` is not in `familiares.txt` (P-F10). The perfect object keeps the model's text, as before.
 
-Pending items of this round:
+Pending items of this section:
 
 - P-F10: the `jet` field of `familiares.txt` (importer and perfect creation, above).
 - P-F2 and P-F3 stay pending for reasons that are not about familiars: the ghost exchange with the NPC depends on a dialogue action of item exchange that the server does not have,
@@ -389,7 +389,7 @@ Pending items of this round:
   moving to the familiar's position); the game's rule for the potion (marking only the item, only if the worn familiar's item
   is within the conditions of the potion's model, and only outside a fight) is that of section 1.7 and the use menu will reuse it.
 - P-M6 (energy falling when entering a fight with high tiredness) and P-M2 (the rest of tiredness) stay pending: they were not read
-  in this round with the rigor of the other rules, and the fight and the mount clock do not exist here.
+  in this section with the rigor of the other rules, and the fight and the mount clock do not exist here.
 
 ## 7. Breeding, paddocks and the remaining `R` packets (S15, 18/12)
 
@@ -443,12 +443,12 @@ Resolves P-S5 and the gestation part of P-C2.
 ### 7.5 Persistence
 
 The mount keeps in the bank (mount format version 4) whether it is breeding, the date of the gestation and the partner. The state of the
-paddock (owner, guild, price, objects) has been recorded since T281 (spec 49 §13).
+paddock (owner, guild, price, objects) has been recorded (spec 49 §13).
 
 ### 7.6 Familiar resurrection
 
 `pets::resurrect_ghost` spends a resurrection item (model 8012) from the bag, brings back the living model, 1 of life, corpulence 0 and a new meal,
-and returns the object with the effects. The exchange with the NPC (P-F2) calls the rule since T289 (7.9).
+and returns the object with the effects. The exchange with the NPC (P-F2) calls the rule (7.9).
 
 ### 7.7 Client
 
@@ -458,7 +458,7 @@ stable and of the paddock (`ECK16`, `Ee`, `Ef`, `Rd`, `Rv`) in `GameState::mount
 
 ### 7.8 Pending items
 
-- P-C2b, P-C6, P-F2: resolved in section 7.9 (T289).
+- P-C2b, P-C6, P-F2: resolved in section 7.9.
 - P-C4: resolved in part (7.9): the mounts are map actors; the path is missing: the mount does not walk around the paddock on its own.
 
 ### 7.9 Objects placed, mount on the map and the ghost exchange (T289, 18/12/2026)

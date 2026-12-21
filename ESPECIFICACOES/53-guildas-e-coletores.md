@@ -28,7 +28,7 @@ creation panel), `gIG`, `gIM`, `gIB` (ask for the guild in general, the members,
 From the server: `gn` (opens the creation panel), `gC<resposta>` (`K` created; `Ea` already has a guild; `Ean` name refused;
 `Eae` crest in use), `gV` (closes the panel), `gS<nome>|<brasão em quatro campos>|<direitos em base 36>` (the character
 is in the guild: when entering the game, when creating, when joining and when its rights change), `gIG...`, `gIM+...`, `gJ...`,
-`gK...` (already read by `retro-protocol`; the answers `gC`, `gV`, `gn` and the new requests come in this iteration).
+`gK...` (already read by `retro-protocol`; the answers `gC`, `gV`, `gn` and the new requests come in this section).
 
 ### 1.3 Create
 
@@ -279,7 +279,7 @@ etc.). The collector's share in a fight won against monsters (§3.4) does not ap
 
 ### 5.5 Pending items of this section
 
-- Defending: done on 18/12 (§6.5).
+- Defending: done (§6.5).
 - The collector's AI (model 7).
 - The fight flag on the map and the `GJK` counter for whoever is on the map.
 - State 2 (fight already started) of the `gITM` panel: the panel shows 1 throughout the fight; the defender slots are always 7.
@@ -296,7 +296,7 @@ importer does not write it yet, it goes as `X`). The dialog ends (`DV`) and then
 at the workshop is not served; whoever already has a guild receives `gCEa`; whoever has the guildalogema (model 1575) receives `gn`, loses one
 unit of the item (the game writes the loss in the notice `Im022;-1~1575`, and the removal count it makes with -1 actually adds
 one; here one is taken, as the notice says) and receives the notice `Im022;-1~1575`; whoever does not have the item receives nothing (the game shows
-a text we do not have). The panel opened this way has already spent the item: on the temple map (2196) the creation (`gC`, §1.3) charges
+a text that is not available here). The panel opened this way has already spent the item: on the temple map (2196) the creation (`gC`, §1.3) charges
 another guildalogema, as the game does.
 
 ### 6.2 Forbidden maps for the collector
@@ -329,7 +329,7 @@ with zeros and the collector does not change.
 - **Defenders (`gTJ<id>`, `gTV<id>`).** Whoever has a guild and is free (out of fight, conversation, shop, bank, workshop) enters the
   list of defenders of a guild collector that is in a fight, up to eight (the team's size); leaves with `gTV`. Entering twice
   does not count. The list disappears when the fight ends. The guild receives `gITP+<coletor>|<id36>;<nome>;<figura>;<nível>;<cores em base
-  36>;` at each change. **In the team (T283).** When the last attacker is ready, or the placement time ends, the defenders
+  36>;` at each change. **In the team.** When the last attacker is ready, or the placement time ends, the defenders
   from the list who are in the game and out of fight enter team 1 in a free cell of it, ready, coming from any map (the session
   of the defender adopts the fight and its map on the next line); whoever cannot enter leaves the list; each one of the list receives
   `gITP-<coletor>|<id36>`. The defenders stand on the collector's side: if it dies, the attackers share what it kept

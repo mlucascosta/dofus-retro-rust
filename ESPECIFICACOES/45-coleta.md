@@ -1,6 +1,6 @@
 # 45. Gathering (harvesting resources from map objects)
 
-State as of 25/11/2026. The rules below are in our own words. **Rules not yet confirmed against the official game.**
+The rules below are written in this project's own words. **Rules not yet confirmed against the official game.**
 
 ## 1. Gathering in the game
 
@@ -10,7 +10,7 @@ State as of 25/11/2026. The rules below are in our own words. **Rules not yet co
 
 ## 2. Packets and steps, in order
 
-1. **Client**: `GA500<célula>;<perícia>`. Our side already reads and writes this packet: `crates/retro-protocol/src/client.rs`
+1. **Client**: `GA500<célula>;<perícia>`. The side already reads and writes this packet: `crates/retro-protocol/src/client.rs`
    (`UseSkill`, lines 70, 386 and 427).
 2. **Entry**: the action is kept and `startActionOnCell` is called. On this path the game only checks whether the cell's object **allows** the skill (`allowSkill`). There is no distance check between the character and the
    cell. If it does not allow it, nothing is sent (the game records "cheat attempt" and leaves).
@@ -29,7 +29,7 @@ State as of 25/11/2026. The rules below are in our own words. **Rules not yet co
 13. **Reappearance**: after the drawn `respawn`, counted from the reward, the cell only returns if
     it is still `notready`; then `readying` (frame 5, 1000 ms on ores and 1033 ms on trees) and `ready`.
 
-Packets the game sends that we already have: `GDF` (`map.rs` 318-353), the map action `GA` (`map.rs` 355-395, `SkillUse`),
+Packets the game sends that the server already handles: `GDF` (`map.rs` 318-353), the map action `GA` (`map.rs` 355-395, `SkillUse`),
 `IQ` (`server.rs` 408), `JS`, `JX`, `JN` (`server.rs` 328-334). **No new packet for gathering.**
 
 ## 3. Number rules
@@ -60,23 +60,23 @@ Already in the repository, from the generated data of the client's language (`cr
 
 - per skill: minimum level, item id, XP, reappearance range (trade data tables, not the client);
 - per trade: type or list of tools (trade data tables);
-- per object graphic: duration of `in_use` and of `readying` (animation table); today we do not have the animation table;
-- trade XP: the trade level table (`ExperienceTables.jobs`, comes from the database). Our
+- per object graphic: duration of `in_use` and of `readying` (animation table); the animation table is not available yet;
+- trade XP: the trade level table (`ExperienceTables.jobs`, comes from the database). The
   `experiencia.txt` is the character table, not the trade one;
 - the formula of the duration and of the quantity is a game rule; in Rust it lives in the code, not in the generator.
 
 ## 5. What our test client does (it is not the game's rule)
 
 `crates/headless-client/src/fake_server.rs`: skill 6, graphic 10, 4000 ms of gathering (`GATHER_MS`), 10 XP
-(`GATHER_XP`), trade 2 at level 3, an item of 1 to 3 units. All of this is our invention for the client test. Do not use it
+(`GATHER_XP`), trade 2 at level 3, an item of 1 to 3 units. All of this is the invention for the client test. Do not use it
 as a rule.
 
 ## 6. Pending items (not ported, or not yet confirmed in the game)
 
 - **Skill 161 appears twice** in the miner's list: Bauxita (level 70) and Dolomita (level 100). The last record replaces the first in the `SKILLS` table, so Bauxita is not reached by
   skill 161. Not corrected: it stays a known error until checked against the official game.
-- Pending: the reappearance times and the rewards of the woodcutter and miner lists are not yet confirmed. Rare fish and the rod's distance have no rule in the reference (T294: the fishing there is only the fish table per skill, 124 to 131, with no rare draw and no range): they stop being a gap.
-- **Refusal**: pending. No refusal sends a packet (`GA;0` does not appear on this path), and the client is left without an answer. We do not know
+- Pending: the reappearance times and the rewards of the woodcutter and miner lists are not yet confirmed. Rare fish and the rod's distance have no rule in the reference (the reference's fishing has only the fish table per skill, 124 to 131, with no rare draw and no range): they are not a gap.
+- **Refusal**: pending. No refusal sends a packet (`GA;0` does not appear on this path), and the client is left without an answer. It is not known
   whether the client expects something (`GKK`, end `GA`).
 - **`GKK` after `GA501`**: pending what the game does at the end of a gathering action.
 - **Received item packet**: `addItem` chooses between `OAKO` and others by the `display` flag. Not closed.
@@ -99,7 +99,7 @@ draw; level 30 with minimum 10 gives 10000 ms). The formula did not change.
 
 ## 8. Stop (round 3): wiring in `session/` not done
 
-The `GA500` action still falls into `_ => Reply::default()` of `session/` (line 290 in the game-message branch), so the
+The `GA500` action still falls into `_ => Reply::default` of `session/` (line 290 in the game-message branch), so the
 client receives nothing. To connect gathering, the following is missing, in this order:
 
 1. **Gathering skill table** (generator outside the repository, from the trade data): per skill, id,
@@ -109,7 +109,7 @@ client receives nothing. To connect gathering, the following is missing, in this
    the alchemist's and fisherman's data first).
 3. **Animation times per graphic**: duration of `in_use` and of `readying` (animation table); without them the object does not
    return by itself to `notready`.
-4. **Trade XP table** (`ExperienceTables.jobs`, from the database): today we only have the
+4. **Trade XP table** (`ExperienceTables.jobs`, from the database): currently only the
    character's (`experiencia.txt`).
 5. **Scheduler per map**: the game waits 12 s (minus what the level takes) and then 6 to 10 s; the Rust server has no time queue for that. It is not the trade's, it is the map house's: pending for whoever looks after the
    map.
@@ -117,8 +117,8 @@ client receives nothing. To connect gathering, the following is missing, in this
    each swap. The `GDF` type exists (`map.rs` 318-353); what keeps the state is missing.
 7. **Character bridges**: `addItem` with the new object packet (not closed), `IQ` and `JX`.
 
-With 1 to 4 ready, round 3 wires `GA500` in `session/` with an integration test (one character, a synthetic map, an
-object, time passed by the test clock). With 5 and 6 missing, round 3 stays on the rule side and does not close gathering.
+With 1 to 4 ready, `GA500` is wired in `session/` with an integration test (one character, a synthetic map, an
+object, time passed by the test clock). With 5 and 6 missing, the work stays on the rule side and does not close gathering.
 
 Extra pending item: skill 161 appears twice in the miner's list (§6). Any generated table has to say
 which of the two counts (the last recorded) or leave Bauxita out, with a warning.
@@ -147,7 +147,7 @@ object (the farmer has wheat redefined with an empty list) does not change the r
   `animacoes-coleta.txt`.
 - Trade XP table: a list of 100 values, with level 1 at `0`. It becomes `experiencia-oficios.txt`.
 
-**Fisherman (outside this round).** The fisherman's skills do not go through the common gathering: they have a chance of success (40% below
+**Fisherman (outside this section).** The fisherman's skills do not go through the common gathering: they have a chance of success (40% below
 level 30; 100% at certain hours; 66.6% in the rest; 100% for a fixed skill), time halved on success, and the item
 is chosen at random from a list. Not ported: it stays for later (spec 46 §8, P12). The draw with the same chance
 and the same choice is a game rule, so it comes in together with the game's clock.
@@ -158,9 +158,9 @@ needs no tool, and that the levels of each resource are different (the ash tree 
 at 60). The tables bring: 12 seconds minus 100 ms per level above the minimum, maximum level 100, tool required.
 When the two diverge, what the tables bring counts. The divergence stays as a pending item (below), and changes nothing in the code.
 
-**Pending items (of this round)**
+**Pending items (of this section)**
 1. **Alchemist without tool check in gathering** (spec 46 P10): the alchemist's list of ids does not reach the
-   gathering rule, although the data seems to want it checked. We follow what the tables bring. Confirm in the game.
+   gathering rule, although the data seems to want it checked. The tables are followed as they are. To be confirmed in the game.
 2. **Woodcutter's reappearance and reward**: the data itself carries a warning to "fix the times". The values come out as
    they are. Confirm in the game.
 3. **Fisherman** outside the table (see above).
@@ -177,7 +177,7 @@ When the two diverge, what the tables bring counts. The divergence stays as a pe
 
 ## 10. Round 3 of imp2: gathering tables in the server (partial)
 
-**What this round does.** The server reads the four tables of spec 46 §8 (`coleta-pericias.txt`, `ferramentas-oficios.txt`,
+**What this section does.** The server reads the four tables of spec 46 §8 (`coleta-pericias.txt`, `ferramentas-oficios.txt`,
 `animacoes-coleta.txt` and `experiencia-oficios.txt`) and answers the queries the rule needs: the skill of an object,
 the tool type of a trade, the times of a graphic and the XP of a trade level. The readers are pure functions of
 text, with the line number in the error, like the server's other files.
@@ -191,14 +191,14 @@ gathering depends on two items of this section that the server does not yet have
   asking. There is `world.now` for the monster groups, but no scheduler per map.
 With these two parts, the wiring in `session/` is small; without them, any wiring would invent the time rule.
 
-**Rules that the round fixes** (all coming from spec 45 §2 to §3 and §9):
+**Rules that the stage fixes** (all coming from spec 45 §2 to §3 and §9):
 - Skill query: the key is the pair (skill, object). A skill with no line for the object is not a gathering skill.
 - Tool: `type:N` checks the weapon's type; `none` checks nothing. Without a weapon, `type:N` does not match (it is already the rule of
   `tool_matches`).
 - Animation: the key is the graphic. The line only exists for graphics of objects that have a skill.
 - Trade XP: level 1 is the first line. A level outside the table has no XP (the table has 100 levels).
 
-**Tests of this round**: the readers of the four tables, with synthetic text (good line, line with a bad field, repeated line,
+**Tests of this section**: the readers of the four tables, with synthetic text (good line, line with a bad field, repeated line,
 missing field); the queries (skill of an object, tool of a trade, time of a graphic, XP per
 level); the tool rule with `none`.
 
@@ -213,7 +213,7 @@ level); the tool rule with `none`.
 **Why it is another rule.** The fisherman (trade 36) does not follow the common gathering of §2 and §3. Each fishing skill has its
 own base time, luck, item choice and tool. The common gathering stays the same.
 
-**What the game does (our words).**
+**What the game does (the words).**
 - **Base time**: 16 seconds, minus 100 ms per level above the skill's minimum. (Common gathering uses 12 s.)
 - **Luck**: at the start of the action the game draws whether the fishing succeeds. The chance, in percentage:
   - 100% on the skill of the right fish (the only one that does not miss);
@@ -238,23 +238,23 @@ game's data at three points, and the game's data counts: (a) the guide says fish
 (b) the fish levels are different; (c) the guide does not describe the chance of success nor the hours, and so these rules
 come only from the game's data. The guide does not describe the time with success.
 
-**Pending items of this round** (not confirmed in the game; they stay out or follow the data with a warning):
-1. **Server hour**: the data reads the clock of the computer where the server runs, in that computer's time zone. We do not know
-   which time zone the official game used. The rule receives the hour from the caller; the time zone waits for the game clock round.
+**Pending items of this section** (not confirmed in the game; they stay out or follow the data with a warning):
+1. **Server hour**: the data reads the clock of the computer where the server runs, in that computer's time zone. It is not known
+   which time zone the official game used. The rule receives the hour from the caller; the time zone waits for the game clock stage.
 2. **40% and 66.6% chance**: the data carries a warning to "find the official chance". The values come out as they are.
 3. **Rare fish (0.5% in the community)**: the data declares the constant, but does not use it. Not ported.
 4. **Rod distance**: an old path of the game checks whether the fisherman is within a certain distance of the cell, by the
    rod's type. §2 said there is no distance check; the path that brings the fishing skills does not check. Not
-   ported: the distance waits until we confirm which path counts.
+   ported: the distance waits until it is confirmed which path counts.
 5. **Fish table by level**: the data and the guide do not match (see above). The data counts.
 6. **Failure message**: pending (same as §2, step 4).
 7. **Reading order of the data**: the fishing table uses local names that other trades also use. The importer
    (spec 46 §9) only reads fishing if its file comes last among those that define the same names; see spec 46 P16.
 ## 12. Round 4 (g1): object state per cell, timer and `GA500` in the server
 
-State as of 27/11/2026. This round wires gathering into the server: the object of each cell has a state, a map timer changes this
+Gathering is wired into the server: the object of each cell has a state, a map timer changes this
 state by itself and sends `GDF` to whoever is on the map, and `GA500` runs from start to end (item, XP,
-reappearance). Game rules, in our words; where the game is not clear, it stays in the pending list (§12.8).
+reappearance). Game rules, in the words; where the game is not clear, it stays in the pending list (§12.8).
 
 ### 12.1 Parts
 
@@ -321,7 +321,7 @@ Accepted: the duration comes from the rule of §3 with the level at the start (`
 2. The server sends `GA0;501;<ator>;<célula>,<duração>` to everyone on the map, the actor included.
 3. Schedules the `Harvest` for after the duration.
 
-The `GKK` that the client sends after `GA501` has no effect in this round (the game does nothing with it either, §6).
+The `GKK` that the client sends after `GA501` has no effect in this section (the game does nothing with it either, §6).
 
 ### 12.5 End of the duration (reward, in this order)
 
@@ -364,14 +364,14 @@ game does for whoever enters a map with objects outside the initial state). The 
   cells to ready. The game has not said anything about this.
 - **Precision of the trigger**: 1 second (§12.3).
 - **Community**: community sources say gathering takes 3 seconds and that the tool is not required for the
-  woodcutter, and do not talk about exhaustion or reappearance. We follow the table, as in §9. The divergence remains
+  woodcutter, and do not talk about exhaustion or reappearance. The table is followed, as in §9. The divergence remains
   pending confirmation in the official game.
 - **Graphic with no animation line** (§9, item 7): refused, with no packet, as the game does (without animation there is no state
   to change).
 
 ## 13. Round 5 (g2): reward packets, trade level-up and interruption
 
-State as of 27/11/2026. Rules of the reference game (packet order and checks), in our words. This section
+Rules of the reference game (packet order and checks), in this project's words. This section
 corrects two points of §12: (a) the `IQ` goes only to the character who gathered, not to the whole map (§13.1); (b) the game
 does not refuse the reward for lack of weight or bag (§13.5). Learning the trade (§13.6) stays out.
 
@@ -381,7 +381,7 @@ When gathering ends (§12.5, item 1), the game puts the item in the bag and send
 
 1. If there is already a stack of the same model, with no effects and outside the equipment, the stack grows and goes `OQ<id>|<total>`.
    If there is none, the new object goes `OAKO<objeto>`.
-2. Only on the stack: `Ow<peso>|<máximo>` (the game does not send `Ow` when the object is new; we follow this, §13.7).
+2. Only on the stack: `Ow<peso>|<máximo>` (the game does not send `Ow` when the object is new; this is followed, §13.7).
 3. `Im021;<quantidade>~<modelo>` (received item notice).
 4. `IQ<personagem>|<quantidade>` (the number that rises over the character).
 5. Then, the trade's XP (§13.2).
@@ -408,12 +408,12 @@ bag is updated the same way.
 ### 13.4 Two gatherings at the same time (pending)
 
 In the reference game the second gathering starts even with the first one in progress (the swap action is only marked if the
-character has no other). At the end of the first, the cleanup of the action fails. We do not port this behavior: it is not known
+character has no other). At the end of the first, the cleanup of the action fails. This behavior is not implemented: it is not known
 whether the official game lets the second one start (§13.7).
 
 ### 13.5 Full bag and weight
 
-The reference game has no weight or bag check on the reward: the item always enters. Our rule follows this.
+The reference game has no weight or bag check on the reward: the item always enters. The rule follows this.
 A community source says the opposite (gathering is lost when there are no free pods, with a warning in the chat). The
 reference counts, and the divergence stays in §13.7.
 
@@ -423,32 +423,32 @@ Not ported. The game learns the trade in a dialogue with an NPC (a dialogue acti
 trades, the new trade requires that all current trades are at 30 or more, and the magic trade requires that the
 base trade is at 65 or more. The packets would be `Im02;<ofício>`, `JS`, `JX`, `JO` and `OT` (if the weapon is the
 tool). The dialogue system (`dialogs.rs`) only has `Ask` and `Close`: it does not load "learn" nor the checks. Without
-changing the dialogue, this round does not learn a trade. The exact reason: the dialogue's `Action` type only has ask and close; a variant that learns the trade is missing.
+changing the dialogue, this section does not learn a trade. The exact reason: the dialogue's `Action` type only has ask and close; a variant that learns the trade is missing.
 
 ### 13.7 Pending items of this round
 
 - **Abilities per level (`JS`, `JO`)**: the game builds the trade's list of abilities per level in its own table,
-  with minimum and maximum quantity and time. Our gathering table (§9) only has the minimum level of each skill. We do not
-  invent the numbers. Also, the game's table and the script records agree on the minimum levels of fishing,
+  with minimum and maximum quantity and time. The gathering table (§9) only has the minimum level of each skill. Numbers not in the data are not
+  invented. Also, the game's table and the script records agree on the minimum levels of fishing,
   but not on the duration (the table gives 12000 ms minus 100 per character level; the scripts give 16000 ms minus 100 per
-  level above the minimum) nor on the quantity (the table gives 0 to 1; the scripts give 1 to 2 plus the difference over 5). We follow
-  the scripts (§12.4).
-- **`Ow` on the new object**: the game does not send `Ow` when the reward is a new object, only on the stack. We follow it; confirm
+  level above the minimum) nor on the quantity (the table gives 0 to 1; the scripts give 1 to 2 plus the difference over 5). The scripts are followed
+  (§12.4).
+- **`Ow` on the new object**: the game does not send `Ow` when the reward is a new object, only on the stack. It is followed; confirm
   in the official game, because the weight changes in both cases.
 - **Weight and full bag**: the reference does not refuse (§13.5). A community source (Dofus guide, about a newer version)
   says gathering is lost with the inventory full and sends a warning. Divergence: the reference counts; it stays
   pending confirmation in the official game.
 - **Two gatherings at the same time** (§13.4).
 - **Movement during gathering**: the reference does not block walking on the server during gathering. Not
-  confirmed whether the official client blocks; our server does not block either.
-- **Maximum trade level**: the reference uses 100. The community cites 200 (newer version). We follow 100.
+  confirmed whether the official client blocks; the server does not block either.
+- **Maximum trade level**: the reference uses 100. The community cites 200 (newer version). The value 100 is used.
 - **Gathering duration**: the community cites 3 seconds; the table of §9 and the reference follow another count (§12.8).
 - **Learning the trade**: §13.6.
 
 ## 14. Fish2 round: fishing through `GA500` (same path as gathering)
 
 **Why.** Fishing uses the same object action as gathering (`GA500`, §12.4). Before, only common gathering went through it.
-The pure fishing rules (§11) already exist in `jobs.rs`; this round connects them to the gathering path.
+The pure fishing rules (§11) already exist in `jobs.rs`; this section connects them to the gathering path.
 
 **Order of a fishing `GA500`.** The same as gathering (§12.4), with these differences:
 1. The skill is a fishing one (`fish` or `fish-sure`, from the skills table). The trade must be learned (level above
@@ -467,22 +467,22 @@ The pure fishing rules (§11) already exist in `jobs.rs`; this round connects th
 - Failure: nothing goes to the bag, no XP. The object goes through the same two changes of §12.5 (in use, then not ready) and
   reappears at the skill's time (§12.6).
 
-**Hour.** The fishing chance depends on the server's clock hour. This round uses the hour in UTC, obtained from the server's
+**Hour.** The fishing chance depends on the server's clock hour. This section uses the hour in UTC, obtained from the server's
 millisecond clock (§14, item 1).
 
 **Failure message.** The reference does not send a message when fishing fails, nor when the object is not ready or the
 tool is wrong (the warnings there are "to do" comments). A community guide on fishing also does not
 describe a failure message. So the failure sends nothing beyond the action. Confirm in the official game.
 
-**Pending items of this round**
-1. **Time zone of the hour**: the reference reads the hour of the computer where the server runs (local time zone). This round uses UTC. It is
+**Pending items of this section**
+1. **Time zone of the hour**: the reference reads the hour of the computer where the server runs (local time zone). This section uses UTC. It is
    still necessary to confirm which time zone the official game used.
 2. **Rare fish (10%)**: the reference declares the constant, but does not use it (noted as "to do"). Not ported.
 3. **Chances of 40% and 66.6%**: the reference marks them as "to find the official chance". The values stay as they are (§11).
 4. **Rod distance**: still pending (§11, item 4).
 5. **Failure message**: the reference does not send one; confirm in the official game (above).
 6. **Duration**: the reference has two counts. The skills table (§15) gives 12 s minus 100 ms per character level;
-   the fishing execution rule gives 16 s minus 100 ms per level above the minimum. We follow the execution one (§13.7).
+   the fishing execution rule gives 16 s minus 100 ms per level above the minimum. The execution rule is followed (§13.7).
 
 ## 15. Fish2 round: trade skill packets (`JS`) and options (`JO`)
 
@@ -508,33 +508,33 @@ describe a failure message. So the failure sends nothing beyond the action. Conf
   `level / 20 + 3`; at level 100, 9. The chance is 50 up to level 9; then `54 + (level / 10 - 1) * 5`; at level 100, 99.
 - Farmer has a "thresh" skill with 1 slot and a chance of 100, always.
 
-**Trades covered.** This round ports the list of five trades: woodcutter (2), miner (24), alchemist (26),
+**Trades covered.** This section ports the list of five trades: woodcutter (2), miner (24), alchemist (26),
 farmer (28) and fisherman (36); the cobbler (15), whom the Astrub NPC teaches, comes in with the two creation skills, boots (13) and belt (14). A trade outside this list does not enter the `JS`, but does enter the `JX` and the `JO` (see pending items).
 
 **Trade slot (`JO`).** The reference puts each trade in a slot. For common trades the slot is the lowest free one among
 0, 1 and 2. For magic trades (identifiers 43 to 50 and 62 to 64) it is the lowest free one among 3, 4 and 5. The slot is given
 when the trade is learned and does not change afterwards.
 
-**Options.** This round sends `JO` with options 0 and public slots 0 (the reference default). The game keeps these options
+**Options.** This section sends `JO` with options 0 and public slots 0 (the reference default). The game keeps these options
 per trade and the client can change them (the reference answers an option change with `JO`). Not ported: no
 persistence of options.
 
-**Pending items of this round**
+**Pending items of this section**
 1. **Trades outside the list**: the `JS` does not bring the trades that do not yet have a ported list (crafting of weapon trades,
-   tools and others). They appear in the `JX` and the `JO`. Their list will be ported in another round.
+   tools and others). They appear in the `JX` and the `JO`. Their list will be ported in another stage.
 2. **Level that the list shows and level that the gathering table requires**: the reference list starts some skills
    at a different level from the script data table (§9). Example: skill 55 of the miner starts at level 50 in the
    list and at 40 in the table. The execution follows the table (§12.4); the `JS` follows the list. A divergence between the game's data;
    confirm in the official game.
 3. **Gathering quantity**: the list gives a minimum of 1 (6 at level 100) and a maximum by the constant plus `level / 5`; the execution
-   (§12, §13.1) gives 1 to `2 + difference / 5`. We follow the list in the `JS` and the execution in gathering. Confirm.
+   (§12, §13.1) gives 1 to `2 + difference / 5`. The list in the `JS` and the execution in gathering are followed. To be confirmed.
 4. **Options and public slots**: no persistence (above).
-5. **`JX` at login**: the reference sends it; this round also sends it, in the same place as the `JS`.
+5. **`JX` at login**: the reference sends it; this section also sends it, in the same place as the `JS`.
 
 ## 16. Learning the trade through the dialogue (dlg round)
 
 Closes the pending item §13.6. The trade is learned by a dialogue answer with action `J` (table in `46-formato-de-dados.md`
-§6.16). Game rules, in our words:
+§6.16). Game rules, in the words:
 
 ### 16.1 Which trades
 
@@ -570,16 +570,16 @@ trade's tool. Then the success question, if there is one; otherwise the dialogue
 - **Trade outside the list**: a trade that the administrator gave by command enters the account at the game's minimum level, but is not
   seen by the dialogue; the level check only looks at the trades of the list (§16.1).
 - **Magic trade with three basic ones**: the game, as the reference shows, refuses with `Im19`; the community does not cite
-  this. We follow the reference and leave the divergence open.
+  this. The reference is followed and the divergence is left open.
 - **Level 30 with no failure question**: the reference has two paths (the answers path sends `Im18;30`; the scripts path
-  sends nothing). We follow the answers path.
+  sends nothing). The answers path is followed.
 - **Magic trade through the answers path**: the game's answers path only learns the basic ones; the magic one is
   in the scripts. Here both count, with the checks of §16.2.
-- **Persistence**: done in the jobs round; the trade is saved with the character (§17).
+- **Persistence**: done in the jobs stage; the trade is saved with the character (§17).
 
 ## 17. Jobs round: trades saved with the character
 
-Closes the persistence pending item of §16.4 and the one of §12.8 about the trade that is lost. Game rules, in our words.
+Closes the persistence pending item of §16.4 and the one of §12.8 about the trade that is lost. Game rules, in the words.
 The reference saves each character's trades at the moment the game saves the character.
 
 ### 17.1 What the game saves
@@ -616,7 +616,7 @@ The reference saves each character's trades at the moment the game saves the cha
 
 ### 17.5 Pending items of this round
 
-- **Options and public slots not saved**: the reference does not save them; we follow. The request to save options stays
+- **Options and public slots not saved**: the reference does not save them; this is followed. The request to save options stays
   open until the official game shows otherwise.
 - **Gathering that ends after leaving**: the experience from the end of gathering enters the trade, but is only saved at the
   next save (for example, the next map change). There is no save at the end of gathering.
@@ -702,33 +702,33 @@ The recipes come from the table `receitas.txt` (spec 46, §10).
 ### 18.9 Outside this round (pending)
 
 - **P1.** Ingredients with no recipe: the game takes the ingredients from the bag before looking for the recipe, and the window
-  is emptied with `EI`. This round does not do that: nothing leaves the bag. Confirm in the game before porting.
-- **P2.** Missing ingredient in the middle: the game takes the ones it has already checked and stops. This round takes nothing (all or nothing).
-- **P3.** Time between `EK` and the result: the game waits half a second before crafting. This round crafts at once.
-- **P4.** Putting ingredients into a craft window alone: the rule this round follows is putting in and taking out by the
+  is emptied with `EI`. This section does not do that: nothing leaves the bag. Confirm in the game before porting.
+- **P2.** Missing ingredient in the middle: the game takes the ones it has already checked and stops. This section takes nothing (all or nothing).
+- **P3.** Time between `EK` and the result: the game waits half a second before crafting. This section crafts at once.
+- **P4.** Putting ingredients into a craft window alone: the rule this section follows is putting in and taking out by the
   trade packet. The game has not yet been seen doing this. Confirm in the game.
-- **P5.** The slots: the game does not refuse a new type beyond the slots in the rules code; the round refuses, because the
+- **P5.** The slots: the game does not refuse a new type beyond the slots in the rules code; the stage refuses, because the
   window has only those slots. Confirm.
-- **P6.** Slots: one of the game's rules gives `level ÷ 20 + 4` and another gives `+ 3`. The round follows the `+ 3`, as
+- **P6.** Slots: one of the game's rules gives `level ÷ 20 + 4` and another gives `+ 3`. The stage follows the `+ 3`, as
   gathering already does in the `JS`. Confirm which one counts.
-- **P7.** The quantity on putting in: the game limits each packet to the quantity in the bag, not to the total in the window. The round limits the
+- **P7.** The quantity on putting in: the game limits each packet to the quantity in the bag, not to the total in the window. The stage limits the
   total.
-- **P8.** The multiplication of the trade's experience (server configuration rate) is 1 in this round.
+- **P8.** The multiplication of the trade's experience (server configuration rate) is 1 in this section.
 - **P9.** Workshop object: the game only accepts crafting on the object that lists the skill. The map's interactive object
-  table does not have this link yet; the round accepts any ready object of an interactive cell.
+  table does not have this link yet; the stage accepts any ready object of an interactive cell.
 - **P10.** Workshop animation (use and wait of about 55 s) and the object packets for the others on the map: not
   ported.
 - **P11.** The subscription item (which records the name of who crafted) is not ported.
-- **P12.** Magic trades (runeforging, rune and spell forging): another crafting path, outside this round.
+- **P12.** Magic trades (runeforging, rune and spell forging): another crafting path, outside this section.
 - **P13.** Redoing the last craft and crafting several times in a row (`R`, `L`): not ported.
 - **P14.** Closing the workshop by map change: not needed, because walking is refused with the window open.
 - **P15.** Success chance and experience described by community guides: these guides talk about another version of the
-  game (maximum level 200 and 8 slots from level 1). Not used; the rule this round follows counts.
+  game (maximum level 200 and 8 slots from level 1). Not used; the rule this section follows counts.
 
 ### 18.10 Fix round: crafting as the game does it (closes P1, P2, P5, P6 and P7)
 
-This round checks the crafting against the path the game runs and replaces five of our choices with game rules. Where the
-game and rounds 18.1 to 18.9 differ, the game counts.
+This section checks the crafting against the path the game runs and replaces five of the choices with game rules. Where the
+game and stage to 18.9 differ, the game counts.
 
 **Putting in and taking out ingredients (closes P5 and P7).** The game does not look at the window's slots when putting in an ingredient: there is no limit
 of types, and the server accepts a type beyond the slots. What it does on each putting-in packet:
@@ -740,29 +740,29 @@ and answers `EI` if it is missing.
 
 When taking out (`EMO-`), the game silently refuses the packet that asks for more than the window has of the object (or an object that is not
 in the window). If quantity is left over, the notice is `EMKO+<objeto>|<sobra>` (the same as putting in, with the total that remained), and if
-nothing is left the notice is `EMKO-<objeto>`. Round 18.4 sent `-` even when something was left over; that was ours.
+nothing is left the notice is `EMKO-<objeto>`. An earlier version sent `-` even when something was left over (fixed).
 
 **Slots (closes P6).** There are two rules, one for each thing:
 - the window opens with `ECK3|<espaços>;<habilidade>`, and the slots are: level less than 10, 2; level 100, 9; otherwise,
   `level ÷ 20 + 4` (integer division);
 - the success chance uses another count, `level less than 10, 2; level 100, 9; otherwise level ÷ 20 + 3`, and the ingredient
   types in the window: with up to that number minus two, the chance is 100; above that it is the base chance of 18.1.
-Round 18.6 used the `+ 3` count for both things. Now the window opens with `+ 4`, and the chance keeps `+ 3`.
+The window opens with `+ 4`, and the chance keeps `+ 3`.
 
 **When crafting, the game's order (closes P1 and P2).** The game takes each ingredient from the bag **before** looking for the recipe, in
 order of the object numbers:
 1. For each ingredient: if the object is no longer in the bag, or the bag has less than the window says, the game sends
-   `EI` and **stops**. What was already taken from the earlier ingredients stays taken, and the window is not emptied. (Round
+   `EI` and **stops**. What was already taken from the earlier ingredients stays taken, and the window is not emptied. (stage
    18.5 took nothing: all or nothing.)
 2. If the bag has it, it takes the quantity: removes the object (`OR`) if it reached zero, or sends the new quantity (`OQ`).
 3. After taking them all, it sends the weight (`Ow`), and then looks for the recipe by the models taken. When two objects of the
    window are of the same model, the game keeps only the last one (the model does not add up the quantities).
-4. No recipe: sends `EI`, empties the window, and **the ingredients stay taken**. (Round 18.5 did not take them.)
+4. No recipe: sends `EI`, empties the window, and **the ingredients stay taken**.
 5. With a recipe: the draw, the object or the failure, the result and the experience, as in 18.6 and 18.7.
 
 The packets of case 1 are: the outputs of the ingredients already taken and `EI`. Those of case 4 are: the outputs, `Ow` and `EI`.
 
-**Outside this round.** The game's window without an object, the subscription item (P11) and the notice of the result to the others on the map
+**Outside this section.** The game's window without an object, the subscription item (P11) and the notice of the result to the others on the map
 (P10) stay outside. In this source, the path of putting in and taking out in the self-crafting is commented, and the game only keeps the block
 described above as a rule; so P4 stays pending.
 
@@ -780,8 +780,8 @@ session and does it in the first cycle of the connection's clock after that inst
 window (`EV`) before that cancels the marked craft: the game does not show what happens in that case (P3c).
 
 **New pending items of this section:** P3b (second `EK` during the wait), P3c (`EV` during the wait), P16 (the game accepts putting in the
-window an equipped object, since it only asks whether the character has it; the round only accepts an object from the bag), P17 (the `/` of the
-script that gives the window's slots is floating point; we follow integer division).
+window an equipped object, since it only asks whether the character has it; the stage only accepts an object from the bag), P17 (the `/` of the
+script that gives the window's slots is floating point; integer division is followed).
 
 **Tests** (invented ids and values): the window opens with `level ÷ 20 + 4` slots (2 below 10, 9 at 100); the chance
 uses `+ 3` (level 20, 3 types: 5 window slots but total of cells 4, so 100 only up to 2 types); a type beyond the
@@ -793,14 +793,14 @@ in the first cycle after; putting in an ingredient during the wait is ignored; `
 ## 19. One gathering at a time, full bag, time zone and trade options `JO` (T270)
 
 - **One gathering at a time (closes §13.4).** The reference lets the second one start; the official game does not let the character act in
-  two places. We follow the second: with a gathering or fishing in progress, a new `GA500` answers nothing (as any refusal)
+  two places. The second is followed: with a gathering or fishing in progress, a new `GA500` answers nothing (as any refusal)
   until the end of the first. The state is `Gathering::busy` (per character); it leaves at the end of the action, even when the
   table lost the skill.
 - **Full bag (closes §13.5, in the sense of the community source).** With the weight carried at the maximum or above (`Ow`),
   `GA500` does not start and the character reads the weight notice (`texts::BAG_FULL`, in `session/merchant.rs`). The reward of a
   gathering already in progress always enters (the reference does not check).
 - **Time zone of the fishing hour (§11, item 1).** `server_hour_in(clock, offset)` gives the hour of the day in the time zone; the
-  constant `SERVER_UTC_OFFSET_HOURS` (0, UTC) is the server's time zone until the author says otherwise. The game reads the machine's clock.
+  constant `SERVER_UTC_OFFSET_HOURS` (0, UTC) is the server's time zone. The game reads the machine's clock.
 - **Client's `JO<vaga>|<opções>|<vagas>`.** The game records the trade's options in the slot (bits 1, 2 and 4) and the public slots, and
   answers with the `JO` of what stayed (`JobBook::set_options`). Slot without a trade: no answer. Only the three bits count. The
   options live in memory (they are not saved in the character file, see spec 49) and come back in each `JO` of login and of level-up

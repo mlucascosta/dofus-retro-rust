@@ -2,7 +2,7 @@
 
 Scope: the commands the game accepts by text. There are two channels: the **map chat**, where a line starting with
 `.` is a player command, and the **administration console**, the client's `BA<texto>` message, which only answers to
-characters that have an administration group. This file grows by loops; each loop has its own section.
+characters that have an administration group. This file grows as commands are added; each group of commands has its own section.
 
 ## 1. Access: groups, not numeric levels
 
@@ -28,7 +28,7 @@ console, the character's text line accepts the suffix `:g<número>` (before the 
 ## 2. The console (`BA<texto>`)
 
 - The message is split into words by space; the first one is the command.
-- Whoever has no group that knows it: the game **disconnects** the player (no group). We follow suit: without a group, the session closes.
+- Whoever has no group that knows it: the game **disconnects** the player (no group). This is followed: suit: without a group, the session closes.
 - If the group does not have the command: reply `Commande invalide !` (normal notice).
 - The comparison with the list of a restricted group is **exact, case-sensitive**; an "all" group accepts any name, and
   a name nobody implements gets no reply. The implemented commands compare case-insensitively.
@@ -42,13 +42,13 @@ console, the character's text line accepts the suffix `:g<número>` (before the 
 | Command | Effect |
 |---|---|
 | `HELP [parte]` | no argument: the group's name and all the group's commands, with arguments and description; with an argument: only the commands whose name contains the text (uppercase) |
-| `TP <mapa> <casa> [nome]` | teleports; map that does not exist → "MapID invalide."; cell outside the map → "cellID invalide." (here loop 1 only teleports the character itself; the named target is left for loop 2) |
+| `TP <mapa> <casa> [nome]` | teleports; map that does not exist → "MapID invalide."; cell outside the map → "cellID invalide." (here only the character itself is teleported; the named target is a pending item) |
 | `GON`/`GONAME`/`JOIN <nome>` | goes to the character (same map and cell as theirs); name that does not exist → "Le personnage de destination n'existe pas." |
 | `INFOS` | time online in d/h/m/s and connected players |
 | `SAVE` | saves the state and replies that the save was started |
 
 The `COMMANDS` table in `commands.rs` only brings the commands that already have code (name and arguments as in the game; the description
-is ours); `HELP` lists the group's ones that are in it. The names that group 3 lists and that do not yet have code reply
+is not in the reference); `HELP` lists the group's ones that are in it. The names that group 3 lists and that do not yet have code reply
 nothing. Group 3's list **does not contain `HELP`** (nor `LEVEL`, `KAMAS`, `ITEM`, `SETGROUPE`…): for it `HELP` is
 "comando inválido", as in the game.
 
@@ -82,9 +82,9 @@ start/astrub, walkfast, vip, savepos, transfert, banque, groupe, event, auction.
 
 ## 4. Pending items (loop 1)
 
-- The output texts are ours (the game has them in translation files of a specific server); only the effect counts.
+- The output texts are not in the reference (the game has them in translation files of a specific server); only the effect counts.
 - The console's `INFOS` in the game also lists the virtual machine's memory and threads: not applicable.
-- Outside this loop, of the player commands: `.all`/`.noall` (cross-server general channel), `.master`/`.pass`/
+- Outside this section, the player commands: `.all`/`.noall` (cross-server general channel), `.master`/`.pass`/
   `.interval` (group mules), `.transfert`, `.banque` (requires subscription), `.groupe`, `.event`, `.auction`, `.vip`,
   `.walkfast`.
 - The game's prison state and `cantTP` (which prevent `.start` etc.) do not exist here yet.
@@ -110,7 +110,7 @@ falls back to the character itself when the name does not exist (and does not re
 | `SETGROUPE <grupo> [nome]` | -1 removes the group; a number without a group lists the groups ("-> id - nome"); without a name: error "nenhum jogador"; target not online: nothing; otherwise records the group and the target receives `BAIO` (with group) or `BAIC` (without) |
 | `ANAME <texto>` | sends everyone online a `Im116` message with the name and group of whoever wrote; the text loses `<` and `>` when a tag does not close |
 
-Loop 2 pending items:
+Pending items:
 - `ITEM`: the game draws the object's attributes (or uses the maximum with `MAX`) and accepts a fifth argument that binds the
   object to the cited player; the server does not draw object attributes yet (the shop also gives the object without attributes),
   so `jp` and the fifth argument are read and ignored. Creation objects without a template text and mount certificates
@@ -131,7 +131,7 @@ Loop 2 pending items:
 | `ENERGIE <n> <nome>` | both arguments are required (without them the game does not reply); target not online: nothing; adds `n` to the target's energy, at most 10000; the target receives the sheet |
 | `LIFE <pct> [nome]` | percentage from 0 to 100 of maximum life; the target falls back to the own character when the name does not exist; bad number: "valor incorreto"; the target receives the sheet |
 
-Loop 3 pending items:
+Pending items:
 - **`SPAWN`** (monster group on the cell of whoever types, in the format `monstro,graumin,graumax;…`, grade drawn among those
   that fit the range, group that is not fixed): not ported. It requires groups created at run time; today the groups of a map come from the table and each one is found by its order number (`Monsters::group(mapa, k, …)`), and
   the presence, the encounter and the fight start from that number. A record of groups created at run time touches `monsters.rs`,
@@ -172,7 +172,7 @@ Code in `session/console_admin.rs`; state in `moderation.rs` (in the `Presence`)
 | `JOBLEFT` | releases the workshop that is waiting |
 
 Pending items: IP commands (`BANIP`, `BANBYIP`, `UNBANIP`, `MUTEIP`, `UNMUTEIP`; the game server does not store the IP), `KICKFIGHT`,
-`RENAMEPERSO` (the name is the key of the objects), `SPAWN` (§6), `XPJOB`, `LJOB` and the rest of batch 2.
+`RENAMEPERSO` (the name is the key of the objects), `SPAWN` (§6), `XPJOB`, `LJOB` and the rest of set 2.
 
 ## 8. Administration batch 2 (18/12)
 
@@ -180,7 +180,7 @@ Code in `session/console_lot2.rs`; replies in Portuguese in `retro_game::texts` 
 
 | Command | Effect |
 |---|---|
-| `SHOWPOINTS [nome]` | "<nome> possui N ponto(s) de loja"; N is the points of the character's account in the warehouse (0 without a warehouse or without the account, T305) |
+| `SHOWPOINTS [nome]` | "<nome> possui N ponto(s) de loja"; N is the points of the character's account in the warehouse (0 without a warehouse or without the account) |
 | `SHOWSTORE <nome>` | the objects of the character's stall (number, model, quantity), between two lines of `=` |
 | `ONLINE [nome]` | saves and kicks the player (`M04`) so they enter again with the state read back; on oneself it only saves and replies |
 | `XPJOB <ofício> <xp> [nome]` | adds experience to a craft the target knows; value that is not a number, craft -1 or negative experience: "valores inválidos"; craft the target does not have: error; the target receives `JX` (and `JN` if it levelled up) |
@@ -200,7 +200,7 @@ The ban (`BAN`, `BANACCOUNT`, `BANBYID`, `UNBAN`) now goes to the database (`sto
 when it ends, or without an end), on each change, and the server reads it again on startup. The refusal when choosing a character (`AS`)
 already existed (§7) and now holds after a restart.
 
-Pending items of batch 2:
+Pending items of set 2:
 - `SPAWN` (§6), the IP ones (`BANIP`, `BANBYIP`, `UNBANIP`, `MUTEIP`, `UNMUTEIP`: the game server does not store the IP).
 - `KICKFIGHT`, `ENDFIGHT`, `ENDFIGHTNULL`, `ENDFIGHTALL`, `CLEANFIGHT`: they touch the fight engine, which another front is
   touching.
@@ -227,7 +227,7 @@ Pending items: `.groupe` (group with the other characters of the same connection
 `.transfert` without excluding the game's object types (potion, document, mission and others) and without the master variant
 (collecting the followers' objects); `.banque` without the subscription.
 
-`LISTMAP` (T283): lists the maps that are in the same world position as the map of whoever types, `número | ` for each one, by the
+`LISTMAP`: lists the maps that are in the same world position as the map of whoever types, `número | ` for each one, by the
 world position table of the importer (spec 46 §31); without a position for the map, a line warns.
 
 ## 10. Batch 3 of administration and the group (18/12, T292)
@@ -262,7 +262,7 @@ redone, end of fight).
 | `EMOTE <n> [nome]` | gives emoticon n (the list is sent again) |
 | `LSPELL <feitiço> [nome]` | the character learns the spell at level 1 |
 | `PETSRES <objeto>` | revives the object's pet (life 1) |
-| `SHOWMOUNT <nome>` | lists what the mount carries (here the mount carries no objects: only the header; the reference lists the objects of the mount's inventory, which does not exist here, T305) |
+| `SHOWMOUNT <nome>` | lists what the mount carries (here the mount carries no objects: only the header; the reference lists the objects of the mount's inventory, which does not exist here) |
 | `ERASEMAP`, `ERASEALLMAP` | erase the objects on the map's floor / on all maps |
 | `ADDTRIGGER <mapa>,<célula>`, `DELTRIGGER <célula>` | step trigger that leads elsewhere / erases the cell's triggers |
 | `SAVETHAT` (`STRIGGER`), `APPLYTHAT`, `APTRIGGER` | saves the place; trigger from here to the saved place; from the saved place to here |
@@ -273,7 +273,7 @@ redone, end of fight).
 | `ADDSF`, `RSF`, `MSF <de> <para>`, `SF <n>`, `ISSF <n>`, `SHOWSF`, `HAVESF` | placement schemes: create from the map, erase the map's one, swap one for another, give to the map, see if it fits, list, see the map's one |
 | `DALLSFBUG`, `APPLYALEASF` | removes the bad cells from maps with monsters / gives a scheme that fits to maps without cells |
 | `GETCASES` (`B1`), `A1`, `C1` | captures the cells that whoever types walks over (on and off); cell of the mounts' pen; object cells of the pen |
-| `FLOOD <nome> <n>` | only checks the words and refuses (the server never opens pages on the player's computer); the reference has no such command, so there is no behavior to port (T305) |
+| `FLOOD <nome> <n>` | only checks the words and refuses (the server never opens pages on the player's computer); the reference has no such command, so there is no behavior to port |
 | `MUTEIP <nome> <min>`, `UNMUTEIP <nome>` | silences / frees all the accounts that play from the character's address |
 | `BANIP <nome>`, `BANBYIP <ip>`, `UNBANIP <nome ou ip>` | bans the address (and the accounts online from it) / bans the given address / removes the ban |
 
@@ -281,18 +281,18 @@ redone, end of fight).
 stays stored for `RETURNTP`. The placement, NPC, shop, placed groups and trigger adjustments last while the server
 runs.
 
-Pending items of batch 3: solved in batch 4 (§11), except `GSMOBSUBAREA` and `ADDMOBSUBAREA`, which only store the numbers (the
+Pending items of set 3: solved in set 4 (§11), except `GSMOBSUBAREA` and `ADDMOBSUBAREA`, which only store the numbers (the
 group draw does not read them), and the pen cells of `A1` and `C1`, which do not yet enter the real pen.
 
 ## 11. Batch 4 (T296, 18/12/2026): the last commands and the real effects
 
-With this batch the catalog closes at 158 of 158 commands (module `session/console_lot4.rs`; one test per command).
+With this set the catalog closes at 158 of 158 commands (module `session/console_lot4.rs`; one test per command).
 
 Administrator:
 
 | Command | What it does |
 |---|---|
-| `GETAREA` | shows the map sub-area of whoever types, the area (sub-area table) and the super-area (positions from the language file); what the data does not bring stays at -1 (T305) |
+| `GETAREA` | shows the map sub-area of whoever types, the area (sub-area table) and the super-area (positions from the language file); what the data does not bring stays at -1 |
 | `ITEMTYPE <tipos>` | lists the equipment models of the given types, level 2 to 50, without types 23 and 18 |
 | `LINEM <monstro>,<nível>` | builds the group line `\|monstro,nível\|` |
 
@@ -301,14 +301,14 @@ Player:
 | Command | What it does |
 |---|---|
 | `.groupe` | puts into a group the characters in play at the same address as whoever types (`Parties::join`, without an invitation) |
-| `.event` | enters the open event (`Events`: open, full, same network, already started); the event itself has no games yet (the reference has two and reads the table of a database that the package does not bring; marked, T305) |
+| `.event` | enters the open event (`Events`: open, full, same network, already started); the event itself has no games yet (the reference has two and reads the table of a database that the package does not bring; marked as such) |
 | `.auction [mostrar\|preço]` | the auctioneer's sale queue: up to 3 per seller, price from 10 to 1.000.000; the exchange with the auctioneer is not done, the "aberto" state is marked by code |
 | `.master [nome]` | turns master mode on and off, or passes the leadership to another group member; notifies the group |
 | `.pass` | turns on and off, for the follower, the option to pass the turn |
 | `.interval <s>` | the follower's interval, from 1 to 29 seconds (other values are refused) |
 
 Master mode: whoever has the mode on takes the group's followers to the same map and cell on each map change
-(`Order::Teleport`). When the master enters a fight that already exists (`GA903`), each follower on the same map and outside a fight receives `Order::JoinFight` and enters the same fight after the seconds of its `.interval` (T305). Leaving the group, or changing the leader, erases the master and the options of whoever leaves. Substitute: `.pass` only stores the option.
+(`Order::Teleport`). When the master enters a fight that already exists (`GA903`), each follower on the same map and outside a fight receives `Order::JoinFight` and enters the same fight after the seconds of its `.interval`. Leaving the group, or changing the leader, erases the master and the options of whoever leaves. Substitute: `.pass` only stores the option.
 
 Real effects (before, they only stored the signal), each with a test:
 

@@ -1,6 +1,6 @@
 # 49 — Saving the players' state (embedded database)
 
-Author's decision (27/11): player state now lives in an embedded database, written in pure Rust, with no C dependency:
+Decision: player state lives in an embedded database written in pure Rust, with no C dependency:
 **redb**. The game data (spells, monsters, maps, recipes, world zaaps… read only, produced by the importer) keep living in text files
 and do not change place.
 
@@ -74,8 +74,8 @@ Version 2 of the item record appends the forge-magic well (i32) after the effect
 `crates/store` (crate `store`, depends only on `redb`; `redb` 5.0.0 is the current version on crates.io). It does not know the
 game's types: it offers simple records.
 
-- `Store::open(caminho)` creates the file and the tables if missing; `Store::in_memory()` for tests.
-- `Store::load()` reads everything in one read transaction and returns a `State` (accounts, characters, crafts, items, banks,
+- `Store::open(caminho)` creates the file and the tables if missing; `Store::in_memory` for tests.
+- `Store::load` reads everything in one read transaction and returns a `State` (accounts, characters, crafts, items, banks,
   zaaps).
 - `Store::save_players(&Players)` deletes and rewrites the player tables (`character`, `jobs`, `item`, `bank`, `zaaps`)
   **in a single transaction**. The accounts are not touched.
