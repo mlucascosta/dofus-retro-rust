@@ -157,6 +157,33 @@ fn settle_gains(
     notices
 }
 
+/// The one quest this dialog may start from the port table, unless this NPC already gives a quest (author 20/12/2026,
+/// spec 46 §28). `allow_bring` is false on a script: the script already chose its branch, so a bring row is skipped.
+fn table_port(
+    world: &World,
+    id: CharacterId,
+    model: u32,
+    allow_bring: bool,
+) -> Option<(u32, crate::quests::DialogPort)> {
+    if world.dialogs.gives_quest(model) {
+        return None;
+    }
+    let (level, facts) = super::quests::opening_facts(world, id);
+    let name = world.characters.get(id).map(|c| c.name.clone());
+    let books = &world.quest_books;
+    let inventories = &world.inventories;
+    books.dialog_port(id, model, level, &facts, |item, count| {
+        if !allow_bring {
+            return false;
+        }
+        let Some(name) = name.as_deref() else {
+            return false;
+        };
+        let held: u32 = inventories.of(name).iter().filter(|i| i.model == item).map(|i| i.quantity).sum();
+        held >= count
+    })
+}
+
 /// A message with a code and, optionally, its parameters (`Im<code>;<params>`).
 pub(super) fn im_message(code: &str, params: Option<String>) -> ServerMessage {
     ServerMessage::Info { code: code.to_owned(), params }
@@ -212,19 +239,63 @@ impl Session {
         self.talk = Some(question);
         let mut messages = vec![ServerMessage::DialogStarted(actor), shown];
         if let Some(id) = self.selected {
-            let mut gains = Vec::new();
             if let Some(model) = model {
-                gains.extend(world.quest_books.talk(id, model));
-                messages.extend(self.deliver_quest_items(id, model, world, &mut gains, None));
-            }
-            // the reference moves a step on as soon as its last objective is done, whoever the NPC is
-            let moved: Vec<u32> = gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
-            messages.extend(super::quests::quest_notices(world, id, gains));
-            for quest in moved {
-                world.quest_books.advance(id, quest);
+                let (extra, gains) = self.port_on_open(id, model, world, true);
+                messages.extend(extra);
+                // the reference moves a step on as soon as its last objective is done, whoever the NPC is
+                let moved: Vec<u32> =
+                    gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
+                messages.extend(super::quests::quest_notices(world, id, gains));
+                for quest in moved {
+                    world.quest_books.advance(id, quest);
+                }
             }
         }
         Reply { messages, close: false }
+    }
+
+    /// Starts at most one quest from the port table around this talk (author 20/12/2026, spec 46 §28). An `auto` talk
+    /// starts before the talk, so the talk counts. An `npc` row starts after the talk and the delivery, so that talk
+    /// marks nothing of the new quest. A first step with more than one objective does not finish in this same action.
+    fn port_on_open(
+        &mut self,
+        id: CharacterId,
+        model: u32,
+        world: &mut World,
+        allow_bring: bool,
+    ) -> (Vec<ServerMessage>, Vec<crate::quests::QuestGain>) {
+        let port = table_port(world, id, model, allow_bring);
+        let mut gains = Vec::new();
+        let mut messages = Vec::new();
+        match port {
+            Some((quest, crate::quests::DialogPort::Talk)) => {
+                let started = super::quests::begin_listed(world, id, &[quest]);
+                messages.extend(super::quests::start_notices(&started));
+                gains.extend(world.quest_books.talk(id, model));
+                if allow_bring {
+                    messages.extend(self.deliver_quest_items(id, model, world, &mut gains, None));
+                }
+                world.quest_books.withhold_wide_start(id, &started, &mut gains);
+            }
+            Some((quest, crate::quests::DialogPort::Bring { .. })) => {
+                gains.extend(world.quest_books.talk(id, model));
+                let started = super::quests::begin_listed(world, id, &[quest]);
+                messages.extend(super::quests::start_notices(&started));
+                messages.extend(self.deliver_quest_items(id, model, world, &mut gains, None));
+                world.quest_books.withhold_wide_start(id, &started, &mut gains);
+            }
+            other => {
+                gains.extend(world.quest_books.talk(id, model));
+                if allow_bring {
+                    messages.extend(self.deliver_quest_items(id, model, world, &mut gains, None));
+                }
+                if let Some((quest, crate::quests::DialogPort::Npc)) = other {
+                    let started = super::quests::begin_listed(world, id, &[quest]);
+                    messages.extend(super::quests::start_notices(&started));
+                }
+            }
+        }
+        (messages, gains)
     }
 
     /// Opens a dialog with an NPC that has a script (spec 41 §4h2): the first rule for answer 0 decides. None when no
@@ -234,8 +305,11 @@ impl Session {
         world.dialogs.scripts.pick(npc, 0, |state| script_holds(world, id, state))?;
         let mut messages = vec![ServerMessage::DialogStarted(actor)];
         // The rule is chosen before the talk objective is marked, so `todo` still sees it open on the first visit.
+        // A port start waits until after the script, so `avail` still sees the quest free. A bring row is not a
+        // candidate here: the script already chose its branch (spec 46 §28).
         messages.extend(self.script_run(npc, 0, world).messages);
-        let gains = world.quest_books.talk(id, npc);
+        let (extra, gains) = self.port_on_open(id, npc, world, false);
+        messages.extend(extra);
         // the reference moves a step to the next one as soon as its last objective is done, paid or not, so a talk that
         // ends a step does not wait for a second one
         let moved: Vec<u32> = gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
@@ -470,12 +544,12 @@ impl Session {
                         };
                         self.talk = Some(dialog);
                         self.script = Some((774, vec![7655]));
-                        return self.with_answer_marks(answer, reply, world);
+                        return self.with_answer_marks(Some(npc), answer, reply, world);
                     }
                 }
             }
             let reply = self.script_run(npc, answer, world);
-            return self.with_answer_marks(answer, reply, world);
+            return self.with_answer_marks(Some(npc), answer, reply, world);
         }
         if let Some(npc) = self.keeper_leaves_by(question, answer, world).filter(|_| self.talk == Some(question)) {
             self.talk = None;
@@ -501,20 +575,29 @@ impl Session {
             return self.bank_open(world);
         }
         let reply = self.answer_actions(answer, world);
-        self.with_answer_marks(answer, reply, world)
+        self.with_answer_marks(self.keeper_model, answer, reply, world)
     }
 
     /// Marks the generic objectives of the current steps that ask for `answer` (spec 41 §26 stand-in table). Their
     /// notices go in the reply before the end of the dialog; a step they complete moves the quest on at once.
-    fn with_answer_marks(&mut self, answer: u32, mut reply: Reply, world: &mut World) -> Reply {
+    fn with_answer_marks(&mut self, npc: Option<u32>, answer: u32, mut reply: Reply, world: &mut World) -> Reply {
         let Some(id) = self.selected else {
             return reply;
         };
-        let gains = world.quest_books.answer(id, answer);
-        if gains.is_empty() {
+        // An NPC that already gives a quest keeps its current answers: no port start on them (spec 46 §28).
+        let started = if npc.is_some_and(|model| world.dialogs.gives_quest(model)) {
+            Vec::new()
+        } else {
+            let candidates = world.quest_books.answer_starts(answer);
+            super::quests::begin_listed(world, id, &candidates)
+        };
+        let mut gains = world.quest_books.answer(id, answer);
+        world.quest_books.withhold_wide_start(id, &started, &mut gains);
+        if started.is_empty() && gains.is_empty() {
             return reply;
         }
-        let notices = settle_gains(world, id, gains);
+        let mut notices = super::quests::start_notices(&started);
+        notices.extend(settle_gains(world, id, gains));
         let at = reply.messages.iter().position(|m| *m == ServerMessage::DialogEnded).unwrap_or(reply.messages.len());
         reply.messages.splice(at..at, notices);
         reply

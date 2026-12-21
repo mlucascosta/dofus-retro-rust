@@ -104,7 +104,7 @@ pub fn advance(
         };
         let (a, fps) = {
             let f = rec.sheet(sheet);
-            (f.animations[anim].clone(), if f.frames_per_second > 0.0 { f.frames_per_second } else { 12.0 })
+            (f.animations[anim].clone(), crate::animation::PLAYER_FRAME_RATE)
         };
         e.particles = particles_at(e, rec, sheet, effect.as_ref(), now_ms);
         e.spawned = true;
@@ -149,7 +149,7 @@ pub fn draw(c: &mut Scene, rec: &mut Resources, game: &GameState) {
         if !e.done {
             let (a, fps) = {
                 let f = rec.sheet(sheet);
-                (f.animations[anim].clone(), if f.frames_per_second > 0.0 { f.frames_per_second } else { 12.0 })
+                (f.animations[anim].clone(), crate::animation::PLAYER_FRAME_RATE)
             };
             let frame = e.animator.frame(&a, fps, game.now_ms);
             if let Some(mut p) = rec.piece(sheet, anim, frame) {

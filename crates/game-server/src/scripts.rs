@@ -136,6 +136,13 @@ impl Scripts {
         self.rules.contains_key(&npc)
     }
 
+    /// True when a rule of this NPC starts a quest (`quest:`), in the main steps or after a failed bring or take.
+    pub fn starts_quest(&self, npc: u32) -> bool {
+        self.rules.get(&npc).is_some_and(|rules| {
+            rules.iter().any(|rule| rule.steps.iter().chain(&rule.otherwise).any(|step| matches!(step, Step::Quest(_))))
+        })
+    }
+
     /// The first rule of the NPC whose state `holds` and whose answer is `answer` (or any).
     pub fn pick(&self, npc: u32, answer: u32, holds: impl Fn(State) -> bool) -> Option<&Rule> {
         self.rules

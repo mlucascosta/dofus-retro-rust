@@ -326,8 +326,12 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 }
             }
             own.extend(super::pet::pet_eats_souls(world, me, &killed, super::pet::now(world)));
+            // an `auto` quest whose first step this kill would mark starts first, then the kill counts (spec 46 §28)
+            let started = super::quests::begin_listed(world, me, &world.quest_books.kill_starts(&killed));
+            own.extend(super::quests::start_notices(&started));
             // defeating that many of a model marks the objective for every winner, mates or not (spec 41 §26, spec 50 T208)
-            let gains = world.quest_books.defeat(me, &killed);
+            let mut gains = world.quest_books.defeat(me, &killed);
+            world.quest_books.withhold_wide_start(me, &started, &mut gains);
             // the reference moves a step on as soon as its last objective is done, a win included
             let moved: Vec<u32> = gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
             own.extend(super::quests::quest_notices(world, me, gains));
@@ -344,9 +348,13 @@ pub(super) fn conclude(world: &mut World, fight: Fight) -> Vec<(i64, Vec<ServerM
                 returns.insert(hero, place);
             }
         }
-        // winning a duel marks the duel objective of the quest (spec 31 §24)
+        // winning a duel marks the duel objective of the quest (spec 31 §24). An `auto` quest whose first step is a
+        // duel starts on that same win (spec 46 §28).
         if pvp == Some(crate::pvp::PvpKind::Challenge) && !hero_lost(hero) && !fight.has_left(hero) {
-            let gains = world.quest_books.duel_won(me);
+            let started = super::quests::begin_listed(world, me, &world.quest_books.duel_starts());
+            own.extend(super::quests::start_notices(&started));
+            let mut gains = world.quest_books.duel_won(me);
+            world.quest_books.withhold_wide_start(me, &started, &mut gains);
             let moved: Vec<u32> = gains.iter().filter(|g| g.reward.is_some() && !g.finished).map(|g| g.quest).collect();
             own.extend(super::quests::quest_notices(world, me, gains));
             for quest in moved {

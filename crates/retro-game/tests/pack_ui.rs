@@ -240,14 +240,15 @@ fn spell_effect_plays_and_ends() {
     game.apply(&S::read("GA;300;1;1,200,900,1,").unwrap());
     assert_eq!(game.effects.len(), 1);
     assert_eq!((game.effects[0].animation, game.effects[0].to), (900, 200));
-    // 6 frames at 12 per second, end event on frame 5: still playing at 200 ms, gone at 500 ms
-    game.advance(&mut rec, 200);
+    // 6 frames played at the program's 60 a second (the sheet says 12), end event on frame 5 (83 ms): still playing at
+    // 50 ms, gone at 100 ms
+    game.advance(&mut rec, 50);
     assert_eq!(game.effects.len(), 1);
-    game.advance(&mut rec, 500);
+    game.advance(&mut rec, 100);
     assert!(game.effects.is_empty(), "the end event removes the effect");
     // an animation the pack does not have ends at once
     game.apply(&S::read("GA;300;1;1,200,4242,1,").unwrap());
-    game.advance(&mut rec, 520);
+    game.advance(&mut rec, 120);
     assert!(game.effects.is_empty());
     let _ = std::fs::remove_dir_all(&p);
 }

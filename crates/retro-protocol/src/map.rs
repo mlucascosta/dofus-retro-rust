@@ -164,11 +164,13 @@ impl Actor {
         };
         field::<u8>(&self.fields, at).filter(|t| *t < 2)
     }
-    /// Mount (mounted character): the field as it came, empty when on foot.
+    /// Mount (mounted character): the field as it came, empty when on foot. On the map it is the third field from the
+    /// end; a fight line ends with the side and carries the mount colors after it only when the fighter rides.
     pub fn mount(&self) -> Option<&str> {
         match self.kind()? {
             ActorKind::Character { .. } => {
-                self.fields.get(self.fields.len().checked_sub(3)?).map(String::as_str).filter(|s| !s.is_empty())
+                let at = if self.fields.len() >= 25 { 25 } else { self.fields.len().checked_sub(3)? };
+                self.fields.get(at).map(String::as_str).filter(|s| !s.is_empty())
             }
             _ => None,
         }
@@ -780,11 +782,22 @@ mod fight_team_tests {
     }
 
     #[test]
+    fn a_fighter_on_foot_has_no_mount_and_a_riding_one_has_the_colors_after_its_side() {
+        let on_foot = Actor::read("325;1;0;1;Hero;8;80^100;0;200;0,0,0,201;-1;-1;-1;;1033;0;0;0;0;0;0;0;0;0;0");
+        assert_eq!(on_foot.fight_team(), Some(0));
+        assert_eq!(on_foot.mount(), None, "a resistance of the fight line is no mount");
+        let riding = Actor::read("325;1;0;1;Hero;8;80^100;0;200;0,0,0,201;-1;-1;-1;;1033;0;0;0;0;0;0;0;0;0;1;a,b,c");
+        assert_eq!(riding.fight_team(), Some(1));
+        assert_eq!(riding.mount(), Some("a,b,c"));
+        let map = Actor::read("409;1;0;1;Hero;8;80^100;0;0,0,0,0;-1;-1;-1;,,,,;0;;;;;0;;0;");
+        assert_eq!(map.mount(), None);
+    }
+
+    #[test]
     fn a_character_line_of_a_fight_has_its_colors_and_accessories_one_field_after_the_map_line() {
         use crate::ids::Color;
-        let fight = Actor::read(
-            "411;1;0;1;Hero;8;80^100;0;200;0,0,0,201;ff0000;-1;a0b0c;1f4,2a,,,;50;6;3;0;0;0;0;0;0;0;0",
-        );
+        let fight =
+            Actor::read("411;1;0;1;Hero;8;80^100;0;200;0,0,0,201;ff0000;-1;a0b0c;1f4,2a,,,;50;6;3;0;0;0;0;0;0;0;0");
         assert_eq!(fight.colors(), Some([Color(Some(0xff0000)), Color(None), Color(Some(0xa0b0c))]));
         assert_eq!(fight.accessories(), vec![Some(0x1f4), Some(0x2a), None, None, None]);
         let map = Actor::read("309;1;0;1;N;8;80^100;0;0,0,0,0;ff0000;-1;a0b0c;1f4,2a,,,;0;;;;;0;;0;");

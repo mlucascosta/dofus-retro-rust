@@ -158,6 +158,42 @@ impl Dialogs {
         }
     }
 
+    /// True when this NPC model already gives a quest: a reachable answer runs `M`, or a script rule of this NPC has a
+    /// `quest:` step. Those models start nothing from `missoes-inicio.txt` (author 20/12/2026, spec 46 §28). A question
+    /// the dialog table does not hold is not walked.
+    pub fn gives_quest(&self, model: u32) -> bool {
+        if self.scripts.starts_quest(model) {
+            return true;
+        }
+        let Some(first) = self.start(model) else {
+            return false;
+        };
+        let mut queue = vec![first];
+        let mut seen = Vec::new();
+        while let Some(question) = queue.pop() {
+            if seen.contains(&question) {
+                continue;
+            }
+            seen.push(question);
+            let Some(row) = self.questions.get(&question) else {
+                continue;
+            };
+            if let Some(other) = row.if_false {
+                queue.push(other);
+            }
+            for answer in &row.answers {
+                for action in self.actions(*answer) {
+                    match action {
+                        Action::StartQuest(_) => return true,
+                        Action::Ask(next) => queue.push(*next),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// The first question of an NPC model, when the model has a dialog whose question is in the table.
     pub fn start(&self, model: u32) -> Option<u32> {
         self.starts.get(&model).copied().filter(|q| self.questions.contains_key(q))

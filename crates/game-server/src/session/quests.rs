@@ -6,6 +6,33 @@ use super::*;
 use crate::experience::MAX_LEVEL;
 use crate::quests::{QuestGain, Reward};
 
+/// The quests of `quests` that the port start table actually starts, in that order (spec 46 §28). A quest below its
+/// minimum level, one whose `Q` condition does not hold, or one [`crate::quests::QuestBooks::begin`] refuses, is left
+/// out.
+pub(super) fn begin_listed(world: &World, id: CharacterId, quests: &[u32]) -> Vec<u32> {
+    if quests.is_empty() {
+        return Vec::new();
+    }
+    let (level, facts) = opening_facts(world, id);
+    world.quest_books.open_from_table(id, level, &facts, quests.iter().copied())
+}
+
+/// `Im054` for each quest [`begin_listed`] started, in that order.
+pub(super) fn start_notices(quests: &[u32]) -> Vec<ServerMessage> {
+    quests.iter().map(|quest| ServerMessage::Info { code: "054".to_owned(), params: Some(quest.to_string()) }).collect()
+}
+
+/// Level and condition facts for a port start. A missing character is level 1 with empty facts.
+pub(super) fn opening_facts(world: &World, id: CharacterId) -> (u32, crate::conditions::Facts) {
+    let Some(c) = world.characters.get(id) else {
+        return (1, crate::conditions::Facts::default());
+    };
+    let worn = worn_bonus(c, world.inventories, world.items);
+    let level = c.level;
+    let facts = facts_of(c, &worn, world.inventories, world.quest_books, &world.gathering.jobs);
+    (level, facts)
+}
+
 /// `Im055` for each quest that just gained an objective, then the step reward when that completed the step.
 /// A last step sends `Im056` before the reward (spec 41 §26).
 pub(super) fn quest_notices(world: &mut World, id: CharacterId, gains: Vec<QuestGain>) -> Vec<ServerMessage> {
@@ -116,7 +143,8 @@ mod tests {
     use super::*;
 
     use crate::items::ItemTable;
-    use crate::quests::{Objective, ObjectiveKind, Quest, QuestProgress, Reward, RewardItem, Step};
+    use crate::quests::{Objective, ObjectiveKind, Quest, QuestOpenings, QuestProgress, Reward, RewardItem, Step};
+    use crate::scripts::Scripts;
     use crate::session::test_support::*;
     use retro_game::pathfinding::{compress, find_path, PathOptions};
     use std::collections::{BTreeSet, HashSet};
@@ -8447,5 +8475,294 @@ mod tests {
         let hero = realm.characters.named("Herol").expect("Herol");
         assert_eq!(hero.xp, Some(xp_before + 105), "the 105 XP of the reward is added");
         assert!(hero.level >= 2, "the newborn reaches level 2: {}", hero.level);
+    }
+
+    fn info<'a>(code: &'a str, params: &'a str) -> impl Fn(&ServerMessage) -> bool + 'a {
+        move |m| matches!(m, ServerMessage::Info { code: c, params: Some(p) } if c == code && p == params)
+    }
+
+    /// Talking to 7001 starts the `npc` quest and that talk does not mark its talk objective. A generic objective met
+    /// by any dialog is listed first and does not take the slot. A second talk marks the objective and does not start
+    /// the quest again.
+    #[test]
+    fn talking_to_7001_starts_the_npc_quest_and_that_talk_does_not_mark_it() {
+        let (mut realm, mut bow) = talking();
+        realm.dialogs = Dialogs::parse("N7001:9001\nQ9001::9101\nR9101:X\n").unwrap();
+        realm
+            .quest_books
+            .table_mut()
+            .insert(lone(6, 60, Objective { id: 600, kind: ObjectiveKind::OnAnyOpen }, Reward::default(), None))
+            .expect("quest");
+        realm
+            .quest_books
+            .table_mut()
+            .insert(lone(2, 10, Objective { id: 200, kind: ObjectiveKind::Talk(7001) }, Reward::default(), None))
+            .expect("quest");
+        realm.quest_books.set_openings(QuestOpenings::parse("6:auto\n2:npc:7001\n").expect("starts"));
+        let opened = realm.handle(&mut bow, "DC-1").messages;
+        assert!(opened.iter().any(|m| matches!(m, ServerMessage::DialogStarted(-1))), "{opened:?}");
+        assert!(opened.iter().any(info("054", "2")), "the talk starts quest 2: {opened:?}");
+        assert!(opened.iter().all(|m| !info("054", "6")(m)), "quest 6 does not start: {opened:?}");
+        assert!(opened.iter().all(|m| !info("055", "2")(m)), "the start talk does not mark quest 2: {opened:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+2;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS2")), "QS2;0;0|10|200,0||");
+        assert!(realm.handle(&mut bow, "QS6").messages.is_empty(), "quest 6 is not in the book");
+        realm.handle(&mut bow, "DV");
+        let again = realm.handle(&mut bow, "DC-1").messages;
+        assert!(again.iter().any(info("055", "2")), "a later talk marks the objective: {again:?}");
+        assert!(again.iter().all(|m| !info("054", "2")(m)), "the quest does not start again: {again:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS2")), "QS2;0;0|10|200,1||");
+    }
+
+    /// One talk starts only the first quest in file order, not the lower id. The next talk starts the other one and
+    /// marks the quest that was already open.
+    #[test]
+    fn one_talk_starts_only_the_first_quest_in_file_order() {
+        let (mut realm, mut bow) = talking();
+        realm.dialogs = Dialogs::parse("N7001:9001\nQ9001::9101\nR9101:X\n").unwrap();
+        for (id, step, talk, later) in [(21, 210, 211, 212), (20, 200, 201, 202)] {
+            realm
+                .quest_books
+                .table_mut()
+                .insert(Quest {
+                    id,
+                    account: false,
+                    repeatable: false,
+                    order: None,
+                    requires: None,
+                    steps: vec![Step {
+                        id: step,
+                        objectives: vec![
+                            Objective { id: talk, kind: ObjectiveKind::Talk(7001) },
+                            Objective { id: later, kind: ObjectiveKind::Later },
+                        ],
+                        previous: None,
+                        next: None,
+                        question: None,
+                        reward: Reward::default(),
+                    }],
+                })
+                .expect("quest");
+        }
+        realm
+            .quest_books
+            .table_mut()
+            .insert(lone(6, 60, Objective { id: 600, kind: ObjectiveKind::OnAnyOpen }, Reward::default(), None))
+            .expect("quest");
+        realm.quest_books.set_openings(QuestOpenings::parse("6:auto\n21:npc:7001\n20:npc:7001\n").expect("starts"));
+        let opened = realm.handle(&mut bow, "DC-1").messages;
+        assert!(opened.iter().any(info("054", "21")), "file order starts 21: {opened:?}");
+        assert!(opened.iter().all(|m| !info("054", "20")(m) && !info("054", "6")(m)), "{opened:?}");
+        assert!(opened.iter().all(|m| !info("055", "21")(m)), "the start talk does not mark 21: {opened:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+21;0;;0;0");
+        realm.handle(&mut bow, "DV");
+        let again = realm.handle(&mut bow, "DC-1").messages;
+        assert!(again.iter().any(info("054", "20")), "the next talk starts 20: {again:?}");
+        assert!(again.iter().any(info("055", "21")), "the later talk marks 21: {again:?}");
+        assert!(again.iter().all(|m| !info("054", "21")(m)), "{again:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+20;0;;0;0|21;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS21")), "QS21;0;0|210|211,1;212,0||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS20")), "QS20;0;0|200|201,0;202,0||");
+    }
+
+    /// An NPC whose dialog or script already starts a quest starts nothing from the port table.
+    #[test]
+    fn an_npc_that_already_gives_a_quest_starts_nothing_from_the_table() {
+        let (mut realm, mut bow) = talking();
+        realm.dialogs = Dialogs::parse("N7001:9001\nQ9001::9101\nR9101:M8\n").unwrap();
+        assert!(realm.dialogs.gives_quest(7001));
+        realm
+            .quest_books
+            .table_mut()
+            .insert(lone(2, 10, Objective { id: 200, kind: ObjectiveKind::Talk(7001) }, Reward::default(), None))
+            .expect("quest");
+        realm
+            .quest_books
+            .table_mut()
+            .insert(lone(8, 80, Objective { id: 800, kind: ObjectiveKind::Later }, Reward::default(), None))
+            .expect("quest");
+        realm.quest_books.set_openings(QuestOpenings::parse("2:npc:7001\n").expect("starts"));
+        let opened = realm.handle(&mut bow, "DC-1").messages;
+        assert!(opened.iter().any(|m| matches!(m, ServerMessage::DialogStarted(-1))), "{opened:?}");
+        assert!(opened.iter().all(|m| !matches!(m, ServerMessage::Info { code, .. } if code == "054")), "{opened:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+");
+        realm.handle(&mut bow, "DV");
+
+        realm.dialogs = Dialogs::parse("N7001:9002\nQ9002::\n").unwrap();
+        realm.dialogs.scripts = Scripts::parse("7001|-|0|quest:8;ask:9002\n").unwrap();
+        assert!(realm.dialogs.gives_quest(7001));
+        let scripted = realm.handle(&mut bow, "DC-1").messages;
+        assert!(scripted.iter().any(info("054", "8")), "the script starts quest 8: {scripted:?}");
+        assert!(scripted.iter().all(|m| !info("054", "2")(m)), "the table does not start quest 2: {scripted:?}");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+8;0;;0;0");
+    }
+
+    /// Killing monster 9101 starts the `auto` quest and finishes it only when the first step has that one objective.
+    /// A second quest whose first step has two objectives that the same kill meets starts, stays open, and pays nothing.
+    /// Killing 9101 does not start the quest that asks for 9102.
+    #[test]
+    fn killing_9101_starts_the_auto_quest_and_finishes_it_only_for_a_single_objective() {
+        let (mut realm, grid, from, _old) = group_realm();
+        let map = realm.start.0;
+        let spawn = (0..grid.count() as i32)
+            .find(|c| {
+                *c != from
+                    && realm.maps.exit(map, *c).is_none()
+                    && find_path(&grid, from, *c, &PathOptions::default()).is_some()
+            })
+            .expect("a cell the character can walk to");
+        let table =
+            crate::monsters::Table::parse("9101:1:1:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::{spawn}@9101,1\n"))
+                .unwrap()
+                .with_sheets("9101:1:1:4:6:3:10:0,0,0,0,0,0,0:\n")
+                .unwrap();
+        realm.monsters = crate::monsters::Monsters::place(&table, &realm.maps, &crate::npcs::Npcs::default());
+        let group = realm.monsters.group(map, 0, 0, &realm.maps, &crate::npcs::Npcs::default()).expect("group").cell;
+        assert_eq!(group, spawn, "the group stands on the cell the table names");
+        realm.spells.table = crate::spells::SpellTable::parse("7:1:3:1:6:0:100,10,10\n").unwrap();
+        realm.spells.classes = crate::spells::ClassSpells::parse("2:7:1:1\n").unwrap();
+        realm
+            .quest_books
+            .table_mut()
+            .insert(lone(
+                3,
+                11,
+                Objective { id: 300, kind: ObjectiveKind::Defeat { model: 9101, count: 1 } },
+                Reward { xp: 7, ..Reward::default() },
+                None,
+            ))
+            .expect("quest");
+        realm
+            .quest_books
+            .table_mut()
+            .insert(lone(
+                4,
+                12,
+                Objective { id: 400, kind: ObjectiveKind::Defeat { model: 9102, count: 1 } },
+                Reward::default(),
+                None,
+            ))
+            .expect("quest");
+        realm
+            .quest_books
+            .table_mut()
+            .insert(Quest {
+                id: 5,
+                account: false,
+                repeatable: false,
+                order: None,
+                requires: None,
+                steps: vec![Step {
+                    id: 13,
+                    objectives: vec![
+                        Objective { id: 500, kind: ObjectiveKind::Defeat { model: 9101, count: 1 } },
+                        Objective { id: 501, kind: ObjectiveKind::DefeatAll(&[(9101, 1)]) },
+                    ],
+                    previous: None,
+                    next: None,
+                    question: None,
+                    reward: Reward { xp: 9, ..Reward::default() },
+                }],
+            })
+            .expect("quest");
+        realm.quest_books.set_openings(QuestOpenings::parse("3:auto\n4:auto\n5:auto\n").expect("starts"));
+        let (tx, _rx) = std::sync::mpsc::channel();
+        realm.presence.open(1, tx);
+        let mut bow = log_in(&mut realm, 1);
+        realm.handle(&mut bow, "GI");
+        realm.handle(&mut bow, &format!("GA001{}", walk_to(&grid, from, group)));
+        let fought = realm.handle(&mut bow, "GKK1").messages;
+        let places = fought
+            .iter()
+            .find_map(|m| match m {
+                ServerMessage::FightPlaces(places) => Some(places.teams[0].clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the cells of the team: {fought:?}"));
+        let fight_id = bow.fight.expect("the fight goes on");
+        let foe_cell = realm
+            .fights
+            .get(fight_id)
+            .expect("the fight goes on")
+            .fighters
+            .iter()
+            .find(|f| f.template == Some(9101))
+            .map(|f| f.cell)
+            .expect("monster 9101");
+        let life = realm
+            .fights
+            .get(fight_id)
+            .expect("the fight")
+            .fighters
+            .iter()
+            .find(|f| f.template == Some(9101))
+            .expect("monster")
+            .life;
+        assert_eq!(life, 4, "the sheet's life, not a life chosen in the test");
+        let mine = join_places(&places)
+            .into_iter()
+            .filter(|cell| *cell != foe_cell)
+            .max_by_key(|cell| grid.distance(*cell, foe_cell))
+            .expect("a cell of the team");
+        realm.handle(&mut bow, &format!("Gp{mine}"));
+        realm.handle(&mut bow, "GR1");
+        let snapshot = |realm: &Realm, fight: FightId| {
+            let fight = realm.fights.get(fight).expect("the fight goes on");
+            let hero = fight.fighters.iter().find(|f| f.team == 0).expect("the character");
+            let monster = fight.fighters.iter().find(|f| f.template == Some(9101)).expect("the monster");
+            let occupied: HashSet<i32> = fight.fighters.iter().map(|f| f.cell).filter(|c| *c != hero.cell).collect();
+            (hero.cell, hero.mp, monster.cell, occupied)
+        };
+        let mut ending = Vec::new();
+        for _ in 0..30 {
+            if bow.fight.is_none() {
+                break;
+            }
+            let fight_id = bow.fight.expect("the fight goes on");
+            let (mine, mp, foe, occupied) = snapshot(&realm, fight_id);
+            if !(1..=6).contains(&grid.distance(mine, foe)) {
+                let path = fight_step(&grid, &occupied, mine, foe, mp)
+                    .unwrap_or_else(|| panic!("no fight step from {mine} toward {foe} with {mp} MP"));
+                let moved = realm.handle(&mut bow, &format!("GA001{path}")).messages;
+                assert!(
+                    moved.iter().any(|m| matches!(m, ServerMessage::Movement { .. })),
+                    "the character walks the fight grid: {moved:?}"
+                );
+            }
+            if bow.fight.is_none() {
+                break;
+            }
+            let fight_id = bow.fight.expect("the fight goes on");
+            let (mine, _, foe, _) = snapshot(&realm, fight_id);
+            if (1..=6).contains(&grid.distance(mine, foe)) {
+                ending = realm.handle(&mut bow, &format!("GA3007;{foe}")).messages;
+                if bow.fight.is_none() {
+                    break;
+                }
+            }
+            if bow.fight.is_some() {
+                realm.handle(&mut bow, "Gt");
+            }
+        }
+        assert!(bow.fight.is_none(), "the cast killed monster 9101: {ending:?}");
+        assert!(ending.iter().any(|m| matches!(m, ServerMessage::FightEnded { .. })), "the fight ends: {ending:?}");
+        let at = |code: &str, params: &str| {
+            ending
+                .iter()
+                .position(|m| matches!(m, ServerMessage::Info { code: c, params: Some(p) } if c == code && p == params))
+        };
+        let started = at("054", "3").unwrap_or_else(|| panic!("the kill starts quest 3: {ending:?}"));
+        let marked = at("055", "3").unwrap_or_else(|| panic!("the kill marks the objective: {ending:?}"));
+        let finished = at("056", "3").unwrap_or_else(|| panic!("the only step ends the quest: {ending:?}"));
+        assert!(started < marked && marked < finished, "start, then the objective, then the end");
+        assert!(at("054", "5").is_some(), "the kill also starts the two-objective quest: {ending:?}");
+        assert!(at("055", "5").is_some(), "the kill marks that quest: {ending:?}");
+        assert!(at("056", "5").is_none(), "a step with two objectives does not finish: {ending:?}");
+        assert!(at("08", "7").is_some(), "the single-objective step pays its 7 experience: {ending:?}");
+        assert!(at("08", "9").is_none(), "the two-objective step pays nothing: {ending:?}");
+        assert!(at("054", "4").is_none(), "killing 9101 does not start the quest that asks for 9102");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QL")), "QL+3;1;;0;0|5;0;;0;0");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS3")), "QS3;0;0|11|300,1||");
+        assert_eq!(wrote(&realm.handle(&mut bow, "QS5")), "QS5;0;0|13|500,1;501,1||");
     }
 }

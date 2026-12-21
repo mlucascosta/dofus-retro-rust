@@ -179,6 +179,8 @@ fn player(volume: u8) -> Box<dyn SoundPlayer> {
             Err(e) => eprintln!("{}", texts::no_sound(&e)),
         }
     }
+    #[cfg(not(feature = "sound"))]
+    let _ = volume; // without sound there is nothing to set the volume of
     Box::new(SilentPlayer::default())
 }
 

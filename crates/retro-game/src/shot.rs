@@ -604,7 +604,7 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     } else {
         rec.sheet_at(&format!("feiticos/{nested}")).map_or(0, |f| {
             let sheet = rec.sheet(f);
-            let fps = if sheet.frames_per_second > 0.0 { sheet.frames_per_second } else { 12.0 };
+            let fps = crate::animation::PLAYER_FRAME_RATE;
             let n = sheet.animations.first().map_or(1, |a| a.frames.len());
             (n as f64 / fps * 500.0) as u64
         })

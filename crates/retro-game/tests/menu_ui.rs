@@ -192,8 +192,7 @@ fn the_heart_and_the_circle_of_the_bar_are_drawn_over_the_chat_mold() {
     let items = scene.items();
     let chat_top = items.iter().filter(|(o, _)| o.depth == 2).count();
     // the parts of the bar above the chat come in a pass of their own, after the chat's items in the draw order
-    let over: Vec<usize> =
-        items.iter().enumerate().filter(|(_, (o, _))| o.depth == 3).map(|(i, _)| i).collect();
+    let over: Vec<usize> = items.iter().enumerate().filter(|(_, (o, _))| o.depth == 3).map(|(i, _)| i).collect();
     assert!(chat_top > 0 && over.len() > 5, "chat items {chat_top}, bar items over it {}", over.len());
     let last_chat = items.iter().rposition(|(o, _)| o.depth == 2).unwrap();
     assert!(over.iter().filter(|i| **i > last_chat).count() > 5);
