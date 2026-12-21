@@ -24,13 +24,13 @@ it limits members to 40 plus the guild level.
 
 ### 1.2 Messages and rights
 
-From the client: `gC<fundo>|<cor>|<símbolo>|<cor>|<nome>` (create; the four numbers are in base 10), `gV` (closes the
-creation panel), `gIG`, `gIM`, `gIB` (ask for the guild in general, the members, and the bonus panel), `gJR<nome>`,
-`gJK<id>`, `gJE<id>` (invite, accept, decline), `gK<nome>` (expel; with one's own name, leaves), and
-`gP<id>|<patente>|<xp>|<direitos>` (changes a member's rank, share of experience, and rights).
+From the client: `gC<background>|<colour>|<symbol>|<colour>|<name>` (create; the four numbers are in base 10), `gV` (closes the
+creation panel), `gIG`, `gIM`, `gIB` (ask for the guild in general, the members, and the bonus panel), `gJR<name>`,
+`gJK<id>`, `gJE<id>` (invite, accept, decline), `gK<name>` (expel; with one's own name, leaves), and
+`gP<id>|<rank>|<xp>|<rights>` (changes a member's rank, share of experience, and rights).
 
-From the server: `gn` (opens the creation panel); `gC<resposta>` (`K` created; `Ea` already has a guild; `Ean` name
-refused; `Eae` crest in use); `gV` (closes the panel); `gS<nome>|<brasão em quatro campos>|<direitos em base 36>` (the
+From the server: `gn` (opens the creation panel); `gC<answer>` (`K` created; `Ea` already has a guild; `Ean` name
+refused; `Eae` crest in use); `gV` (closes the panel); `gS<name>|<crest in four fields>|<rights in base 36>` (the
 character is in the guild: when entering the game, when creating, when joining, and when its rights change); `gIG...`,
 `gIM+...`, `gJ...`, `gK...`.
 
@@ -59,10 +59,10 @@ served. An empty name is refused too. The name is refused (`gCEan`) when:
 - a guild with the same name already exists (case-insensitive);
 - it goes over 20 characters;
 - it contains `mj`, `modo`, `fuck` or `admin` (case-insensitive);
-- it has a character outside letters A-Z, hyphen, space and apostrophe. Hyphens and spaces added together pass three
-  when counting the fourth, which refuses the name (the game counts both in the same three-counter).
+- it has a character outside letters A-Z, hyphen, space and apostrophe. Hyphens and spaces together are counted in one counter, and a fourth one refuses
+  the name (the game counts both in the same counter).
 
-A crest already used by another guild refuses the creation with `gCEae`. The crest is stored as `fundo,cor,símbolo,cor`,
+A crest already used by another guild refuses the creation with `gCEae`. The crest is stored as `background,colour,symbol,colour`,
 with each number in base 36.
 
 On the guild temple map (map 2196), the creation requires the item guildalogema (model 1575), which is spent. On another
@@ -96,27 +96,27 @@ when it is stored.
 
 ### 1.5 Invite, accept, decline
 
-`gJR<nome>`: the target character must be in the game, and whoever invites must have a guild, otherwise `gJEu`. Refusals:
+`gJR<name>`: the target character must be in the game, and whoever invites must have a guild, otherwise `gJEu`. Refusals:
 
 - target in a fight: `gJEo` (the trade or dialogue state of another player is not visible here; §2.4);
 - target already with a guild: `gJEa`;
 - whoever invites has no right 8 and is not the leader: `gJEd`;
 - the guild already has 40 plus the guild's level in members: `Im155;<limite>`.
 
-Once the request is accepted, the two store each other's invitation. Whoever invites receives `gJR<nome>`, and the target
-receives `gJr<id>|<nome>|<guilda>`. `gJK<id>`, with the id of the inviter, joins their guild with rank 0, share 0, and rights
-0. The inviter receives `gJKa<nome>`; the new member receives `gS` and `gJKj`. `gJE<id>` makes whoever invited receive
+Once the request is accepted, the two store each other's invitation. Whoever invites receives `gJR<name>`, and the target
+receives `gJr<id>|<name>|<guild>`. `gJK<id>`, with the id of the inviter, joins their guild with rank 0, share 0, and rights
+0. The inviter receives `gJKa<name>`; the new member receives `gS` and `gJKj`. `gJE<id>` makes whoever invited receive
 `gJEc`. On refusal, the server erases the invitation. The game does not; only a forged packet would notice the difference.
 
 ### 1.6 Expel and leave
 
-`gK<nome>`:
+`gK<name>`:
 
 - target from another guild: `gKEa`;
 - whoever does not have right 16, and is not the target: `gKEd`;
 - target different from whoever asks: the leader cannot be expelled (nothing happens). Otherwise the target leaves;
-  whoever asked receives `gKK<quem pediu>|<nome>`, and the target, if it is in the game, receives `gKK<quem pediu>`;
-- target equal to whoever asks: leaves the guild, with `gKK<nome>|<nome>`. The leader leaves only when it is the only
+  whoever asked receives `gKK<who asked>|<name>`, and the target, if it is in the game, receives `gKK<who asked>`;
+- target equal to whoever asks: leaves the guild, with `gKK<name>|<name>`. The leader leaves only when it is the only
   member; otherwise the game shows a fixed text (not ported, §1.10).
 
 A guild left without members is erased, with its collectors (§3).
@@ -140,8 +140,8 @@ guild: `gKEa`.
 
 ### 1.8 Members panel (`gIM+`)
 
-One member per line: `id;nome;nível;figura;patente;experiência dada;parte;direitos;no jogo 1/0;alinhamento;horas desde a
-última conexão`. Rights are in decimal. Alignment is 0, because alignment does not exist in this server yet. Hours are the
+One member per line: `id;name;level;look;rank;experience given;share;rights;in game 1/0;alignment;hours since the
+last connection`. Rights are in decimal. Alignment is 0, because alignment does not exist in this server yet. Hours are the
 whole days since the last connection, times 24.
 
 ### 1.9 Storing
@@ -164,15 +164,15 @@ bonus points.
 ### 2.1 Experience given by members
 
 Each member has a share, from 0 to 90 percent (§1.7). When the character earns experience in a won fight, the share goes
-to the guild, and the character keeps the rest. The character's experience drops by `xp * parte / 100`, with the rest
+to the guild, and the character keeps the rest. The character's experience drops by `xp * share / 100`, with the rest
 truncated downward.
 
-What the guild receives is at most a tenth of what the character gave (`xp * parte / 100 * 0,10`). It falls with the
+What the guild receives is at most a tenth of what the character gave (`xp * share / 100 * 0,10`). It falls with the
 distance between the character's level and the guild's level:
 
 - from 0 to 9 levels: the maximum;
-- from 10 to 30 levels: the maximum minus `0,20 * máximo` for each whole ten of the distance;
-- from 31 to 69 levels: the maximum minus `0,10 * máximo` for each whole ten of `distância + 30`;
+- from 10 to 30 levels: the maximum minus `0,20 * maximum` for each whole ten of the distance;
+- from 31 to 69 levels: the maximum minus `0,10 * maximum` for each whole ten of `distância + 30`;
 - 70 or more: a tenth of the maximum.
 
 The value is rounded (half up). If it goes over 1,000,000, it is 1,486,215.
@@ -184,35 +184,35 @@ field, which is empty when the value is zero. The community describes the same r
 
 ### 2.2 Level
 
-The guild's experience table is the character's table times ten (the game's data says `mult(10, tabela do personagem)`).
+The guild's experience table is the character's table times ten (the game's data says `mult(10, character table)`).
 The guild levels up while its experience reaches the end of the level it is at, up to level 200. Each level gives 5 bonus
 points. Without a table, the level does not change. The game has 200 levels in the table, so the cap of 200 matters only
 with short tables.
 
 ### 2.3 Bonuses
 
-Only whoever has right 2, or is the leader, spends points. `gB<o quê>`:
+Only whoever has right 2, or is the leader, spends points. `gB<what>`:
 
 - `p` prospecting: 1 point, +1, up to 500;
 - `x` wisdom: 1 point, +1, up to 400;
 - `o` pods: 1 point, +20, up to 5000;
 - `k` one extra collector: 10 points, up to 50.
 
-`gb<feitiço>`: 5 points raise by 1 the level of one of the twelve collector spells (451 to 462), up to level 5. At level 5,
+`gb<spell>`: 5 points raise by 1 the level of one of the twelve collector spells (451 to 462), up to level 5. At level 5,
 nothing is taken and nothing is raised.
 
-After spending, the server sends `gIB` again: `coletores permitidos|coletores postos|100*nível|nível|pods|prospecção|sabedoria|coletores permitidos|pontos|preço do coletor|feitiço;nível|...`, with the spells in number order. `gIG` is `válida|nível|piso|experiência|teto`, with the floor and cap of the guild table.
+After spending, the server sends `gIB` again: `collectors allowed|collectors placed|100*level|level|pods|prospecting|wisdom|collectors allowed|points|collector price|spell;level|...`, with the spells in number order. `gIG` is `valid|level|floor|experience|cap`, with the floor and cap of the guild table.
 
 ### 2.4 Enclosures in the guild panel, and what is not ported
 
-The guild's enclosures are sent in the panel with the form `+<mapa>;<montarias>;<capacidade>|...`, one entry per enclosure.
+The guild's enclosures are sent in the panel with the form `+<map>;<mounts>;<capacity>|...`, one entry per enclosure.
 When the guild has none, the panel sends `null`. The enclosure rules are in spec 52, §7.
 
 Not ported in this section:
 
 - The panels of houses and of enclosures (`gIF`, `gIH`) are not answered. The panel of collectors (`gIT`) is in §3.5.
 - The trade or dialogue state of an invitee is not seen by whoever invites. The game says "ocupado" in that case.
-- The guilds 1 and 2 of the game (the alignment ones) have members without having them; there are no such guilds here.
+- The game's guilds 1 and 2 (the alignment ones) are not created here; there are no such guilds in this server.
 - Member alignment is always 0.
 
 ## 3. Collectors (percepteurs)
@@ -238,13 +238,13 @@ Then, in this order:
 1. kamas less than the price (1000 + 10 per guild level): `Im182`;
 2. the map already has a collector: `Im1168;1`;
 3. the guild already has all the collectors it can have (from the bonus points, §2.3): nothing;
-4. the map is waiting: `Im1167;<minutos que faltam>` (the guild's level times ten minutes, counted from the moment the
+4. the map is waiting: `Im1167;<minutes left>` (the guild's level times ten minutes, counted from the moment the
    previous collector was placed, in whole minutes).
 
 Placed: the price leaves the character's kamas (`As` again). The map starts waiting from now on. The collector is born on
 the character's cell, facing 3, with two name numbers drawn at random (1 to 129 and 1 to 227). Whoever is on the map
-receives the collector as an actor: `GM|+<célula>;3;0;<id>;<nome>;-6;6000^100;<nível>;<guilda>;<brasão>`. Each member in the
-game receives `gITM` (the panel, §3.5) and `gT S<nome>|<mapa>|<x>|<y>|<quem pôs>`. The actor number goes from -10000
+receives the collector as an actor: `GM|+<cell>;3;0;<id>;<name>;-6;6000^100;<level>;<guild>;<crest>`. Each member in the
+game receives `gITM` (the panel, §3.5) and `gT S<name>|<map>|<x>|<y>|<who placed>`. The actor number goes from -10000
 downward.
 
 ### 3.3 Remove (`gF<id>`)
@@ -254,7 +254,7 @@ which guild it is from; here it only removes one from the character's own guild.
 the collector was placed, if it was not already waiting.
 
 Whoever is on the map sees the actor leave (`GM|-<id>`). The members receive `gITM` and
-`gT R<nome>|<mapa>|<x>|<y>|<quem tirou>`. What the collector kept is lost; the game erases the items along with it.
+`gT R<name>|<map>|<x>|<y>|<who removed>`. What the collector kept is lost; the game erases the items along with it.
 
 ### 3.4 What it collects from fights
 
@@ -263,7 +263,7 @@ In a fight against monsters on a map with a collector, won by the characters, th
 - experience equal to a tenth of what a winner would receive with the collector's wisdom (half the guild level plus
   characteristic 124);
 - kamas drawn between the monsters' totals, in the order the game passes them to the function. The function expects the
-  largest and the smallest total: the draw goes from `máximo` downward by a whole number smaller than the difference, so
+  largest and the smallest total: the draw goes from `maximum` downward by a whole number smaller than the difference, so
   that the smallest total and the next one almost never come out;
 - items, drawn with the fight's item rules (only actions -1 and -2, with the cap against the characters' combined
   prospecting). Each item's chance is multiplied by the guild's prospecting over one hundred, and each rule applies at
@@ -277,7 +277,7 @@ collector in a lost fight, but the credit is zero (§6.3).
 
 ### 3.5 Panels and notices
 
-`gIT`, and at each change: `gITM+<id>;<n1>,<n2>,<quem pôs>,<data>,,-1,<próxima>;<mapa em base 36>,<x>,<y>;<estado>;0;45000;7;`
+`gIT`, and at each change: `gITM+<id>;<n1>,<n2>,<who placed>,<date>,,-1,<next>;<map in base 36>,<x>,<y>;<state>;0;45000;7;`
 for each collector, separated by `|` (the first carries the `+`), or `gITMnull` with no collectors. The date is in
 milliseconds, and the next is the date plus the guild's level times ten minutes. The map coordinates exist only for the
 zaap maps; on the others they are `0,0` (not ported). `gIB` says how many collectors the guild has placed. A member who
@@ -295,7 +295,7 @@ enters the map receives its collectors among the actors.
 A member opens the exchange window of a collector, and takes kamas and items from it. The server keeps, per member, the
 numbers of the collectors whose exchange the member has opened.
 
-### 4.1 Open (`ER8|<ator>`)
+### 4.1 Open (`ER8|<actor>`)
 
 The request is valid when the collector exists, is not in a fight, is not already in a trade with another member, belongs to
 the guild of whoever asks, and is on the map of whoever asks. Otherwise nothing happens.
@@ -305,7 +305,7 @@ is in a fight, in a dialogue, in a shop, at the bank, at the workshop, or in a t
 either.
 
 Once the trade is open, the collector is marked as in trade. No other member opens it, and it does not enter a fight. The
-character receives `ECK8|<ator>` and `EL<itens>G<kamas>`. Each item is written as in the inventory (`O...;`), and the kamas
+character receives `ECK8|<actor>` and `EL<items>G<kamas>`. Each item is written as in the inventory (`O...;`), and the kamas
 appear only when they are not zero. The collector's items have no object number of their own, so the number the client
 uses for each item in the window is that of its model.
 
@@ -314,8 +314,8 @@ uses for each item in the window is that of its model.
 Only withdrawal exists.
 
 - `EMG-<kamas>`: the sum only counts if the collector has at least that much; otherwise nothing happens. The kamas go to
-  the character, which receives the sheet (`As`) and `EsKG<kamas que sobram>`.
-- `EMO-<item>|<quantidade>`: the quantity is cut to what the collector keeps. The item reaches the character: it adds to the
+  the character, which receives the sheet (`As`) and `EsKG<kamas left>`.
+- `EMO-<item>|<quantity>`: the quantity is cut to what the collector keeps. The item reaches the character: it adds to the
   equal object it already has, otherwise it is a new object, with `ItemsAdded` or `ItemQuantity`, as in the bank. The
   collector loses the quantity. The client receives `EsKO+` with what remains, or `EsKO-<item>` when the item is finished,
   and the character's pods sheet.
@@ -329,7 +329,7 @@ came out. Each withdrawal saves the collector.
 Closing the trade does the following, in this order:
 
 1. Each member of the guild in the game (whoever closed too) receives the `gITM` panel. It is still sent with the collector,
-   before the collector is removed. Each member also receives the notice `gT G<nome>|.|<x>|<y>|<quem fechou>|<experiência do coletor><;modelo, quantidade...>`. The `;` list is the record of the withdrawals; nothing comes after the experience when there was no withdrawal.
+   before the collector is removed. Each member also receives the notice `gT G<name>|.|<x>|<y>|<who closed>|<collector experience><;model, quantity...>`. The `;` list is the record of the withdrawals; nothing comes after the experience when there was no withdrawal.
 2. The collector's whole experience goes to the guild. It adds to the experience given by whoever closed, and the guild levels up if it reaches the threshold.
 3. The actor leaves the map (`GM|-<id>`, for everyone on the map).
 4. The map starts waiting from when the collector was placed, if it was not already waiting.
@@ -352,7 +352,7 @@ The `EV` of whoever leaves a collector trade is handled this way every time, eve
 
 Attacking a collector is a fight of type 5. The members who defend the collector can also join it (§5.5).
 
-### 5.1 Who can attack, and how it starts (`GA909<ator>`)
+### 5.1 Who can attack, and how it starts (`GA909<actor>`)
 
 The request is valid for a character that is not in a fight, not in a trade, not in a dialogue, and not dead (no energy).
 The collector must exist, must not be in a fight, and must be on the character's map. A collector with an open trade
@@ -362,7 +362,7 @@ The game does not look at the attacker's guild: a member of the same guild can a
 here: an expired signature, the server's fight lock, and the aggression rule (`canAggro`).
 
 The fight starts already at placement, with the 45-second time, as in fights against monsters. The attacker stays alone in
-team 0, and the collector alone in team 1. Whoever is on the map sees the collector's actor leave (`GM|-<ator>`).
+team 0, and the collector alone in team 1. Whoever is on the map sees the collector's actor leave (`GM|-<actor>`).
 
 The game also sends a fight flag to the map. The server does not do this yet (§5.5).
 
@@ -370,14 +370,14 @@ A collector in a fight does not open a trade, and does not appear as an actor to
 
 ### 5.2 The collector as a fighter
 
-The collector's level is equal to the guild's. Its maximum life is `100 * nível`. Its action and movement points are 0, and
+The collector's level is equal to the guild's. Its maximum life is `100 * level`. Its action and movement points are 0, and
 its initiative is 0; the game does not give base characteristics to the collector. Its resistance to each of the seven
-types is `min(50, nível / 2)`. Its spells are the guild's (451 to 462) at its levels, with the level-0 ones left out. Its AI
+types is `min(50, level / 2)`. Its spells are the guild's (451 to 462) at its levels, with the level-0 ones left out. Its AI
 is described in §5.5.
 
 No experience or item reward is given for its death, and the fight does not count challenges.
 
-Fighter line: `+<célula>;1;0;<ator>;<nome>;-6;6000^100;<nível>;1;2;4;<resistência>x7;<vida>;<PA>;<PM>;<time>`. The collector's
+Fighter line: `+<cell>;1;0;<actor>;<name>;-6;6000^100;<level>;1;2;4;<resistance>x7;<life>;<PA>;<PM>;<time>`. The collector's
 parts are the game's. The end follows the layout of the monster lines here, which is not checked with the client.
 
 ### 5.3 Notices to the guild
@@ -385,11 +385,11 @@ parts are the game's. The end follows the layout of the monster lines here, whic
 When the fight starts, each member in the game receives:
 
 - `gITM` (the panel);
-- `gITp+<ator>|<id36>;<nome>;<nível>;0;` for each attacker (the list of the attackers);
-- `gITP+<ator>` (the list of the defenders, empty when there are none);
-- `gA<A><nome>|.|<x>|<y>` (the notice).
+- `gITp+<actor>|<id36>;<name>;<level>;0;` for each attacker (the list of the attackers);
+- `gITP+<actor>` (the list of the defenders, empty when there are none);
+- `gA<A><name>|.|<x>|<y>` (the notice).
 
-When the fight ends: `gITM` and `gA<S ou D><nome>|-1|<x>|<y>`, where `S` means the collector survived, and `D` means it died.
+When the fight ends: `gITM` and `gA<S or D><name>|-1|<x>|<y>`, where `S` means the collector survived, and `D` means it died.
 The coordinates exist only for the zaap maps; on the others they are `0,0`, as in §3.5.
 
 ### 5.4 The end
@@ -399,7 +399,7 @@ and the map, and the map starts waiting from when the collector was placed (§3.
 
 - the kamas: the game divides twice by the number of winners (the ceiling of the division, and then the floor of each
   one's share);
-- the items: each winner takes `piso(itens / vencedores) + 1` of the collector's items, shuffled, and each whole item (the
+- the items: each winner takes `floor(items / winners) + 1` of the collector's items, shuffled, and each whole item (the
   whole stack);
 - the experience of the collector is divided (floor) among the winners who have a guild (any guild). It goes to the guild of
   each one of them, and to the experience the winner gave. It appears in the end-of-fight entry, in the guild field.
@@ -414,12 +414,12 @@ not apply here.
 enters the list of defenders of a guild collector that is in a fight, up to eight (the size of the team). A defender leaves
 with `gTV`. Entering twice does not count. The list disappears when the fight ends.
 
-The guild receives `gITP+<coletor>|<id36>;<nome>;<figura>;<nível>;<cores em base 36>;` at each change.
+The guild receives `gITP+<collector>|<id36>;<name>;<look>;<level>;<colours in base 36>;` at each change.
 
 **In the team.** When the last attacker is ready, or the placement time ends, the defenders from the list who are in the game
 and out of fight enter team 1, in a free cell of it, ready, coming from any map. The session of the defender adopts the fight
 and its map on the next line. A defender who cannot enter leaves the list. Each one of the list receives
-`gITP-<coletor>|<id36>`.
+`gITP-<collector>|<id36>`.
 
 The defenders stand on the collector's side. If the collector dies, the attackers share what it kept (the rest of §5.4 applies
 only to the attackers), and the defenders lose as the losing side (energy, weapon). If the collector wins, the defenders win,
@@ -449,9 +449,9 @@ in the fight order.
   always 7;
 - the type 5 fight sends the end with the challenge type (0) in the header. This is kept as in monster fights.
 
-### 5.6 Teleport to the guild's enclosure (`gf<mapa>`)
+### 5.6 Teleport to the guild's enclosure (`gf<map>`)
 
-`gf<mapa>` teleports the character to the guild's enclosure. Without a guild, or with an enclosure of another guild, the
+`gf<map>` teleports the character to the guild's enclosure. Without a guild, or with an enclosure of another guild, the
 game answers `Im1135`. Without the item of model 9035, it answers `Im1159`. With the item, it spends one (`Im022;1~9035`)
 and goes to the enclosure's house. In a fight, or busy, nothing happens.
 
@@ -459,7 +459,7 @@ and goes to the enclosure's house. In a fight, or busy, nothing happens.
 
 ### 6.1 The creation panel opened by a dialogue answer
 
-A dialogue answer can have the action to create a guild. In the dialogue file, this is `C` with no fields (`R<resposta>:C`).
+A dialogue answer can have the action to create a guild. In the dialogue file, this is `C` with no fields (`R<answer>:C`).
 The dialogue ends (`DV`), and then:
 
 - whoever is in a fight, in a shop, at the bank, or at the workshop is not served;
@@ -491,7 +491,7 @@ zero. The entry appears with zeros, and the collector does not change.
 
 ### 6.4 Not ported in this section
 
-- The importer writes `C` for the guild-creation action of the dialogues. Until then, the action goes as `X`.
+- The importer does not yet write `C` for the guild-creation action of the dialogues; until it does, the action goes as `X`.
 - The text shown to whoever opens the panel without the item.
 - The maps without start points, and those marked without a collector. The subarea data comes from `mapas-posicao.txt`
   (§6.5). Until the file is in the package, the rule never refuses.
