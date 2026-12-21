@@ -5808,7 +5808,7 @@ mod tests {
             .filter(|c| *c != land && !adjacent(*c, land))
             .max_by_key(|c| (0..8u8).filter(|d| grid.walkable(grid.neighbor(*c, *d, false), true)).count())
             .expect("a walkable cell for the group");
-        // grade 1 of the four monsters, as the data pack writes them (spec 31 §3-62, §167): `monstros.txt` gives the
+        // grade 1 of the four monsters, as the data pack writes them (spec 31 §3, fight data): `monstros.txt` gives the
         // eight-field template (so the AI stays 0) and `monstros-fichas.txt` the life, PA, PM and spells
         let table = crate::monsters::Table::parse(
             "976:1:1567:100:-1:-1:-1:5\n974:1:1572:100:-1:-1:-1:1\n971:1:1566:100:-1:-1:-1:3\n980:1:1561:100:-1:-1:-1:4\n",
@@ -5821,7 +5821,7 @@ mod tests {
         .unwrap()
         .with_rewards("976:1:200:50:70\n974:1:300:10:10\n971:1:300:10:10\n980:1:300:10:10\n")
         .unwrap();
-        // the four monsters' own spells at level 1 (spec 31 §3-62); the class 8 spell 143 stays above
+        // the four monsters' own spells at level 1 (spec 31 §3, fight data); the class 8 spell 143 stays above
         realm.spells.table = crate::spells::SpellTable::parse(
             "143:1:4:1:1:1:100,1,2|5,1,-1\n212:1:3:1:5:1:101,1,-1|96,1,2\n213:1:3:1:1:1:97,2,4\n325:1:3:1:1:1:97,1,5\n247:1:3:1:1:1:97,1,4\n220:1:4:1:1:1:100,2,5|101,1,-1|127,1,-1\n219:1:4:1:3:1:97,3,-1\n",
         )

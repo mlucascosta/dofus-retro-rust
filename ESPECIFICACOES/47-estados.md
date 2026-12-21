@@ -317,6 +317,25 @@ Checked by tests (fight):
   the first enemy in the fight's order swaps with the caster, the second does not move, and no packet for the second
   target goes out.
 
+## 18. Open items of tackling and swapping
+
+1. Tackle draw: the game code draws the loss; community descriptions give a fixed loss without a draw. The port follows
+   the code. Not checked against a real client.
+2. Stop midway along the path next to an enemy: the game stops the path on the cell where an enemy stands next to it,
+   without a draw. Not ported. Open points of the reading: (a) a cut in the middle of a segment gives a negative number of
+   steps, and by the code the fighter's MP go up with it; whether the game really does this is unknown; (b) the neighbour
+   check refuses the stop when all four neighbours are enemies (the game answers "no enemy" in that case). When it is
+   ported, the stop is the cut of the path, not the refusal.
+3. Tackling of monsters: the reference code uses the same check when a monster walks. Not ported here: monster movement
+   follows another path on the server (spec 44).
+4. A carried fighter (state 8) that walks: the code does not spare it from tackling, although §11 says the opposite. The
+   port follows the code. Not checked against a real client.
+5. Challenges: the game calls the fighter's challenges after a tackle. Not ported; the server does not have that part of
+   the challenges.
+6. Traps and the carry link in the swap (§17): not ported.
+7. Negative AP: with negative agility the loss can exceed the AP. Ported without a floor at zero, as the game does;
+   whether the client shows negative AP is not checked.
+
 ## 20. Invisibility is not a state
 
 Invisibility (effect 150) does not go into the state table. It is a buff with turns, like the others: effect 951 does
