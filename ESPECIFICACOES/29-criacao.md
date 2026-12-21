@@ -16,14 +16,14 @@ the behaviour of the real server and from the language data. Messages in `retro-
 ## 2. Opening
 
 - The request is the same as for gathering: `GA500<casa>;<habilidade>`, next to the object.
-- The server answers by opening an exchange of type 3: `ECK3|<espaços>;<habilidade>`. The spaces are how many
+- The server answers by opening an exchange of type 3: `ECK3|<spaces>;<skill>`. The spaces are how many
   different ingredients fit: 2 below level 10 of the trade, then 4 + level ÷ 20, and 9 at level 100.
 - The workbench itself is animated for everyone on the map by `GDF` (in use, and after a while going back).
 
 ## 3. Ingredients
 
-- `EMO+<item>|<quantidade>` puts in, `EMO-<item>|<quantidade>` takes out (the same messages as the exchange between players).
-- The server confirms with `EMKO+<item>|<total posto>` or `EMKO-<item>`.
+- `EMO+<item>|<quantity>` puts in, `EMO-<item>|<quantity>` takes out (the same messages as the exchange between players).
+- The server confirms with `EMKO+<item>|<total placed>` or `EMKO-<item>`.
 - Nothing leaves the bag until the crafting is requested.
 
 ## 4. Crafting
@@ -32,11 +32,11 @@ the behaviour of the real server and from the language data. Messages in `retro-
 - The server looks for a recipe of the skill with exactly these ingredients and quantities.
   - None: `EcEI`; nothing is lost.
   - There is one: it draws the success by the chance of the trade's level and the number of ingredients (level 100 always succeeds).
-    - Success: the ingredients leave (`OQ`/`OR`), the item enters (`OAKO` or `OQ`), `EmKO+<item>|1|<modelo>|<efeitos>`
-      shows what was made, `EcK;<modelo>` closes the attempt.
+    - Success: the ingredients leave (`OQ`/`OR`), the item enters (`OAKO` or `OQ`), `EmKO+<item>|1|<model>|<effects>`
+      shows what was made, `EcK;<model>` closes the attempt.
     - Failure: the ingredients leave, `EcEF`.
   - In both cases the trade's experience (`JX`) and a bubble over the character for the map come
-    (`IO<ator>|+<modelo>`, `-<modelo>` or `-`).
+    (`IO<actor>|+<model>`, `-<model>` or `-`).
 - After an attempt that ran, the workbench is empty.
 - `EV` closes the workbench.
 
@@ -69,8 +69,6 @@ four slots or too narrow (less than 30 points per slot); then the slots are squa
 ## 6. To check and to do
 
 - In the template: recipe book (the large panel on the left, hidden), repeat buttons, filters by type.
-
-- Window through the package template (`UI_Craft`): ingredient grid, bag grid, made item with icon.
 - List of the skill's recipes to choose from (the original has the trade's recipe book).
 - Repeating the crafting (several at once), signing the item, safe crafting between two players, forjamagia (spell forging).
 - `IO` bubble over the character and `Im` messages of the result.
