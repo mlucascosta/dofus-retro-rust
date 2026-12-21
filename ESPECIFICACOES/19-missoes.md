@@ -9,13 +9,13 @@ Messages in `retro-protocol` (`inventory`: `QuestEntry`, `QuestStatus`), state i
 | Message | Direction | What it says |
 |---|---|---|
 | `QL` | client | asks for the list of quests |
-| `QL+<missão>;<concluída>;<ordem>;<conta>;<repetível>\|...` | server | the character's quests |
-| `QS<missão>` | client | asks for the status of a quest |
-| `QS<missão>;<conta>;<repetível>\|<etapa>\|<objetivo>,<feito>;...\|<anterior>\|<próxima>[\|<fala>]` | server | the step the character is on, its objectives and which ones have already been done |
+| `QL+<quest>;<completed>;<order>;<account>;<repeatable>\|...` | server | the character's quests |
+| `QS<quest>` | client | asks for the status of a quest |
+| `QS<quest>;<account>;<repeatable>\|<step>\|<objective>,<done>;...\|<previous>\|<next>[\|<speech>]` | server | the step the character is on, its objectives and which ones have already been done |
 
-- `concluída` and `feito` are 0 or 1. `ordem` is used to sort the list and may come empty. `conta` says the quest belongs to the
-  account and not the character; `repetível`, that it can be redone.
-- `anterior` and `próxima` are the neighbouring steps (empty when there is none); `fala` is the dialog question linked to the step.
+- `completed` and `done` are 0 or 1. `order` is used to sort the list and may come empty. `account` says the quest belongs to the
+  account and not the character; `repeatable`, that it can be redone.
+- `previous` and `next` are the neighbouring steps (empty when there is none); `speech` is the dialog question linked to the step.
 - The server only answers `QS` for a quest the character has.
 
 ## 2. Texts (language `quests`, `Q`)
@@ -38,15 +38,14 @@ the reserve panel: one line per quest (the completed ones marked); clicking a qu
 arrives, the step's name, the description broken into lines and the objectives appear below the list, each one marked
 as done or to do.
 
-
-## Quest book through the package's template
+### 3.1 Quest book through the package's template
 
 With the real package the book is drawn by the template `UI_Quests` (the reserve panel stays for a package without the template):
 
 - On the right, the list of quests, one line each through the line template `UI_QuestsQuestItem`: the "in progress" mark
   or the check of "concluída", and the name. Below, how many quests there are ("6 missões").
 - A click on a line chooses the quest (the line gets a frame) and asks the server where the character is in it
-  (`QS<missão>`).
+  (`QS<quest>`).
 - On the left, when a quest is chosen and the server has already answered: its name in the title, the step, the description and the
   objectives, with "[x]" on the completed ones. Without a chosen quest the left panel does not appear.
 - The package's fixed texts carry language markers (`{~ps}` for plural, `{~fa}` for feminine, `{~1...}` that
