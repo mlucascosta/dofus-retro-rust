@@ -53,7 +53,17 @@ Other measures, from tests that use a real data pack:
 - every spell of the 12 classes is cast in a fight and has an effect;
 - 313 controls of the interface are clicked by one test, which lists the ones that do nothing.
 
-Not done yet: a person playing the whole game from the first level, which is the next step.
+### What was left aside
+
+The lab is paused as a working study, not a finished game (21/12/2026). Left open on purpose, detailed in
+[PORTE.md](PORTE.md#what-was-left-aside):
+
+- a few interface gaps: the guild window covers the bar buttons, lists do not scroll with the mouse wheel, some
+  filter and tab buttons do nothing;
+- one stuck town exit in the walk through the regions, and most regions not walked again after the route fix;
+- quests and tables the reference itself does not define (they run with marked filler rules, or have no effect);
+- every check that needs a person: looking at the screens and listening side by side with the original, and playing
+  the whole game from the first level.
 
 ### How the lab works
 

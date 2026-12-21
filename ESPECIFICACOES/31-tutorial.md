@@ -78,7 +78,7 @@ The chain is also proven end to end with one newborn character: in a session tes
 - Walk and change map: `GA001` with the path; map change through the exit cell, `GKK`, then `GDM`/`GDK` of the new map.
 - Talk to NPC: `DC<id do ator no mapa>` → server answers `DCK<id>` and `DQ<pergunta>|<respostas>`; answer `DR<pergunta>|<resposta>`; close `DV`.
 - Quests: `QL` lists; `QS<id>` steps; the server announces progress with information messages (`Im`) and sends the list when asked.
-- Fight: same as specification 30 (`GA`, `GKK`, `GT`, `GE`).
+- Fight: the messages of specification 15 (`GA`, `GKK`, `GT`, `GE`).
 - Gathering and delivery: specification 28 and the NPC's delivery dialogue.
 
 ## 5. Known blockers in the construction site

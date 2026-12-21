@@ -1,8 +1,8 @@
 # 04 — Destination of the SWF files: no SWF in the Rust game
 
-Author's rule (19/11/2026): "every swf must also become rust". Adopted reading: the Rust game opens no `.swf` file.
+The Rust game opens no `.swf` file.
 Each SWF family has (1) its own target format, (2) a converter and (3) a Rust reader.
-What is Ankama data or art, once converted, stays in the **data pack** (`06-pacote-de-dados.md`), outside this
+Game data or art, once converted, stays in the **data pack** (`06-pacote-de-dados.md`), outside this
 repository; the code that was inside the SWF files becomes engine behavior, written from specification.
 
 ## Target formats
