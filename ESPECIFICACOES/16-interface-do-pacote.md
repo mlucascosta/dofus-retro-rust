@@ -64,16 +64,16 @@ of the reserve disappears.
   the answer from level 20 and answers `ADE` when it refuses).
 - Nickname: the login sends `AlEr` when the account has no nickname; the nickname screen sends the nickname as a whole line;
   `AlEr` again means the same as the account name, and `AlEs` means invalid or used.
-- Queue: `Af<posição>|<total>|...` with a position greater than zero shows the queue; leaving closes the connection.
+- Queue: `Af<position>|<total>|...` with a position greater than zero shows the queue; leaving closes the connection.
 - Game: the last 5 speeches in the chat; life, AP and MP (in a fight, the fighter's); fight buttons only in the fight (label "Pronto"
   in the placement, "Passar" in the turn); clock with the fraction of the turn; icon of each spell on the bar
-  (`feiticos/icons/<feitiço>`, 24 px; without an icon, the first three letters of the name); frame on the chosen spell.
+  (`feiticos/icons/<spell>`, 24 px; without an icon, the first three letters of the name); frame on the chosen spell.
   Clicking the bar's space chooses the spell; clicking pass or ready acts as Enter in the fight; clicking a window button opens or closes the window
   (`17-personagem.md`). The map name is in the top corner.
 
 ## 4. Spell effects in the scene
 
-`GA;300;<lançador>;<feitiço>,<célula>,<animação>,<nível>,...`: the animation number opens `feiticos/<animação>` (sheet and
+`GA;300;<caster>;<spell>,<cell>,<animation>,<level>,...`: the animation number opens `feiticos/<animation>` (sheet and
 `efeito.json`). The effect plays once, by the clock, with the sheet's events (sound; `fim`/`remover` end it), at most
 5 s. Placement: `linha_do_tempo` and `particulas` on the target cell; `orientado` on the target cell, or on the caster's when
 it only receives the origin, turned toward the target in the nearest quarter-turn when it receives an angle. The particles
@@ -91,7 +91,7 @@ depends only on the emission and the time. The values in use are:
 
 These values are not taken from the reference, which keeps them in its own code, not in the package. **Open:** the 76 effects that only draw numbers (frame or initial position); what the reference does with the origin and the destination of the particles; emission over time (here it is only at the start); and the visual check of the smoke against the reference.
 
-Check frame: `client --shot <pasta> --map 6825 --fight --efeito 2012 --time 1000 --only feitico` (effect 2012: smoke created by
+Check frame: `client --shot <folder> --map 6825 --fight --efeito 2012 --time 1000 --only feitico` (effect 2012: smoke created by
 code; `--time` is mandatory, because the effect's start is `tempo − 250 ms`, and with 0 the effect would stay on frame 0).
 On the frame, the difference from the default shows in the target cell's area.
 
@@ -120,10 +120,10 @@ The turn queue is in the lower-right corner, over the map. The `UI_Timeline` tem
 
 ## 4c. Fight challenges
 
-The challenges (`Gd<desafio>;…`, and `GdOK`/`GdKO` when they are decided) appear at the top left. The
+The challenges (`Gd<challenge>;…`, and `GdOK`/`GdKO` when they are decided) appear at the top left. The
 template `UI_FightChallenge` only brings the open and close button (at 9.5, 49). Below it is a column with one icon per challenge:
 the first 15 points below the button, and the next ones at each icon height plus 6. The icon comes from the challenges language
-(`fightChallenge`: name, what it asks and the icon number) and from the art `clips/challenges/<número>` (40 × 41), converted
+(`fightChallenge`: name, what it asks and the icon number) and from the art `clips/challenges/<number>` (40 × 41), converted
 for this purpose. Over it, when the challenge is decided, the mark `ChallengeOK` (fulfilled) or `ChallengeKO` (lost). Without a
 challenge, nothing appears.
 
@@ -231,8 +231,8 @@ with the reference is the check that remains open.
 
 ## 8. Chat, menu, options, shortcuts and door code (`retro_game::menus`)
 
-Seven screens that are not the character's windows, each with a **table** (template, controls by selector, what it hides on
-opening), a **layout** measured from the template (`MenuLayout`: box of each control, control under a point, paddings) and a
+Six screens that are not the character's windows, each with a **table** (template, controls by selector, what it hides on
+opening), a **layout** read from the template (`MenuLayout`: box of each control, control under a point, paddings) and a
 **state** that responds to a control with an `Action` (no window, no drawing). The screens are `Chat` (with `ChatFilters` and `Smileys`),
 `UI_Options`, `UI_MainMenu`, `UI_Shortcuts`, `UI_KeyCode` and `MouseShortcuts`. The 34 templates in use are in
 `menus::MOLDS` (the screens, the line of the shortcut list, the house frames of the bar, the code cells, the five icons
@@ -260,13 +260,12 @@ of the menu, the chat line notice, the icon of filter 0, and the line of the eff
   is set by code), so the state accepts `Control::SlotTab`, but the table does not have them.
 
 **Open:** the drawing of these screens in the `Ui` is connected only in part (the tables, the layout and the fillings are ready and checked against
-the real templates; the `Ui` still uses the chat and the bar of the `UI_Banner`); the saving of options and shortcuts; and the chat packages
-(S5b). Tests: `retro-game/tests/menus.rs` (states always; real templates with `DOFUS_RETRO_DADOS`).
+the real templates; the `Ui` still uses the chat and the bar of the `UI_Banner`); the saving of options and shortcuts; and the chat packages. Tests: `retro-game/tests/menus.rs` (states always; real templates with `DOFUS_RETRO_DADOS`).
 
 ### 8.1 Drawn in the `Ui`
 
 `retro_game::menu_ui::MenuUi` (field `Ui::menus`) joins the state of each screen of `menus` (`ChatBox`, `Options`, `MainMenu`,
-`ShortcutsWindow`, `KeyCode`, `SlotBar`) with the layout measured from the template, and draws everything with `template::draw`, with no
+`ShortcutsWindow`, `KeyCode`, `SlotBar`) with the layout read from the template, and draws everything with `template::draw`, with no
 pixel logic: `Ui::scene` only pushes the items onto the drawing list. The **chat** is drawn by itself in the place of the `_cChat` of the
 `UI_Banner` (the banner's copy stays hidden), with the lines the filters let through (`line_filter`: the line's channel; a game
 notice is information), the `FilterIcon0` icon over filter 0, and the `Smileys` panel when it is open. The other screens are
@@ -325,7 +324,7 @@ open and close by `WindowUi::message`; the others, by `toggle_panel`.
 - **Guild:** `UI_CreateGuild` (typed name, list of 16 crests per background and symbol tab, color by the selector, `Emblem` over the
   crest; creating sends `gC` only with a name of 3 letters or more and background and symbol chosen). `UI_GuildMemberInfos` (rank, share of
   experience from 10 to 10 up to 90, and the 12 rights of spec 53 §1.2; the leader already comes with all of them; changing sends `gP`).
-  `UI_GuildHouseRights` (the 8 bits of spec 54 §1.9 in 4 groups; validating sends `hG<número>`) and `UI_TaxCollectorStorage` (the collectors
+  `UI_GuildHouseRights` (the 8 bits of spec 54 §1.9 in 4 groups; validating sends `hG<number>`) and `UI_TaxCollectorStorage` (the collectors
   of the guild, read from `gITM` in `GameState::guild_panels`, in the list on the left and the bag on the right; collecting sends `gF`).
 - **House:** `UI_HouseSale` (opened by `hCK`/`hSK`, closed by `hV`; price digits; validate, cancel and close by the answers of
   `window_panels::on_house_sale`) over `UI_HouseIndoor`, which has no component at all in the package.
@@ -357,13 +356,13 @@ The second group of screens comes into use in the `Ui` through `window_panels`. 
 (`Inventory*`, `ItemViewer*`, item lists, exchange grids, `ChooseItemSkin`), saved sets (`CustomSet*`), profession
 (`Crafter*`, `SecureCraft*`, `Forgemagus*`, pieces of `StatsJob`), guild (`GuildHouseRights`, `GuildMemberInfos`,
 `CreateGuild`, crest, collector's chest), house (`HouseSale`, `HouseIndoor`), mount (pieces), travel (`Waypoints*`,
-`Subway*`, `PayZone*`) and shops (`BigStore*`, `PlayerShop*`). Each template opens and is measured in the layout test. Thirteen main screens
+`Subway*`, `PayZone*`) and shops (`BigStore*`, `PlayerShop*`). Each template opens and is checked in the layout test. Thirteen main screens
 have their named controls checked against the package (`SCREENS`).
 
 **Saved state.** The zaap list (`WC`, the first field is the save point) and the zaapi list (`Wc`), with closing (`WV`,
-`Wv`) and refusal (`WUE`). Clicking a line sends `WU<mapa>` or `Wu<mapa>`. The guild house list (`gIH`) keeps house,
-owner, coordinate (may come empty) and rights; clicking sends `gh<casa>`. The house sale reads the typed price (digits only; empty
-is zero, which takes it off sale): validating sends `hS<preço>`; canceling and closing send `hV`. Texts in `texts.rs` (pt-BR).
+`Wv`) and refusal (`WUE`). Clicking a line sends `WU<map>` or `Wu<map>`. The guild house list (`gIH`) keeps house,
+owner, coordinate (may come empty) and rights; clicking sends `gh<house>`. The house sale reads the typed price (digits only; empty
+is zero, which takes it off sale): validating sends `hS<price>`; canceling and closing send `hV`. Texts in `texts.rs` (pt-BR).
 **Open:** the drawing is still to be connected in the `Ui`, along with the inventory filters by type and the panels the server does not yet send (guild house
 rights, saved sets). Test: `retro-game/tests/window_panels.rs`.
 
@@ -386,7 +385,7 @@ the server does not send (cards, Temporis). Test: `retro-game/tests/extra_panels
 The `Ui` draws 25 templates by `template::draw`, in the field `Ui::travel`, in the order the screens open (the newest on top). The texts come from the client's state and from `texts.rs` (pt-BR). A click goes back to the state model and becomes a request. The screens that the game state opens and closes by itself: zaap and zaapi list (`GameState::waypoints`), subway (`Subway`, coming from `Wp`), buy and sell market (`GameState::market`), another merchant's stall and one's own stall (`GameState::stand`, `seller`), and the group strip (`GameState::party`). The others open by a click: search by name and of souls, notice and image of the paid zone, and the world explorer.
 
 - **Zaap and zaapi** (`UI_Waypoints`, line `UI_WaypointsItem`, 25 px per line): sub-area name, coordinates and price from the lang, an arrow on the line of the current map, a locate icon, and the save point in the footer or the refusal. Clicking a line sends the `Wu`/`Wc` pair (`ZaapUse`/`ZaapiUse`); closing sends `ZaapLeave`/`ZaapiLeave`.
-- **Subway** (`UI_Subway`, `UI_SubwayItem`): prisms from `Wp<mapa>|<mapa>;<custo>|...`. A `*` in place of the cost is a prism in a fight, and it does not respond to the click. **Open:** the server does not yet execute the prism trip; the click sends `ZaapiUse` as a stopgap.
+- **Subway** (`UI_Subway`, `UI_SubwayItem`): prisms from `Wp<map>|<map>;<cost>|...`. A `*` in place of the cost is a prism in a fight, and it does not respond to the click. **Open:** the server does not yet execute the prism trip; the click sends `ZaapiUse` as a stopgap.
 - **Paid zone** (`UI_PayZone`, `UI_PayZoneIcon`, `UI_PayZoneDialog2`, `UI_PayZoneDialog`): the icon opens the notice, the more-information button opens the image, and a click on it closes. The server sends nothing about the paid zone: the client keeps only the signal `TravelUi::pay_zone`.
 - **Market** (`UI_BigStoreBuy` with `Categories` and `PriceItem`, `UI_BigStoreSell`, `Search`, `SearchFullSoul`): the type cycles through the categories of the `ECK`. The list of models asks for lines and the average price. Each line shows the lowest price per lot (1, 10, 100), and the clicked column buys the lot (`EHB`). The sale puts an item from the bag into the lot at the typed price, shows the fee (`info.fee`), and takes one listing off the account. The search lists the models whose name contains the text, in the type the market accepts.
 - **Stalls** (`UI_PlayerShop`, `UI_PlayerShopModifier`): buying one unit of the chosen line (`ShopBuy`). On one's own stall: putting an item from the bag (`StoreAdd`), changing the price of the chosen line (the server treats `StoreAdd` of an object already put as a price change), taking it out (`TradeItem`), and going offline (`MerchantTax`).
@@ -403,7 +402,7 @@ The `Ui` draws 78 templates by `template::draw`, in the field `Ui::help`, over t
 - **Quantity and hexadecimal** (`Popup*`): the number stays between the limits (`extra_panels::Quantity`); typing and `Mín.`/`Máx.` change it; the `OK` sends `DropItem`, `DestroyItem`, `ShopBuy` or `ShopSell` (`QuantityFor`), and `UI_PopupQuantityOk` goes over the button. The version with description shows the text above. The hexadecimal keeps only hexadecimal digits.
 - **Banner** (`UI_Banner`): the 10 icons over the buttons; the chat command over the help button; five spell frames (background and border, highlight under the pointer) on the marks `_ctrCC` and `_ctr1` to `_ctr4`; and the middle circle: the compass pointing to the dominant side of the destination of `IC` (quarter turns; the template points up), or the clock (hands in quarter turns, `HelpUi::clock`; without a time, the compass with no arrow).
 - **Knowledge base** (`UI_KnownledgeBase`, lines `Category` and `Item`): lang `kb` read into `retro_data::typed_lang::KnowledgeBase` (`KBC`, `KBA`, `KBT`). Categories (50 px per line), articles (25 px), article text, and search by all the words of the title and of the keywords. The title at the top goes back one step. **Tips** (`UI_Tips`, `UI_FloatingTips`) cycle through the `KBT` tips; the learn-more opens the base. `Help` and `HelpWithBack` go on the lines of these two windows.
-- **Documents**: `documentos/pt_<número>_*.json`, read once. The type chooses `UI_DocumentBook`, `Parchment`, `RoadSignLeft` or `RoadSignRight`. The book shows two pages at a time, with title and numbers, and the buttons turn the page. Closing sends `DocumentClose`.
+- **Documents**: `documentos/pt_<number>_*.json`, read once. The type chooses `UI_DocumentBook`, `Parchment`, `RoadSignLeft` or `RoadSignRight`. The book shows two pages at a time, with title and numbers, and the buttons turn the page. Closing sends `DocumentClose`.
 - **Temporis, tutorial, cinematic, cards and mission**: tabs of the `Temporis` (`TemporisTab`), with the time counters at zero. Stopping the tutorial and skipping the cinematic close it. The card collection (`UI_CardsCollection`, background and highlight of the houses), and the recycling and the upgrade open and close, with the counts at zero until the server sends the collection. The mission panel (`Screen::Tracker`) draws the first mission in progress, with the account marks, repeatable and balloon (read from `QuestEntry::rest` and `QuestStatus::rest`), and the step and objective lines.
 
 Which controls are which was read from the package's names and is open against the reference, as are the size of the question frame (the reference fits it to the content) and the position of the banner's frame marks. Test: `retro-game/tests/help_ui.rs`.
@@ -444,9 +443,9 @@ key → screen opened.
 - **Main menu (`AskMainMenu`).** The three buttons leave an exit request in `HelpUi::exits` (`Exit::Disconnect`,
   `Exit::ChangeCharacter`, `Exit::Quit`). The `Ui` translates it into `Request::Disconnect`, `Request::Send(SwitchCharacter)`
   (`HS`) and `Request::Quit` (closes the connection and the program: `App::quit`, read by the window shell). Cancel only closes.
-- **Secret question (`AskSecret`).** `Prompt::secret(personagem)`: the empty answer keeps the question open. With
-  text, it sends `AD<personagem>|<resposta>` (the answer the server requires to delete a high-level character).
-- **Custom shortcut (`AskShortcut`).** `Prompt::shortcut(espaço, tecla)`: the typed key becomes the label (uppercase;
+- **Secret question (`AskSecret`).** `Prompt::secret(character)`: the empty answer keeps the question open. With
+  text, it sends `AD<character>|<answer>` (the answer the server requires to delete a high-level character).
+- **Custom shortcut (`AskShortcut`).** `Prompt::shortcut(slot, current)`: the typed key becomes the label (uppercase;
   a character with no key code is ignored). "Nenhuma" and "Padrão" clear. OK records it in `HelpUi::keys` and refuses the key
   that another slot already has.
 - **Client store (`retro_game::client_store`).** The server does not know the equipment sets nor the custom keys.
@@ -454,9 +453,9 @@ key → screen opened.
   reads and writes the file (`App::use_store`; `main` uses the client's local store file). Switching character brings
   only the character's own.
 - **Guild, tabs.** Tab 1 (bonuses): remaining points and the four lines `k`, `o`, `p`, `x`; the action on the chosen line
-  spends a point (`gB<letra>`) and only counts with points. Tab 2 (collectors): withdraws (`gF<id>`). Tab 3 (enclosures, `gIE`):
-  goes to the enclosure (`gf<mapa>`). Tab 4 (houses, `gIH`): goes to the house (`gh<casa>`). Opening the tab asks for the list (`gI` + `B`,
-  `T`, `E`, `H`); an empty list says so on one line. The message `gIE+<mapa>;<montarias>;<capacidade>|...` is new in the
+  spends a point (`gB<letter>`) and only counts with points. Tab 2 (collectors): withdraws (`gF<id>`). Tab 3 (enclosures, `gIE`):
+  goes to the enclosure (`gf<map>`). Tab 4 (houses, `gIH`): goes to the house (`gh<house>`). Opening the tab asks for the list (`gI` + `B`,
+  `T`, `E`, `H`); an empty list says so on one line. The message `gIE+<map>;<mounts>;<capacity>|...` is new in the
   protocol (`ServerMessage::GuildPaddocks`). **Open:** the server does not yet answer `gIE`.
 - **Cost per point (`retro_game::boost_cost`).** Table `servidor/custos-capital.txt` of the package, read by the client
   (`GameState::boost_costs`, class from `ASK` in `GameState::breed`): the attribute's "+" disappears when the capital does not pay, and the
