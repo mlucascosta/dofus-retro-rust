@@ -23,6 +23,8 @@ pub struct Drive {
     pub recorder: Option<crate::record::Recorder>,
     pub confirmed: Option<(retro_game::ui::Screen, u64)>,
     pub outcome: Option<crate::script::Outcome>,
+    /// Milliseconds between frames (`--fps`): 0 means the default, about 60 frames a second.
+    pub frame_ms: u64,
 }
 
 struct Shell {
@@ -226,7 +228,9 @@ impl ApplicationHandler for Shell {
         if let Some(j) = &self.window {
             j.request_redraw();
         }
-        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16)));
+        el.set_control_flow(ControlFlow::WaitUntil(
+            Instant::now() + Duration::from_millis(if self.drive.frame_ms == 0 { 16 } else { self.drive.frame_ms }),
+        ));
     }
 }
 

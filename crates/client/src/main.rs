@@ -30,6 +30,8 @@ struct Options {
     every_ms: u64,
     /// `--volume N`: master sound volume, 0 to 100.
     volume: u8,
+    /// `--fps N`: frames a second of the window (a lower rate keeps the machine cool on long unattended runs).
+    fps: u32,
     shot: Option<PathBuf>,
     /// `--only NAME[,NAME]`: with `--shot`, writes only the frames whose file name has one of these words.
     only: Vec<String>,
@@ -54,6 +56,7 @@ fn read_options() -> Result<Options, String> {
         from: 1,
         every_ms: 1000,
         volume: 100,
+        fps: 60,
         shot: None,
         only: Vec::new(),
         shot_options: retro_game::shot::ShotOptions {
@@ -84,6 +87,9 @@ fn read_options() -> Result<Options, String> {
             "--character" => o.character = Some(value()?),
             "--from" => o.from = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
             "--record" => o.record = Some(value()?.into()),
+            "--fps" => {
+                o.fps = value()?.parse::<u32>().ok().filter(|v| (1..=60).contains(v)).ok_or(texts::INVALID_NUMBER)?
+            }
             "--volume" => o.volume = value()?.parse::<u8>().ok().filter(|v| *v <= 100).ok_or(texts::INVALID_NUMBER)?,
             "--every" => o.every_ms = value()?.parse().map_err(|_| texts::INVALID_NUMBER)?,
             "--shot" => o.shot = Some(value()?.into()),
@@ -364,6 +370,7 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             },
             enter: o.enter,
+            frame_ms: u64::from(1000 / o.fps),
             recorder: o.record.as_deref().map(|f| client::record::Recorder::new(f, o.every_ms)),
             ..Default::default()
         };
