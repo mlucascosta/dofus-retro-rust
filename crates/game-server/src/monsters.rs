@@ -1779,6 +1779,20 @@ mod tests {
     }
 
     #[test]
+    fn the_real_pack_dungeon_rooms_have_only_their_script_group() {
+        // A room whose script places a group gets that group only: the extra table's group on another cell was a
+        // second way through the room (spec 50).
+        let Some(pack) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+        let dir = std::path::Path::new(&pack).join("servidor");
+        let Ok(table) = Table::load(Some(&dir)) else { return };
+        for (map, cell) in [(8965, 225), (10109, 237), (9879, 322)] {
+            let line = table.maps.iter().find(|m| m.map == map).expect("the room has monsters");
+            let cells: Vec<i32> = line.fixed.iter().map(|g| g.cell).collect();
+            assert_eq!(cells, vec![cell], "room {map}");
+        }
+    }
+
+    #[test]
     fn fixed_group_lines_join_their_map_on_their_real_cell_with_their_time() {
         let table = Table::parse(FIXED_TEMPLATES, "5001:3:3:-1:8:9002,1:120@9001,1\n").unwrap();
         let text = "# header\n5001:120:9002,1|9001,1,2:45000\n5001:121:9002,1:30000\n5002:200:9001,2:600000\n";
