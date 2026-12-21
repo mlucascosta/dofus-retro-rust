@@ -148,7 +148,7 @@ const TRAP_SALT: u64 = 0x5452_4150_0000_0005;
 
 impl Fight {
     /// Whether monster `caster` may launch the level `l` now, at `cell` (or at no cell): AP, wait, per turn and per target
-    /// (spec 43, volta 4). The per-target count needs the fighter on `cell`.
+    /// (spec 43, launch rules). The per-target count needs the fighter on `cell`.
     pub(super) fn monster_may_launch(&self, caster: i64, spell: u32, l: &SpellLevel, cell: Option<i32>) -> bool {
         let Some(f) = self.fighters.iter().find(|f| f.id == caster) else { return false };
         if f.ap < l.ap || !states_allow(f, l) || self.on_cooldown(caster, spell) {
@@ -542,7 +542,7 @@ impl Fight {
             f.ap -= ap;
         }
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-        // the failure and the critical of the level (spec 43, volta 6), as the monster's damage cast
+        // the failure and the critical of the level (spec 43, launch rules), as the monster's damage cast
         if one_in(seed ^ FAILURE_SALT, i64::from(l.outcome.failure_rate)) {
             out.push(game(Some(n), FightAction::SpellFailed { caster: id, spell }));
             out.push(game(Some(n), FightAction::Ap { target: id, delta: -ap }));
@@ -690,7 +690,7 @@ impl Fight {
                 continue;
             }
             let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-            // the failure (spec 43, volta 8): nothing is summoned and nothing recorded; the AP are spent
+            // the failure (spec 43, launch rules): nothing is summoned and nothing recorded; the AP are spent
             if one_in(seed ^ FAILURE_SALT, i64::from(l.outcome.failure_rate)) {
                 if let Some(f) = self.fighter_mut(id) {
                     f.ap -= l.ap;
@@ -791,7 +791,7 @@ impl Fight {
         items
     }
 
-    /// The rules of a launch of monster `id` at `cell` (spec 43, volta 4 and the reach): its range and line of sight from
+    /// The rules of a launch of monster `id` at `cell` (spec 43, launch rules): its range and line of sight from
     /// where it stands, and the AP, wait and limits of `monster_may_launch`.
     pub(super) fn may_cast_at(&self, grid: &Grid, id: i64, spell: u32, l: &spells::SpellLevel, cell: i32) -> bool {
         let my_cell = self.cell_of(id);
@@ -811,7 +811,7 @@ impl Fight {
 
     /// Casts the level `l` (`level` of `spell`) of monster `id` at `cell`, the rules already checked by the caller: the
     /// AP, the failure (`GA302`) or the cast with its critical, the effects (`apply_spell`) and the record of the launch
-    /// (spec 43, volta 5; spec 44 §29).
+    /// (spec 43, launch rules; spec 44 §29).
     #[allow(clippy::too_many_arguments)] // the cast needs the grid, the caster, the spell, its level and cell, and the output
     pub(super) fn launch_at(
         &mut self,
@@ -829,7 +829,7 @@ impl Fight {
             f.ap -= l.ap;
         }
         let seed = (u64::from(spell) << 32) ^ (cell as u64) << 16 ^ u64::from(n);
-        // the failure and the critical of the level (spec 43, volta 5), as the character's cast
+        // the failure and the critical of the level (spec 43, launch rules), as the character's cast
         if one_in(seed ^ FAILURE_SALT, i64::from(l.outcome.failure_rate)) {
             out.push(game(Some(n), FightAction::SpellFailed { caster: id, spell }));
             out.push(game(Some(n), FightAction::Ap { target: id, delta: -l.ap }));

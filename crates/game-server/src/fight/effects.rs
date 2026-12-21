@@ -28,7 +28,7 @@ pub(super) fn sight_between(grid: &Grid, from: i32, to: i32, blockers: &[i32]) -
         && sight::middle_cells(grid, from, to).into_iter().all(|c| !blockers.contains(&c))
 }
 
-/// The direction checks of a launch from `from` to `cell` (spec 43, volta 3; spec 44 §62), in the game's order:
+/// The direction checks of a launch from `from` to `cell` (spec 43, launch rules; spec 44 §62), in the game's order:
 /// the spell `line_only` needs a diagonal (`Im1173`), and the spell 67 needs the sight from the caster's neighbour cell in
 /// that direction (`Im1174`). Ours: a target off the four diagonals has no direction, so the spell 67 is not checked
 /// there (spec 44 §62, pending). Returns the message code of the refusal.
@@ -74,7 +74,7 @@ impl Fight {
         sight_between(grid, from, cell, &blockers)
     }
 
-    /// Whether `caster` standing on `from` reaches `cell` with `l` (spec 43, volta 3 rules): the distance is in its range
+    /// Whether `caster` standing on `from` reaches `cell` with `l` (spec 43, launch rules): the distance is in its range
     /// and, when the level needs sight, the sight is clear.
     pub(super) fn reach_ok(&self, grid: &Grid, caster: i64, from: i32, cell: i32, l: &SpellLevel) -> bool {
         let (min, max) = self.spell_range(caster, l);
@@ -100,7 +100,7 @@ impl Fight {
     /// Whether a cast of a character is critical (spec 43): the spell's critical rate less the caster's critical bonus
     /// (effect 115, which already subtracts the loss 171), then the agility's divisor ([`formulas::critical_rate`]),
     /// then one draw of 1 to that rate. A weapon strike reads the same pair. Monsters do not come here (their rate is
-    /// the spell's, spec 43, volta 3).
+    /// the spell's, spec 43, launch rules).
     pub(super) fn critical_hit(&self, caster: i64, spell: u32, outcome: &spells::Outcome, seed: u64) -> bool {
         if outcome.critical_rate == 0 {
             return false;

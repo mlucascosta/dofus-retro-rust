@@ -1,5 +1,5 @@
 //! The zaap and zaapi lists, the subway, the pay zone, the market, the stands of the merchants, the group strip and the
-//! explorer of the world in the [`crate::ui::Ui`] (C18, spec 16 §8.4): each one is drawn by [`template::draw`] from its
+//! explorer of the world in the [`crate::ui::Ui`] (C18, spec 16 §12): each one is drawn by [`template::draw`] from its
 //! mold (and the part molds of it: the row of the lists, the arrow and the locate icon, the price row of the market, the
 //! category icon, the flag and the rectangles of the explorer), its text comes from the state the client keeps (the
 //! waypoint lists and prices, the stand lines, `retro_game::market`, the group, the lang maps), and a click goes back to

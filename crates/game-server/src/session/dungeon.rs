@@ -489,7 +489,7 @@ mod room_tests {
         realm.maps.set_grid(map, grid.clone());
         realm.maps.set_grid(room, grid.clone());
         // grade 1 of 973, the class monster of the tutorial (spec 31 §3, §11), with a real AI (the ninth field, ia 1,
-        // spec 44 §1) and its real sheet: life 15, 4 AP, 2 MP, spells 250 and 259 at level 1 (spec 31 §52). Nothing
+        // spec 44 §1) and its real sheet: life 15, 4 AP, 2 MP, spells 250 and 259 at level 1 (spec 31 §3, fight data). Nothing
         // here is a number chosen in the test (spec 50 §3).
         let table =
             crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -510,7 +510,7 @@ mod room_tests {
         realm.monsters = Monsters::place(&table, &realm.maps, &Npcs::default());
         let group = realm.monsters.group(map, 0, 0, &realm.maps, &Npcs::default()).map(|g| g.cell).unwrap();
         // the low-level starting spell of breed 2 (Bow's class), 3 AP, range 1 to 6, 4 of neutral damage, and the
-        // monster's own two spells (250 drains PA, 259 does 1 to 5), as the tables write them (spec 31 §52)
+        // monster's own two spells (250 drains PA, 259 does 1 to 5), as the tables write them (spec 31 §3, fight data)
         realm.spells.table =
             crate::spells::SpellTable::parse("7:1:3:1:6:0:100,4,4\n250:1:4:1:2:1:127,1,-1\n259:1:3:1:1:0:100,1,5\n")
                 .unwrap()
@@ -1055,7 +1055,7 @@ mod room_tests {
         let (entry, group_cell, treasure_entry) = (364, chosen[2], 379);
         // grade 1 of 973, the class monster of the tutorial (spec 31 §3, §11), with a real AI (the ninth field, ia 1,
         // spec 44 §1) so it moves and casts on its turn, and its real sheet: life 15, 4 AP, 2 MP, spells 250 and 259 at
-        // level 1 (spec 31 §52). Nothing here is a number chosen in the test.
+        // level 1 (spec 31 §3, fight data). Nothing here is a number chosen in the test.
         realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
         let table = crate::monsters::Table::parse(
             "973:1:1571:100:-1:-1:-1:1:1\n",
@@ -1076,7 +1076,7 @@ mod room_tests {
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
         // the level-1 spell of breed 8 (the test class, spec 31 §2): 4 AP, range 1, 1 to 2 of neutral damage, and the
-        // monster's own two spells (250 drains AP, 259 does 1 to 5), all as the tables write them (spec 31 §52)
+        // monster's own two spells (250 drains AP, 259 does 1 to 5), all as the tables write them (spec 31 §3, fight data)
         realm.spells.table = crate::spells::SpellTable::parse(
             "143:1:4:1:1:1:100,1,2|5,1,-1\n250:1:4:1:2:1:127,1,-1\n259:1:3:1:1:0:100,1,5\n",
         )
@@ -1223,7 +1223,7 @@ mod room_tests {
         let (entry, group_cell, treasure_entry) = (364, chosen[2], 379);
         // grade 1 of 1002, the boss of the first dungeon (figure 20, level 10; the monster NPC 880 fights in
         // quest 191, spec 31 §20), with its real sheet: life 70, 1 PA, 1 PM, spells 35 and 34 at level 1
-        // (spec 31 §52). Nothing here is chosen in the test.
+        // (spec 31 §3, fight data). Nothing here is chosen in the test.
         realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
         let table = crate::monsters::Table::parse(
             "1002:1:20:100:-1:-1:-1:10\n",
@@ -1244,7 +1244,7 @@ mod room_tests {
         .unwrap();
         realm.items = ItemTable::parse(&format!("{KEY}:10:1:1:40::\n")).unwrap();
         // the level-1 spell of breed 8 (the test class, spec 31 §2): 4 PA, range 1, 1 to 2 of neutral damage, and the
-        // boss's own two spells (34 and 35, both the effect 181 of invocation), as the tables write them (spec 31 §52)
+        // boss's own two spells (34 and 35, both the effect 181 of invocation), as the tables write them (spec 31 §3, fight data)
         realm.spells.table = crate::spells::SpellTable::parse(
             "143:1:4:1:1:1:100,1,2|5,1,-1\n34:1:5:1:1:1:181,43,1\n35:1:6:1:1:1:181,36,1\n",
         )

@@ -1834,7 +1834,7 @@ mod tests {
         let (mut realm, grid, from, _group) = group_realm();
         let map = realm.start.0;
         // grade 1 of 973 with the ninth field (ia 1, the reference server's IA for 973, spec 44 §1) and its real sheet
-        // (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; spec 31 §52). The spell 259 is type 0 (attack) from
+        // (life 15, 4 AP, 2 MP, spells 250 and 259 at level 1; spec 31 §3, fight data). The spell 259 is type 0 (attack) from
         // `feiticos-tipos.txt` (spec 44 §28), so the IA 1 attack list uses it (spec 44 §27, §29). Nothing here is a
         // number chosen in the test.
         realm.characters = Characters::parse("conta:Warrior:8:0:5:-1:-1:-1\n").unwrap();
@@ -2986,7 +2986,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of the four monsters of map 10295, as the tables write them
         // (spec 31 §3, §15; spec 41 §4l, §4m; spec 44 §1). On the reference server each
-        // carries IA 1 (the ninth field, spec 44 §1; spec 31 §165, §167), so the four move
+        // carries IA 1 (the ninth field, spec 44 §1; spec 31 §3, fight data), so the four move
         // and cast on their turn. Map 10295 does not fix the cell.
         realm.characters = Characters::parse("conta:Warrior:8:0:1:-1:-1:-1\n").unwrap();
         let table = crate::monsters::Table::parse(
@@ -5557,7 +5557,7 @@ mod tests {
     #[test]
     fn a_newborn_character_chains_the_first_eleven_incarnam_quests() {
         // How far the newborn gets: all eleven links, 172 through 188. Every fight uses the monsters' real sheets
-        // (spec 31 §52, §56-64, §167; spec 44 §1) and the class-8 level-1 spell 143 (spec 41 §4l, §4m); the newborn
+        // (spec 31 §3, fight data, §56-64, §167; spec 44 §1) and the class-8 level-1 spell 143 (spec 41 §4l, §4m); the newborn
         // walks the fight grid to each monster (no cell is rewritten) and wins with the data-pack blank AI (0).
         let (mut realm, grid, from) = walking();
         let here = realm.start.0;
@@ -5577,7 +5577,7 @@ mod tests {
         // grade 1 of 973, the class monster of quest 172, as the data pack writes it (spec 31 §3, §52; spec 41 §4l,
         // §4m; spec 44 §1): `monstros.txt` `973:1:1571:100:-1:-1:-1:1` (8 fields, so the AI stays 0) and
         // `monstros-fichas.txt` `973:1:1:15:4:2:15:2,-10,-8,-8,2,0,0:250@1,259@1` (life 15, 4 PA, 2 PM, spells 250
-        // and 259 at level 1). The map does not fix the group's cell (spec 31 §52).
+        // and 259 at level 1). The map does not fix the group's cell (spec 31 §3, fight data).
         let table =
             crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{here}:0:0:0:0::-1@973,1\n"))
                 .unwrap()
@@ -5808,7 +5808,7 @@ mod tests {
             .filter(|c| *c != land && !adjacent(*c, land))
             .max_by_key(|c| (0..8u8).filter(|d| grid.walkable(grid.neighbor(*c, *d, false), true)).count())
             .expect("a walkable cell for the group");
-        // grade 1 of the four monsters, as the data pack writes them (spec 31 §56-62, §167): `monstros.txt` gives the
+        // grade 1 of the four monsters, as the data pack writes them (spec 31 §3-62, §167): `monstros.txt` gives the
         // eight-field template (so the AI stays 0) and `monstros-fichas.txt` the life, PA, PM and spells
         let table = crate::monsters::Table::parse(
             "976:1:1567:100:-1:-1:-1:5\n974:1:1572:100:-1:-1:-1:1\n971:1:1566:100:-1:-1:-1:3\n980:1:1561:100:-1:-1:-1:4\n",
@@ -5821,7 +5821,7 @@ mod tests {
         .unwrap()
         .with_rewards("976:1:200:50:70\n974:1:300:10:10\n971:1:300:10:10\n980:1:300:10:10\n")
         .unwrap();
-        // the four monsters' own spells at level 1 (spec 31 §56-62); the class 8 spell 143 stays above
+        // the four monsters' own spells at level 1 (spec 31 §3-62); the class 8 spell 143 stays above
         realm.spells.table = crate::spells::SpellTable::parse(
             "143:1:4:1:1:1:100,1,2|5,1,-1\n212:1:3:1:5:1:101,1,-1|96,1,2\n213:1:3:1:1:1:97,2,4\n325:1:3:1:1:1:97,1,5\n247:1:3:1:1:1:97,1,4\n220:1:4:1:1:1:100,2,5|101,1,-1|127,1,-1\n219:1:4:1:3:1:97,3,-1\n",
         )
@@ -6679,7 +6679,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spell of breed 8 (the test class), as the
         // tables write them (spec 31 §2, §3, §52; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so
-        // its AI stays 0 (it does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn
+        // its AI stays 0 (it does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn
         // created on the account is born on the Incarnam map and walks the fight grid to the monster — its cell and
         // life are never rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -6845,7 +6845,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spells of breed 1, as the tables write
         // them (spec 31 §3, §52; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays 0 (it
-        // does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn of breed 1 is created
+        // does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn of breed 1 is created
         // on the account, born on the Incarnam map and walks the fight grid to the monster — its cell and life are never
         // rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -7000,7 +7000,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spells of breed 2, as the tables
         // write them (spec 31 §3, §52; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays
-        // 0 (it does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn of breed 2 is
+        // 0 (it does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn of breed 2 is
         // created on the account, born on the Incarnam map and walks the fight grid to the monster — its cell and life
         // are never rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -7155,7 +7155,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spells of breed 3, as the tables write
         // them (spec 31 §3, §52; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays 0 (it
-        // does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn of breed 3 is created
+        // does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn of breed 3 is created
         // on the account, born on the Incarnam map and walks the fight grid to the monster — its cell and life are never
         // rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -7310,7 +7310,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spells of breed 4, as the tables
         // write them (spec 31 §3, §52; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays
-        // 0 (it does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn of breed 4 is
+        // 0 (it does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn of breed 4 is
         // created on the account, born on the Incarnam map and walks the fight grid to the monster — its cell and life
         // are never rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -7465,7 +7465,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spells of breed 5, as the tables write
         // them (spec 31 §3, §52; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays 0 (it
-        // does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn of breed 5 is
+        // does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn of breed 5 is
         // created on the account, born on the Incarnam map and walks the fight grid to the monster — its cell and life
         // are never rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -7620,7 +7620,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spells of breed 6, as the tables write
         // them (spec 31 §3, §52; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays 0 (it
-        // does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn of breed 6 is
+        // does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn of breed 6 is
         // created on the account, born on the Incarnam map and walks the fight grid to the monster — its cell and life
         // are never rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -7775,7 +7775,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spells of breed 7, as the tables write
         // them (spec 31 §3, §52; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays 0 (it
-        // does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn of breed 7 is
+        // does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn of breed 7 is
         // created on the account, born on the Incarnam map and walks the fight grid to the monster — its cell and life
         // are never rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -7930,7 +7930,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spells of breed 9, as the tables write
         // them (spec 31 §3, §52; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays 0 (it
-        // does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn of breed 9 is
+        // does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn of breed 9 is
         // created on the account, born on the Incarnam map and walks the fight grid to the monster — its cell and life
         // are never rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -8085,7 +8085,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spells of breed 10, as the tables write
         // them (spec 31 §3, §52; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays 0 (it
-        // does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn of breed 10 is
+        // does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn of breed 10 is
         // created on the account, born on the Incarnam map and walks the fight grid to the monster — its cell and life
         // are never rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -8240,7 +8240,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spells of breed 11, as the tables
         // write them (spec 31 §3, §52; spec 41 §4l, §4m; spec 44 §1). The monster line has eight fields, so its AI stays
-        // 0 (it does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn of breed 11 is
+        // 0 (it does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn of breed 11 is
         // created on the account, born on the Incarnam map and walks the fight grid to the monster — its cell and life
         // are never rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))
@@ -8395,7 +8395,7 @@ mod tests {
         let map = realm.start.0;
         // grade 1 of 973, the class monster of quest 172, and the level-1 spells of breed 12, as the tables
         // write them (spec 31 §3, §52; spec 41 §4l, §4m; spec 44 §91). The monster line has eight fields, so its AI stays
-        // 0 (it does nothing on its turn). The map does not fix the group's cell (spec 31 §52). A newborn of breed 12 is
+        // 0 (it does nothing on its turn). The map does not fix the group's cell (spec 31 §3, fight data). A newborn of breed 12 is
         // created on the account, born on the Incarnam map and walks the fight grid to the monster — its cell and life
         // are never rewritten (no target.cell, no life override, no number chosen in the test).
         let table = crate::monsters::Table::parse("973:1:1571:100:-1:-1:-1:1\n", &format!("{map}:0:0:0:0::-1@973,1\n"))

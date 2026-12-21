@@ -95,7 +95,7 @@ pub(super) fn set_life(fight: &mut Fight, id: i64, life: i64) {
     fight.fighters.iter_mut().find(|f| f.id == id).unwrap().life = life;
 }
 
-/// The `GA;102` of a refused cast with a message (spec 43, volta 4): the caster's AP change of `-0`.
+/// The `GA;102` of a refused cast with a message (spec 43, launch rules): the caster's AP change of `-0`.
 pub(super) fn zero_ap(caster: i64) -> ServerMessage {
     ServerMessage::GameAction { action: None, kind: 102, fields: vec![caster.to_string(), format!("{caster},-0")] }
 }

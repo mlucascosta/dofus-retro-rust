@@ -75,7 +75,7 @@ pub(super) fn info(code: &str, params: String) -> ServerMessage {
 }
 
 /// A refused action. With its `Im` message (`code`, and the params after `;`), the game then sends the caster's
-/// `GA;102` with `-0` AP instead of `GA;0` (spec 43, volta 4). Without a message, `GA;0`.
+/// `GA;102` with `-0` AP instead of `GA;0` (spec 43, launch rules). Without a message, `GA;0`.
 pub(super) fn refusal(caster: i64, info: Option<(&str, String)>) -> Vec<ServerMessage> {
     let Some((code, params)) = info else { return refused() };
     let params = (!params.is_empty()).then_some(params);
