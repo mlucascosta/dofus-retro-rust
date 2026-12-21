@@ -6,7 +6,7 @@ use super::console::{line, notice};
 use super::*;
 use crate::auctions::Pricing;
 use crate::commands::{Order, PlayerCommand};
-use crate::events::Subscription;
+use crate::events::{Phase, Subscription};
 use crate::moderation::JAIL_MAP;
 use retro_game::texts;
 
@@ -112,11 +112,13 @@ impl Session {
     }
 
     /// `.auction show` tells how many objects wait; `.auction <price>` keeps the price of the object about to be put in the
-    /// trade with the auctioneer. Nothing for who has no such trade open, or is dead.
+    /// trade with the auctioneer. Nothing for who has no such trade open, is dead, or is a participant of a started event
+    /// (the reference's `cantTP`, which also covers the prison and the no-teleport maps; those stay out: no such map flag).
     fn dot_auction(&mut self, text: &str, world: &mut World) -> Vec<ServerMessage> {
         let Some(me) = self.selected else { return Vec::new() };
         let alive = world.characters.get(me).is_some_and(|c| c.energy != energy::DEAD);
-        if !alive || !world.presence.auctions.is_open(me) {
+        let in_started_event = world.presence.events.phase() == Phase::Started && world.presence.events.contains(me);
+        if !alive || in_started_event || !world.presence.auctions.is_open(me) {
             return Vec::new();
         }
         let Some(arg) = text.split(' ').nth(1).filter(|a| !a.is_empty()) else { return Vec::new() };
@@ -436,6 +438,34 @@ mod tests {
         assert!(notice_text(&dot(&mut realm, &mut bow, ".auction 5")).unwrap().contains("entre 10"));
         assert!(notice_text(&dot(&mut realm, &mut bow, ".auction 500")).unwrap().contains("500 kamas"));
         assert_eq!(realm.presence.auctions.pending_price(CharacterId(1)), Some(500));
+    }
+
+    #[test]
+    fn auction_is_refused_inside_a_started_event_only() {
+        let (mut realm, mut bow, _o, _rx) = pair(-1);
+        realm.presence.auctions.set_open(CharacterId(1), true);
+        realm.presence.events.open("x", 2);
+        assert!(notice_text(&dot(&mut realm, &mut bow, ".auction 500")).unwrap().contains("500 kamas"));
+        assert!(
+            notice_text(&dot(&mut realm, &mut bow, ".event")).unwrap().contains("inscreveu"),
+            "subscribed while the event gathers"
+        );
+        assert_eq!(realm.presence.events.phase(), Phase::Gathering);
+        assert!(notice_text(&dot(&mut realm, &mut bow, ".auction show")).is_some(), "a gathering event does not block");
+        realm.presence.events.open("x", 1);
+        dot(&mut realm, &mut bow, ".event");
+        assert_eq!(realm.presence.events.phase(), Phase::Started);
+        assert_eq!(
+            dot(&mut realm, &mut bow, ".auction show"),
+            vec![ServerMessage::Nothing],
+            "started event blocks show"
+        );
+        assert_eq!(
+            dot(&mut realm, &mut bow, ".auction 300"),
+            vec![ServerMessage::Nothing],
+            "started event blocks price"
+        );
+        assert_eq!(realm.presence.auctions.pending_price(CharacterId(1)), Some(500), "the price kept before stays");
     }
 
     #[test]
