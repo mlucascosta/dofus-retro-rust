@@ -1527,3 +1527,29 @@ Cada substituto da lista (b) 1 a 6 do `PORTE.md` foi procurado nas tabelas do du
 6. **Regras `avail:<n>` dos testes: sem fonte.** As regras escritas à mão que começam as missões 7, 8, 12, 15, 16, 20, 21, 25, 27, 37, 38, 39, 147 a 150 e 493 repetem o que a referência não define (`quest.npc` e `condition` vazios, nenhuma resposta traz `M`); as dos NPCs de Incarnam repetem os roteiros gerados. Trocar as regras dos testes de soquete exige rodá-los, o que o porte não faz agora (PENDENTES-DE-JOGO).
 
 **Pacote.** Regenerar `missoes.txt` (sem apagar a cópia): `python3 ~/Documents/dev/dofus-codigo/dofus-retro-descompilado/ferramentas/servidor/gerar_missoes.py --saida ~/DofusDados/servidor/missoes.txt`. Enquanto não for regenerado, o servidor usa a dica do idioma, como antes.
+
+## 10. As 14 masmorras sem guardião de lista (21/12/2026)
+
+Wabbit, Castelo do Wa Wabbit, Ratos do Castelo de Amakna, Dreggon, Tynril, Otomai, Gruta Hesque, Goulet do Rasboul,
+Kimbo, Koolich, Blop Real e as três de Nowel não têm registro `E` no `masmorras.txt`: a porta delas é uma conversa
+própria do NPC (scripts Lua com respostas montadas por item, conjunto vestido ou casa e direção) ou uma casa do mapa
+que pede chaves. As salas (`S`) já estavam no pacote; faltava a entrada.
+
+1. **Regras de NPC** (`roteiros-masmorra.txt`, +84 linhas, gerador `gerar_entradas_masmorra.py`): 943, 942, 945, 946
+   e 941 (a resposta da chave só com a chave; a entrada não a gasta; o guardião da sala do tesouro a gasta, dá os
+   itens e leva de volta), 754 (casa 213, gasta a chave 7908), 1034 no 11891 (gasta 9254), 818 no 9638 (gasta 8476 e
+   8477), 147 (capacete 969, capa 971 e cajado 970 vestidos: estado novo `wear:<modelo>`) e 795 (9946: 4613 livre,
+   4614 com 9460, 4615 com 9459; e a conversa de 9468/9979).
+2. **Casas** (`acoes-celula.txt`, +3 linhas): 822:356 leva a 1767:394 com 961, 962 e 963 (não gasta); 9788:110 e 125
+   levam a 10098 com 8342 e 8343 (gasta as duas). Efeitos novos: `need:<modelo>` (sem o item a ação para) e
+   `take:<modelo>:<n>` (sem a quantia a ação para).
+3. **O servidor passa a ler `acoes-celula.txt`** (antes só um teste o lia): 86 das 1.003 casas não estavam em
+   `saidas.txt` e nunca rodavam. A saída do mapa continua decidida antes da ação da casa.
+
+**Desvios conscientes.** Otomai e Gruta Hesque mandam para 10360:364 no Lua (a masmorra de Incarnam, erro de cópia);
+vale o destino da ação 15 do dump (11067:245 e 10814:436). O chaveiro fica fora. O guardião do Koolich também pede a
+direção 5, que o servidor não guarda (§9).
+
+**Testes.** `the_real_pack_opens_the_fourteen_dungeons_without_a_keeper_record` (pacote real: cada porta leva à
+primeira sala), `a_door_with_keys_lets_in_only_who_holds_them_and_takes_them` e
+`a_wear_rule_holds_only_for_an_item_the_character_wears`.

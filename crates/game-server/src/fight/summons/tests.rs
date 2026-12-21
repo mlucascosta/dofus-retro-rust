@@ -140,6 +140,26 @@ fn a_summon_spell_adds_one_summon_on_a_free_cell_up_to_the_limit() {
     );
 }
 
+/// The summons a character may keep alive: one, plus what its worn objects give (effect 182 in its fight stats).
+#[test]
+fn a_character_with_summon_objects_may_keep_more_summons_alive() {
+    let table = SpellTable::parse("9:1:1:0:30:0:181,39:40,1:2\n").unwrap();
+    let known = [Starting { spell: 9, level: 1, place: 1 }];
+    let sheet = members()[0].2.clone();
+    let sheets: BTreeMap<(u32, u8), Sheet> = [((39, 1), sheet.clone()), ((40, 2), sheet)].into_iter().collect();
+    let (g, fight) = started();
+    let mut fight = fight.with_summon_sheets(sheets);
+    assert_eq!(fight.summon_limit(1), 1, "a bare character");
+    fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().stats.add(182, 2);
+    assert_eq!(fight.summon_limit(1), 3, "two more from the objects");
+    for _ in 0..3 {
+        fight.fighters.iter_mut().find(|f| f.id == 1).unwrap().ap = 6;
+        let free = cells().into_iter().find(|&c| fight.fighters.iter().all(|f| f.cell != c)).unwrap();
+        fight.cast(1, &g, 9, free, &table, &known);
+    }
+    assert_eq!(fight.fighters.iter().filter(|f| f.summoner == Some(1)).count(), 3);
+}
+
 #[test]
 fn a_critical_summon_spell_summons_only_on_a_critical_through_effect_181() {
     // the normal level has no summon; its critical level has effect 181 (spec 43, R7-B3)

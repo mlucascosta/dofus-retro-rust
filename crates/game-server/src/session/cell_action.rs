@@ -6,14 +6,28 @@ use crate::cell_actions::{Effect, Trigger};
 use crate::session::dialog::im_message;
 
 impl Session {
-    /// Runs the effects in order: an info message, kamas, or a teleport (which ends the run: the character is on another
-    /// map).
+    /// Runs the effects in order: an info message, kamas, a key the bag must hold or give up (a missing one ends the run,
+    /// as the dungeon doors of the game do nothing without their keys), or a teleport (which ends the run: the character is
+    /// on another map).
     pub(super) fn run_cell_effects(&mut self, id: CharacterId, effects: Vec<Effect>, world: &mut World) -> Reply {
         let mut messages = Vec::new();
         for effect in effects {
             match effect {
                 Effect::Info(code) => messages.push(im_message(&code, None)),
                 Effect::Kamas(amount) => messages.extend(self.dialog_kamas(amount, world)),
+                Effect::Needs(model) => {
+                    let owner = world.characters.get(id).map(|c| c.name.clone()).unwrap_or_default();
+                    if !world.inventories.of(&owner).iter().any(|i| i.model == model) {
+                        break;
+                    }
+                }
+                Effect::Take { model, count } => {
+                    let owner = world.characters.get(id).map(|c| c.name.clone()).unwrap_or_default();
+                    match self.take_model(&owner, model, count, world) {
+                        Some(taken) => messages.extend(taken),
+                        None => break,
+                    }
+                }
                 Effect::Teleport { map, cell } => {
                     messages.extend(self.change_map(id, Exit { map, cell, side: None }, world).messages);
                     break;
@@ -87,6 +101,29 @@ mod tests {
         let reply = walk(&mut realm, &mut s, &grid, from, target);
         assert!(matches!(reply.messages[0], ServerMessage::MapData { .. }), "{reply:?}");
         assert_eq!(s.place, Some((1002, 77)));
+    }
+
+    #[test]
+    fn a_door_with_keys_lets_in_only_who_holds_them_and_takes_them() {
+        let (mut realm, mut s, grid, from, target, map) = setup();
+        realm.items = crate::ItemTable::parse("8342:21:1:1:1:1:\n8343:21:1:1:1:1:\n").unwrap();
+        let door = vec![
+            Effect::Needs(8342),
+            Effect::Needs(8343),
+            Effect::Take { model: 8342, count: 1 },
+            Effect::Take { model: 8343, count: 1 },
+            Effect::Teleport { map: 1002, cell: 77 },
+        ];
+        realm.presence.cell_actions.add(map, target, Trigger::Step, door);
+        realm.inventories.give("Bow", 8342, 1, "");
+        walk(&mut realm, &mut s, &grid, from, target);
+        assert_eq!(s.place, Some((map, target)), "one key is not enough");
+        assert_eq!(realm.inventories.of("Bow").iter().filter(|i| i.model == 8342).count(), 1, "nothing is taken");
+        walk(&mut realm, &mut s, &grid, target, from);
+        realm.inventories.give("Bow", 8343, 1, "");
+        walk(&mut realm, &mut s, &grid, from, target);
+        assert_eq!(s.place, Some((1002, 77)));
+        assert!(realm.inventories.of("Bow").iter().all(|i| i.model != 8342 && i.model != 8343), "both keys are gone");
     }
 
     #[test]

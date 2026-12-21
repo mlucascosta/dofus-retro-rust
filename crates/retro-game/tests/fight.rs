@@ -605,3 +605,13 @@ fn a_fighter_line_settles_the_side_without_placement_cells() {
     f.set_team(-77, 1);
     assert!(!f.fighters.contains_key(&-77), "a line for a fighter not put on the map does not make one");
 }
+
+/// A summon comes as action 181 with the new fighter as a map line (the creature of an osamodas, line from a real
+/// fight): the client puts it on the map, on its cell, so it is drawn and its cell counts as taken.
+#[test]
+fn a_summoned_creature_enters_the_map_on_its_cell() {
+    let mut game = retro_game::state::GameState::new(1);
+    let line = "GA;181;1;+206;1;0;-2007;2609;-2;1098^100;1;-1;-1;-1;0,0,0,0;100;6;3;0";
+    game.apply(&S::read(line).unwrap());
+    assert_eq!(game.actors.get(&-2007).map(|a| a.cell), Some(206));
+}

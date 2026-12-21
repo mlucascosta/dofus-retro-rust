@@ -417,6 +417,54 @@ mod tests {
     /// there talks and does not move the player, so the player leaves by the usual means (spec 50 §9, P-M7).
     const NO_WAY_OUT_IN_REFERENCE: [u32; 1] = [1162];
 
+    /// With the real pack, the 14 dungeons without a keeper record (the door is a conversation of their own or a cell
+    /// that wants keys) have a way in: a rule of the NPC, or the cell, teleports to the first room of the dungeon, a map
+    /// with a fixed group whose win leads on (20-21/12/2026, read from the scripts of the reference).
+    #[test]
+    fn the_real_pack_opens_the_fourteen_dungeons_without_a_keeper_record() {
+        let Some(pack) = std::env::var_os("DOFUS_RETRO_DADOS") else { return };
+        let dir = Path::new(&pack).join("servidor");
+        let Ok(text) = std::fs::read_to_string(dir.join(DUNGEONS_FILE)) else { return };
+        let dungeons = Dungeons::parse(&text).expect("the table reads");
+        let scripts = crate::scripts::Scripts::load(Some(&dir.join("roteiros-masmorra.txt"))).expect("the routes");
+        let cells = crate::cell_actions::CellActions::load(Some(&dir)).expect("the cell actions");
+        let by_npc = |npc: u32, to: u32| {
+            scripts.all_rules().any(|(n, rule)| {
+                n == npc
+                    && rule.steps.iter().any(|s| matches!(s, crate::scripts::Step::Teleport { map, .. } if *map == to))
+            })
+        };
+        // (npc, first room): Tynril, Otomai, Rasboul, Kimbo, Hesque, Koolich, rainbow Blop, castle rats, wabbits, Nowel x3
+        let doors = [
+            (943, 10807),
+            (942, 11067),
+            (945, 11259),
+            (946, 11108),
+            (941, 10814),
+            (754, 8950),
+            (1034, 11892),
+            (818, 10141),
+            (147, 1783),
+            (795, 9981),
+            (795, 11943),
+            (795, 11953),
+        ];
+        for (npc, room) in doors {
+            assert!(by_npc(npc, room), "NPC {npc} leads to no room {room}");
+            assert!(dungeons.rooms.contains_key(&room), "{room} is no room of a dungeon");
+        }
+        // the castle of the wabbit king (the three pieces) and the dreggon sanctuary (two keys, taken)
+        let castle = cells.effects_at(822, 356, crate::cell_actions::Trigger::Step);
+        assert_eq!(castle.last(), Some(&crate::cell_actions::Effect::Teleport { map: 1767, cell: 394 }), "{castle:?}");
+        assert_eq!(castle.iter().filter(|e| matches!(e, crate::cell_actions::Effect::Needs(_))).count(), 3);
+        for cell in [110, 125] {
+            let door = cells.effects_at(9788, cell, crate::cell_actions::Trigger::Step);
+            assert!(door.contains(&crate::cell_actions::Effect::Take { model: 8343, count: 1 }), "{door:?}");
+            assert!(matches!(door.last(), Some(crate::cell_actions::Effect::Teleport { map: 10098, .. })), "{door:?}");
+        }
+        assert!(dungeons.rooms.contains_key(&1767) && dungeons.rooms.contains_key(&10098));
+    }
+
     /// With the real pack, each of the 26 keepers opens a dungeon that can be walked: the door and its key, every room
     /// of the chain with its fixed group (the monsters have their sheets, the cell is on the grid), the destination of
     /// each win, and a way out of the dungeon from the entrance (spec 50 §8). Pure data and engine, no sockets, no fight.

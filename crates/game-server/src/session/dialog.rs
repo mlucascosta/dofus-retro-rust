@@ -46,6 +46,9 @@ fn script_holds(world: &World, id: retro_protocol::ids::CharacterId, state: crat
             .characters
             .get(id)
             .is_some_and(|c| world.inventories.of(&c.name).iter().any(|item| item.model == model)),
+        State::Wears(model) => world.characters.get(id).is_some_and(|c| {
+            world.inventories.of(&c.name).iter().any(|item| item.model == model && item.position.is_some())
+        }),
         State::Friends(n) => {
             world.characters.get(id).is_some_and(|c| world.presence.friends.of(&c.account).len() >= n as usize)
         }
@@ -475,7 +478,13 @@ impl Session {
 
     /// Takes exactly `count` of `model` from `owner`. None when the item table lacks the model, the count is zero, or
     /// the bag holds less: nothing is removed in those cases.
-    fn take_model(&mut self, owner: &str, model: u32, count: u32, world: &mut World) -> Option<Vec<ServerMessage>> {
+    pub(super) fn take_model(
+        &mut self,
+        owner: &str,
+        model: u32,
+        count: u32,
+        world: &mut World,
+    ) -> Option<Vec<ServerMessage>> {
         if world.items.get(model).is_none() || count == 0 {
             return None;
         }
@@ -1055,6 +1064,30 @@ mod tests {
         assert!(moved.iter().any(|m| matches!(m, ServerMessage::MapData { map, .. } if map.0 == 1002)), "{moved:?}");
         assert!(realm.inventories.of("Bow").is_empty(), "both keys are spent");
         assert_eq!(realm.place_of(1), Some((1002, 300)));
+    }
+
+    /// The keeper of the wabbit dungeon lets in only who wears the set: an item in the bag is not enough.
+    #[test]
+    fn a_wear_rule_holds_only_for_an_item_the_character_wears() {
+        let (mut realm, mut s) = teaching();
+        realm.items = ItemTable::parse("9101:16:1:1:40::\n").unwrap();
+        realm.dialogs.scripts =
+            crate::scripts::Scripts::parse("7004|wear:9101|0|ask:9300:9301\n7004|-|0|ask:9300\n").unwrap();
+        let hat = realm.inventories.give("Bow", 9101, 1, "");
+        let carried = realm.handle(&mut s, "DC-1").messages;
+        assert_eq!(
+            carried.last(),
+            Some(&ServerMessage::DialogQuestion { question: 9300, params: vec![], answers: vec![] }),
+            "carried, not worn"
+        );
+        realm.handle(&mut s, "DV");
+        assert!(realm.inventories.set_position("Bow", hat, Some(6)));
+        let worn = realm.handle(&mut s, "DC-1").messages;
+        assert_eq!(
+            worn.last(),
+            Some(&ServerMessage::DialogQuestion { question: 9300, params: vec![], answers: vec![9301] }),
+            "worn"
+        );
     }
 
     #[test]

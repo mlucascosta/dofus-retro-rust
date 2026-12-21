@@ -21,14 +21,15 @@ impl Fight {
         self
     }
 
-    /// How many summons `owner` may have alive: its effect 182 with its buffs of 182. A character has 1 as base (`Stats`
-    /// base values); a monster has the 182 of its grade (the fourth number of the grade), which
+    /// How many summons `owner` may have alive: its total effect 182 with its buffs of 182, as the game reads the total
+    /// stats of the caster. A character has 1 as base (`Stats` base values) plus the 182 its worn objects give (their
+    /// effects are in its fight stats); a monster has the 182 of its grade (the fourth number of the grade), which
     /// comes in its fight numbers when the table has it; without it, 0: the monster does not summon (spec 44, pending
     /// the generator).
     pub(super) fn summon_limit(&self, owner: i64) -> i64 {
         let Some(f) = self.fighters.iter().find(|f| f.id == owner) else { return 0 };
-        let base = if self.heroes.contains(&owner) { 1 } else { f.stats.get(182) };
-        base + f.buffs.iter().filter(|b| b.effect == 182).map(|b| b.value).sum::<i64>()
+        let base = if self.heroes.contains(&owner) { 1 } else { 0 };
+        base + f.stats.get(182) + f.buffs.iter().filter(|b| b.effect == 182).map(|b| b.value).sum::<i64>()
     }
 
     /// Effect 181, a summon (spec 43, group 4h): on a cell with no living fighter, while the caster has fewer summons

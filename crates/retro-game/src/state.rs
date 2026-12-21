@@ -308,6 +308,14 @@ impl GameState {
 
     /// One server message.
     pub fn apply(&mut self, m: &S) -> Vec<Output> {
+        // a summon (action 181 for a creature, 180 for a double) carries the new fighter as a map line after the
+        // caster: it enters the fight and the map like a fighter of `GM` (spec 41)
+        if let S::GameAction { kind: 180 | 181, fields, .. } = m {
+            if fields.get(1).is_some_and(|f| f.starts_with('+')) {
+                let sprite = fields[1..].join(";");
+                return self.apply(&S::MapActors(sprite.split('|').map(ActorChange::read).collect()));
+            }
+        }
         let mut out = Vec::new();
         self.show_notices();
         if let S::FightJoined(j) = m {

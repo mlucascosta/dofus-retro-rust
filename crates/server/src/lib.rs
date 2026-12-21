@@ -164,6 +164,8 @@ pub fn build_game(
         presence.houses = game_server::houses::Houses::load(tables.gather.as_deref())
             .map_err(|e| format!("houses: {e}"))?
             .with_rows(&loaded.house_rows);
+        presence.cell_actions = game_server::cell_actions::CellActions::load(tables.gather.as_deref())
+            .map_err(|e| format!("cell actions: {e}"))?;
         presence.chests = game_server::chests::Chests::load(tables.gather.as_deref())
             .map_err(|e| format!("chests: {e}"))?
             .with_rows(&loaded.chest_rows);

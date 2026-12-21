@@ -3,9 +3,11 @@
 //! also have: teleport, kamas, an info message.
 //!
 //! The text of a table has one rule per line: `map|cell|trigger|effects`; the trigger is `step` or `use:<skill>`; the
-//! effects are separated by `;`: `tp:<map>:<cell>`, `kamas:<amount>` (negative takes) and `info:<code>`. Empty lines and
-//! lines that start with `#` are skipped; a line that does not read refuses the whole text. The server does not read a
-//! table from a file yet (the pack has none): rules come from `CellActions::add` or `CellActions::parse`.
+//! effects are separated by `;`: `tp:<map>:<cell>`, `kamas:<amount>` (negative takes), `info:<code>`, `need:<model>`
+//! (the run stops when the bag holds none) and `take:<model>:<count>` (the run stops when the bag holds less). A dungeon
+//! door that wants two keys reads `need:a;need:b;take:a:1;take:b:1;tp:m:c`. Empty lines and lines that start with `#` are
+//! skipped; a line that does not read refuses the whole text. The server reads the table of the pack
+//! (`acoes-celula.txt`, [`CellActions::load`]); the console adds and removes rules too.
 
 use std::collections::BTreeMap;
 
@@ -21,10 +23,23 @@ pub enum Trigger {
 /// What a rule does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    Teleport { map: u32, cell: i32 },
+    Teleport {
+        map: u32,
+        cell: i32,
+    },
     Kamas(i64),
     Info(String),
+    /// The run goes on only when the bag holds this item model.
+    Needs(u32),
+    /// Takes `count` of the item model; the run stops when the bag holds less.
+    Take {
+        model: u32,
+        count: u32,
+    },
 }
+
+/// The table of cell actions of the pack.
+pub const CELL_ACTIONS_FILE: &str = "acoes-celula.txt";
 
 /// A trigger and what it does.
 type Rule = (Trigger, Vec<Effect>);
@@ -65,6 +80,17 @@ impl CellActions {
         self.rules.is_empty()
     }
 
+    /// Reads `acoes-celula.txt` of `dir`; without the folder or the file there are no rules from the table.
+    pub fn load(dir: Option<&std::path::Path>) -> Result<Self, String> {
+        let Some(dir) = dir else { return Ok(Self::default()) };
+        let path = dir.join(CELL_ACTIONS_FILE);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Self::parse(&text).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
     /// Reads a table of rules (format in the module doc).
     pub fn parse(text: &str) -> Result<CellActions, String> {
         let mut out = CellActions::default();
@@ -92,6 +118,11 @@ impl CellActions {
                     },
                     ["kamas", amount] => Effect::Kamas(amount.parse().map_err(|_| bad())?),
                     ["info", code] => Effect::Info(code.to_owned()),
+                    ["need", model] => Effect::Needs(model.parse().map_err(|_| bad())?),
+                    ["take", model, count] => Effect::Take {
+                        model: model.parse().map_err(|_| bad())?,
+                        count: count.parse().map_err(|_| bad())?,
+                    },
                     _ => return Err(bad()),
                 });
             }
@@ -124,6 +155,16 @@ mod tests {
         assert_eq!(t.effects_at(7, 101, Trigger::Use(44)), vec![Effect::Info("04".into())]);
         assert!(CellActions::parse("7|100|walk|kamas:1").is_err());
         assert!(CellActions::parse("7|100|step|fly:1").is_err());
+        let keys = CellActions::parse("9|110|step|need:8342;take:8342:1;tp:10098:407").unwrap();
+        assert_eq!(
+            keys.effects_at(9, 110, Trigger::Step),
+            vec![
+                Effect::Needs(8342),
+                Effect::Take { model: 8342, count: 1 },
+                Effect::Teleport { map: 10098, cell: 407 }
+            ]
+        );
+        assert!(CellActions::parse("7|100|step|take:5").is_err());
         assert!(CellActions::parse("7|x|step|kamas:1").is_err());
     }
 }

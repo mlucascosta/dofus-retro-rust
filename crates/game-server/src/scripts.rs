@@ -26,6 +26,9 @@ pub enum State {
     Breed(u32),
     /// The bag holds at least one of this item model.
     Holds(u32),
+    /// The character wears this item model (the keeper of the wabbit dungeon lets in only who wears the hat, the cloak and
+    /// the staff of the set, spec 50).
+    Wears(u32),
     /// The account of the character has at least this many friends (spec 23 §4).
     Friends(u32),
     /// The character stands on this map (a model that stands on several maps speaks differently on each: the door keeper
@@ -193,6 +196,7 @@ fn parse_state(text: &str) -> Result<(State, bool), String> {
         ["step", q, n] => State::AtStep(number(q)?, number(n)?),
         ["breed", b] => State::Breed(number(b)?),
         ["item", m] => State::Holds(number(m)?),
+        ["wear", m] => State::Wears(number(m)?),
         ["friends", n] => State::Friends(number(n)?),
         ["map", m] => State::OnMap(number(m)?),
         ["cell", c] => State::OnCell(c.parse().map_err(|_| format!("{c} is not a number"))?),
