@@ -551,8 +551,8 @@ number written as `one` to `twelve`, without `eight`.
   1:0, 2:110, 3:650, 4:1500, 5:2800, 6:4800, 7:7300, 8:10500, 9:14500, 10:19200, 11:25200, 12:32600, 13:41000, 14:50500, 15:61000,
   16:75000, 17:91000, 18:115000, 19:142000, 20:171000.
   Worked example used by the tests (helper `real_levels_1_to_20`): from the floor of level 3 (650) to the floor of level 4 (1500)
-  is 850 XP. Against the 973 each fight gives 18 XP (group factor 1/3, since the 973 is level 1 against level 3), so 47 fights give
-  1496 XP and the character is still level 3. The chain of the eleven Incarnam quests ends with 2005 XP, at level 4.
+  is 850 XP. Against the 973 each fight gives 18 XP (group factor 1/3, since the 973 is level 1 against level 3), so after 47 fights the character has
+  1496 XP in total and is still level 3. The chain of the eleven Incarnam quests ends with 2005 XP, at level 4.
 - Experience is given only when team 0 (the character's team) wins. Experience for a character fighting alone, our rule:
   (1 + wisdom/100) x (bonus + 0.6) x group factor x sum of the experience of the monsters that fought. Wisdom = level / 2 (the
   character has no wisdom attribute yet). Group factor: the ratio between the largest and the smallest sums of levels
@@ -2159,7 +2159,7 @@ advances the server's clock so that the defeated group returns; the cap of fight
 - **6803, 6815, 6859, 6779, 6833, 6835, 6836, 6837, 6838** (quests 16, 8, 44, 7, 21): no source at all in the pack (no drop, shop, recipe, reward nor dialog action). They stay in the bag.
 - **88** (quest 25): only a recipe (trade 13, skill 15: 4 of 303 and 1 of 420, workbench of graphic 7013); requires learning the trade and gathering the ingredients. Not done,
   stays in the bag. The 420 drops only at 0.1 to 0.2 % from six monsters far from Astrub (no gathering, shop or reward), out of reach of a test; and the start of 25, the
-  fight with 472 and objective 155 have no behaviour in the reference (spec 50).
+  fight with 472 and objective 155 have no behaviour in the reference.
 - **312** (quest 44): drop of 118 at 1 to 5 % in 1051 (11 map changes). Done with the character set up as a player (below): level 200, the three generation-zero groups are of
   1, 3 and 5 monsters 118 and those that return have 5 to 8; levels 60, 100 and 150 lose to those of 5 or more (118 has 120 to 180 life and three of them take about 130 per turn),
   level 200 with all the strength in the element of the three best spells wins and the drop comes in few fights.
