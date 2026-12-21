@@ -558,6 +558,11 @@ pub fn level(n: impl std::fmt::Display) -> String {
     format!("Nível {n}")
 }
 
+/// The tooltip of an item in the inventory: its name and its level.
+pub fn item_tip(name: &str, item_level: u32) -> String {
+    format!("{name} - {}", level(item_level))
+}
+
 /// Every login refusal (`AlE<reason><detail>`), in Portuguese.
 pub fn login_refusal(reason: char, detail: &str) -> String {
     match reason {

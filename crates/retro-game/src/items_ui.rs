@@ -10,7 +10,7 @@
 use crate::character::{self, ItemAction};
 use crate::inventory_panel::{bag_order, InventoryPanel};
 use crate::resources::Resources;
-use crate::scene::{Piece, Scene};
+use crate::scene::{layer, DrawOrder, Drawing, Piece, Scene};
 use crate::state::GameState;
 use crate::template::{self, Cell, Fill, Fills, Placed, ITEM_ROW};
 use crate::texts;
@@ -22,6 +22,17 @@ use std::collections::BTreeMap;
 
 /// Depth of the popups of this module (above the menus of [`crate::menu_ui`]).
 const DEPTH: i64 = 50;
+
+/// Depth of what sits over the inventory window: the window is drawn at depth 100, and its lower-left panel holds
+/// the sheet of the picked item (which must not hide under the window).
+const INVENTORY_DEPTH: i64 = 101;
+
+/// The tooltip of an item in the inventory: its offset from the pointer, its box and its text size.
+const TIP_OFFSET: f32 = 12.0;
+const TIP_PADDING: f32 = 6.0;
+const TIP_HEIGHT: f32 = 18.0;
+const TIP_CHAR_WIDTH: f32 = 7.2;
+const TIP_BACKGROUND: [u8; 4] = [40, 34, 26, 235];
 
 /// How long the "item found" notice stays, in milliseconds.
 pub const FOUND_MS: u64 = 4000;
@@ -559,6 +570,8 @@ pub struct Context {
     pub exchange: bool,
     /// The origin of the inventory window, when it is open, and the item picked in it.
     pub inventory: Option<((f32, f32), Option<u32>)>,
+    /// Where the pointer is: the name of the item under it in the inventory window gets a tooltip.
+    pub pointer: Option<(f32, f32)>,
 }
 
 /// The screens of this module, measured, with their state.
@@ -971,6 +984,9 @@ impl ItemsUi {
         if let Some((window, picked)) = ctx.inventory {
             self.draw_inline(c, rec, game, window, picked);
         }
+        if let (Some((window, _)), Some(pointer)) = (ctx.inventory, ctx.pointer) {
+            draw_item_tip(c, rec, game, window, pointer);
+        }
         for (i, screen) in self.open.iter().enumerate() {
             let Some(place) = self.place(*screen) else { continue };
             let depth = DEPTH + i as i64 * 6;
@@ -1017,8 +1033,8 @@ impl ItemsUi {
         };
         let Some(place) = Place::measure(rec, &spec, origin) else { return };
         let fills = self.sheet_fills(&place, rec, game, id, self.sheet.tab);
-        template::draw(c, rec, "ItemViewer", origin, &fills, DEPTH - 10);
-        self.draw_sheet_list(c, rec, game, &place, Sheet { item: id, tab: self.sheet.tab }, DEPTH - 9);
+        template::draw(c, rec, "ItemViewer", origin, &fills, INVENTORY_DEPTH);
+        self.draw_sheet_list(c, rec, game, &place, Sheet { item: id, tab: self.sheet.tab }, INVENTORY_DEPTH + 1);
     }
 
     /// The container art over the worn slot the picked bag item would take: the plain highlight for a free slot, the
@@ -1036,7 +1052,7 @@ impl ItemsUi {
         let taken = game.items.values().any(|i| i.position == Some(position));
         let mold =
             if taken { "UI_InventoryContainerHighlight_TripleFramerate" } else { "UI_InventoryContainerHighlight" };
-        template::draw(c, rec, mold, (r.0, r.1), &Fills::default(), DEPTH - 8);
+        template::draw(c, rec, mold, (r.0, r.1), &Fills::default(), INVENTORY_DEPTH + 2);
     }
 
     // ------------------------------------------------------------ clicks
@@ -1175,6 +1191,59 @@ impl ItemsUi {
 }
 
 /// Where a template nested in another one starts, when the other is drawn at `window`.
+/// The item under the pointer in the inventory window: a cell of the bag grid, or a worn slot.
+fn item_under(rec: &mut Resources, game: &GameState, window: (f32, f32), pointer: (f32, f32)) -> Option<u32> {
+    let placed = template::measure(rec, "UI_Inventory", window, &Fills::default())?;
+    let rect_of = |rec: &mut Resources, selector: &str| {
+        let path = template::resolve(rec, "UI_Inventory", selector)?;
+        placed.iter().find(|p| p.path == path).map(|p| p.rect)
+    };
+    let inside = |r: (f32, f32, f32, f32)| {
+        pointer.0 >= r.0 && pointer.0 < r.0 + r.2 && pointer.1 >= r.1 && pointer.1 < r.1 + r.3
+    };
+    let grid = rect_of(rec, "_cgGrid")?;
+    if inside(grid) {
+        let cell = template::grid_cell(grid.2, grid.3, pointer.0 - grid.0, pointer.1 - grid.1);
+        return bag_order(game).get(cell).map(|i| i.id);
+    }
+    for position in 0..=retro_protocol::inventory::slot::LAST_WORN {
+        let Some(r) = rect_of(rec, &format!("_ctr{position}")) else { continue };
+        if inside(r) {
+            return game.items.values().find(|i| i.position == Some(position)).map(|i| i.id);
+        }
+    }
+    None
+}
+
+/// The tooltip of the item under the pointer in the inventory window: its name and level, by the pointer.
+fn draw_item_tip(c: &mut Scene, rec: &mut Resources, game: &GameState, window: (f32, f32), pointer: (f32, f32)) {
+    let Some(item) = item_under(rec, game, window, pointer).and_then(|id| game.items.get(&id)) else { return };
+    let Some(model) = rec.lang.items.items.get(&item.model) else { return };
+    let text = texts::item_tip(&model.name, model.level);
+    let width = text.chars().count() as f32 * TIP_CHAR_WIDTH + 2.0 * TIP_PADDING;
+    // beside the pointer, on the left of it when the right side has no room
+    let x = if pointer.0 + TIP_OFFSET + width > WIDTH as f32 {
+        pointer.0 - TIP_OFFSET - width
+    } else {
+        pointer.0 + TIP_OFFSET
+    };
+    let y = pointer.1 + TIP_OFFSET;
+    let depth = INVENTORY_DEPTH + 3;
+    let order = DrawOrder { layer: layer::UI, depth };
+    c.push(order, Drawing::Rect { x, y, width, height: TIP_HEIGHT, color: TIP_BACKGROUND });
+    c.push(
+        order,
+        Drawing::Label {
+            rect: (x + TIP_PADDING, y, width - 2.0 * TIP_PADDING, TIP_HEIGHT),
+            text,
+            color: [255, 255, 255, 255],
+            align: 0,
+            face: String::new(),
+            size: 11,
+        },
+    );
+}
+
 fn nested_origin(rec: &mut Resources, outer: &str, selector: &str, window: (f32, f32)) -> Option<(f32, f32)> {
     let t = rec.template(outer)?;
     let path = template::resolve(rec, outer, selector)?;

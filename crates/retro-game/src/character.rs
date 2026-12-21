@@ -984,10 +984,11 @@ pub fn window_fills(
         if game.stats.is_some() {
             set(Role::Value(text::KAMAS), value(panel.kamas));
         }
-        let name = picked
-            .and_then(|id| panel.find(id))
-            .map(|i| texts::item_row(&i.name, i.quantity, i.action == ItemAction::TakeOff));
-        set(Role::Value(text::PICKED), Fill::Text(name.unwrap_or_else(|| texts::PICK_AN_ITEM.to_owned())));
+        // the lower-left panel shows the sheet of the picked item (drawn over it), or asks for a pick
+        match picked.and_then(|id| panel.find(id)) {
+            Some(_) => set(Role::Value(text::PICKED), Fill::Hidden),
+            None => set(Role::Value(text::PICKED), Fill::Text(texts::PICK_AN_ITEM.to_owned())),
+        }
         if let Some((used, max)) = panel.pods {
             set(Role::Gauge(gauge::LOAD), Fill::Gauge(panel.load()));
             // the number of the pods, on the weight label (`Ow` from the server)

@@ -1553,7 +1553,12 @@ impl Ui {
                     matches!(w.kind, Kind::Shop | Kind::Trade | Kind::Bank | Kind::Craft)
                 });
                 let now_ms = self.started.elapsed().as_millis() as u64;
-                self.items.draw(&mut c, r, game, crate::items_ui::Context { now_ms, exchange, inventory });
+                self.items.draw(
+                    &mut c,
+                    r,
+                    game,
+                    crate::items_ui::Context { now_ms, exchange, inventory, pointer: self.pointer },
+                );
                 self.panels.draw(&mut c, r, game);
                 self.travel.draw(&mut c, r, game);
                 self.help.draw(&mut c, r, game, self.pointer);
