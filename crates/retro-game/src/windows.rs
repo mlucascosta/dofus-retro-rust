@@ -112,6 +112,10 @@ pub struct Window {
     /// The text field of a window drawn from the pack, and whether it has the keyboard.
     pub input: String,
     pub input_focus: bool,
+    /// Workbench: the recipe filter, one bit per number of ingredients (bit 0: one ingredient); all on at first.
+    pub recipe_filter: u8,
+    /// Workbench: the ingredients (model, quantity) of each recipe row as last drawn, for the clicks.
+    pub recipe_rows: std::cell::RefCell<Vec<Vec<(u32, u32)>>>,
 }
 
 /// Whether a window with a pack template is drawn from it now. A trade is only from the pack once it is open: while
@@ -160,6 +164,8 @@ impl Window {
             tab: 0,
             input: String::new(),
             input_focus: false,
+            recipe_filter: u8::MAX,
+            recipe_rows: Default::default(),
         };
         (w, ask)
     }
@@ -177,6 +183,12 @@ impl Window {
         layout: Option<&crate::ui::ScreenLayout>,
     ) -> Option<WindowOutput> {
         use crate::ui::Role;
+        // the recipe panel of the workbench (drawn beside the template): its filter boxes and its rows
+        if let (Some(_), Event::Click { x, y }, Kind::Craft) = (layout, e, self.kind) {
+            if let Some(out) = crate::character::recipe_panel_click(self, game, *x, *y) {
+                return Some(out);
+            }
+        }
         // a window drawn from the pack: the click goes to the topmost role under it
         if let (Some(l), Event::Click { x, y }) = (layout, e) {
             // a click on the list: the row, and inside it the "+" or the row itself
@@ -202,6 +214,7 @@ impl Window {
                         | Role::Worn(_)
                         | Role::Bag
                         | Role::OpenJobs
+                        | Role::JobBox(_)
                         | Role::ItemList(_)
                         | Role::ItemGrid(_)
                         | Role::KamasOf(_)
@@ -275,6 +288,12 @@ impl Window {
                 Role::Raise(n) => crate::character::raise_click(game, n),
                 Role::Worn(p) => crate::character::worn_click(self, game, p),
                 Role::OpenJobs => WindowOutput { open: Some(Kind::Jobs), ..Default::default() },
+                // a job box shows its job in the viewer of the left panel (the sheet stays)
+                Role::JobBox(n) if usize::from(n) < game.jobs.len() => {
+                    self.kind = Kind::Jobs;
+                    self.selected = Some(usize::from(n));
+                    WindowOutput::default()
+                }
                 _ => WindowOutput::default(),
             });
         }
@@ -344,7 +363,22 @@ impl Window {
             let mut fills = Fills::default();
             l.fixed_fills(&mut fills);
             crate::character::window_fills(self.kind, game, rec, l, &mut fills, Some(self));
+            // the left panel of the workbench holds the recipes of its skill, under its own title
+            if self.kind == Kind::Craft {
+                if let Some(p) = template::resolve(rec, name, "Window#5") {
+                    fills.set(&p, crate::template::Fill::Text(texts::RECIPES_WINDOW.to_owned()));
+                }
+            }
             if template::draw(c, rec, name, origin, &fills, 100).is_some() {
+                if self.kind == Kind::Craft {
+                    let at = (origin.0 + crate::character::RECIPE_PANEL.0, origin.1 + crate::character::RECIPE_PANEL.1);
+                    let rows = crate::character::draw_recipes(c, rec, game, at, self.recipe_filter, 101);
+                    *self.recipe_rows.borrow_mut() = rows;
+                }
+                if self.kind == Kind::Jobs {
+                    let at = (origin.0 + crate::character::JOB_PANEL.0, origin.1 + crate::character::JOB_PANEL.1);
+                    crate::character::draw_job_viewer(c, rec, game, at, self.selected, 100);
+                }
                 return;
             }
         }

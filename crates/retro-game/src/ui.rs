@@ -165,6 +165,8 @@ pub enum Role {
     Bag,
     /// In the stats window: the heading of the jobs, which opens the jobs panel.
     OpenJobs,
+    /// In the stats window: job box `n` (`_ctrJob<n>`), which shows that job in the job viewer.
+    JobBox(u8),
     /// An item list of a window (0: what the other side has, 1: the bag), the picture of the picked item, the viewer
     /// that shows it, and the buttons that buy and sell it.
     ItemList(u8),

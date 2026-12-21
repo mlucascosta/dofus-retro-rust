@@ -611,7 +611,7 @@ pub fn window_fills(
     use crate::template::Fill;
     use crate::ui::Role;
     use crate::ui_roles::{gauge, text};
-    if kind == Kind::Stats {
+    if matches!(kind, Kind::Stats | Kind::Jobs) {
         // the jobs sit in the three job boxes of the window, by their icon (`clips/jobs/<id>`)
         for (i, id) in game.jobs.keys().take(JOB_BOXES).enumerate() {
             if let Some(icon) = crate::windows::job_icon(rec, *id, JOB_ICON_SIDE) {
@@ -995,7 +995,8 @@ pub fn window_fills(
         }
         return;
     }
-    if kind != Kind::Stats {
+    // the jobs window is the sheet too, with the job viewer in its left panel
+    if !matches!(kind, Kind::Stats | Kind::Jobs) {
         return;
     }
     if let Some(me) = game.own_actor() {
@@ -1566,3 +1567,193 @@ pub fn guild_rows(game: &GameState) -> Vec<GuildRow> {
 /// Job boxes of the stats window (`_ctrJob0` to `_ctrJob2`) and the side of a job icon in one.
 const JOB_BOXES: usize = 3;
 const JOB_ICON_SIDE: f32 = 32.0;
+
+/// Where the job viewer sits in the stats window: the left panel (`Rectangle#11` of `UI_StatsJob`).
+pub const JOB_PANEL: (f32, f32) = (70.0, 28.0);
+/// Side of the job icon in the job viewer (`_ldrIcon`).
+const JOB_VIEWER_ICON: f32 = 40.0;
+/// Parts of `JobViewer`: the name and level of the title row, the experience label, the skills heading and list, the
+/// tool heading, and the parts of the other tabs and of the tool, which stay hidden.
+const JOB_VIEWER_NAME: &str = "@13";
+const JOB_VIEWER_LEVEL: &str = "@12";
+const JOB_VIEWER_XP: &str = "@14";
+const JOB_VIEWER_SKILLS_TITLE: &str = "@16";
+const JOB_VIEWER_SKILLS: &str = "@17";
+const JOB_VIEWER_TOOL_TITLE: &str = "@18";
+const JOB_VIEWER_NO_TOOL: &str = "@20";
+const JOB_VIEWER_HIDDEN: [&str; 2] = ["@26", "@50"];
+
+/// Draws the job viewer (`JobViewer`) of job number `pick` (the first when none) at `origin`: icon, name, level,
+/// experience, and the skills of the job.
+pub fn draw_job_viewer(
+    c: &mut crate::scene::Scene,
+    rec: &mut Resources,
+    game: &GameState,
+    origin: (f32, f32),
+    pick: Option<usize>,
+    depth: i64,
+) {
+    use crate::template::{Fill, Fills};
+    let Some((id, job)) = game.jobs.iter().nth(pick.unwrap_or(0)).or_else(|| game.jobs.iter().next()) else {
+        return;
+    };
+    let mut f = Fills::default();
+    let name = rec.lang.jobs.get(id).cloned().unwrap_or_else(|| texts::unknown_text(*id));
+    f.set(JOB_VIEWER_NAME, Fill::Text(name));
+    f.set(JOB_VIEWER_LEVEL, Fill::Text(texts::level(job.level)));
+    f.set(JOB_VIEWER_XP, Fill::Text(texts::EXPERIENCE.to_owned()));
+    let (floor, now, ceiling) = job.experience;
+    let part = if ceiling > floor { (now - floor) as f32 / (ceiling - floor) as f32 } else { 1.0 };
+    f.set("_pbXP", Fill::Gauge(part.clamp(0.0, 1.0)));
+    f.set(JOB_VIEWER_SKILLS_TITLE, Fill::Text(texts::JOB_SKILLS.to_owned()));
+    f.set(JOB_VIEWER_TOOL_TITLE, Fill::Text(texts::JOB_TOOL.to_owned()));
+    let lines = job
+        .skills
+        .iter()
+        .map(|s| {
+            let skill = rec.lang.skills.get(&s.skill).map_or_else(|| texts::unknown_text(s.skill), |x| x.name.clone());
+            let row = if s.crafts() {
+                texts::craft_skill(&skill, s.params[0], s.params[3])
+            } else {
+                texts::gather_skill(&skill, s.params[0], s.params[1], s.params[3])
+            };
+            row.trim_start().to_owned()
+        })
+        .collect();
+    f.set(JOB_VIEWER_SKILLS, Fill::Lines { lines, selected: None });
+    f.set(JOB_VIEWER_NO_TOOL, Fill::Text(texts::JOB_NO_TOOL.to_owned()));
+    for p in JOB_VIEWER_HIDDEN {
+        f.set(p, Fill::Hidden);
+    }
+    // the three tabs, the first (the skills) chosen
+    f.set("_btnTabCharacteristics", Fill::Text(texts::JOB_TAB_SKILLS.to_owned()));
+    f.set("_btnTabCrafts", Fill::Text(texts::JOB_TAB_RECIPES.to_owned()));
+    f.set("_btnTabOptions", Fill::Text(texts::JOB_TAB_OPTIONS.to_owned()));
+    if let Some(icon) = crate::windows::job_icon(rec, *id, JOB_VIEWER_ICON) {
+        f.set("_ldrIcon", Fill::Pieces(vec![icon]));
+    }
+    crate::template::draw(c, rec, "JobViewer", origin, &f, depth);
+}
+
+/// Where the recipe list sits in the workbench window: the list box of its left panel (`Rectangle#0` of `UI_Craft`).
+pub const RECIPE_PANEL: (f32, f32) = (19.0, 67.0);
+/// Parts of `CraftViewer` (the heading and its filter label) and of its row `CraftViewerCraftItem` (name, summary).
+const RECIPES_TITLE: &str = "@7";
+const RECIPES_FILTER: &str = "@16";
+const RECIPES_LIST: &str = "@5";
+const RECIPES_EMPTY: &str = "@6";
+const RECIPE_NAME: &str = "@5";
+const RECIPE_SUMMARY: &str = "@21";
+/// Kinds of ingredient a recipe may ask for (the filter boxes and the ingredient boxes of a row).
+const RECIPE_KINDS: usize = 8;
+/// Places in `CraftViewer` (from its template): the first filter box, the step between the boxes, the side of a box,
+/// the top of the list and the height of a row.
+const RECIPE_FILTER_AT: (f32, f32) = (186.0, 5.0);
+const RECIPE_FILTER_STEP: f32 = 16.14;
+const RECIPE_FILTER_SIDE: f32 = 14.0;
+const RECIPE_LIST_TOP: f32 = 22.2;
+const RECIPE_ROW: f32 = 60.0;
+const RECIPE_LIST_HEIGHT: f32 = 300.0;
+const RECIPE_PANEL_WIDTH: f32 = 316.0;
+/// How far the recipe name is lowered in its row.
+const RECIPE_NAME_DROP: f32 = 3.0;
+
+/// Draws the recipes of the skill of the open workbench (`CraftViewer`) at `origin`: each recipe with its item, its
+/// name and its ingredients, all the filter boxes on, as the game shows them on the left of the workbench.
+pub fn draw_recipes(
+    c: &mut crate::scene::Scene,
+    rec: &mut Resources,
+    game: &GameState,
+    origin: (f32, f32),
+    filter: u8,
+    depth: i64,
+) -> Vec<Vec<(u32, u32)>> {
+    use crate::template::{Fill, Fills};
+    let Some(panel) = crate::craft_panel::CraftPanel::build(game, &rec.lang) else { return Vec::new() };
+    let mut f = Fills::default();
+    f.set(RECIPES_TITLE, Fill::Text(texts::RECIPES.to_owned()));
+    f.set(RECIPES_FILTER, Fill::Text(texts::RECIPES_FILTER.to_owned()));
+    for n in 0..RECIPE_KINDS {
+        f.set(&format!("_btnSlot{n}"), if filter & (1 << n) != 0 { Fill::Pressed } else { Fill::Released });
+    }
+    let shown = shown_recipes(&panel, filter);
+    if shown.is_empty() {
+        f.set(RECIPES_EMPTY, Fill::Text(texts::NO_RECIPES.to_owned()));
+    } else {
+        f.set(RECIPES_EMPTY, Fill::Hidden);
+    }
+    let rows = shown
+        .iter()
+        .map(|r| {
+            let mut row = Fills::default();
+            row.set(RECIPE_NAME, Fill::Text(r.name.clone()));
+            // the name sits 2 px above its row: name and summary go a little lower so the list box does not cut the first
+            row.set(RECIPE_NAME, Fill::Shift(0.0, RECIPE_NAME_DROP));
+            row.set(RECIPE_SUMMARY, Fill::Text(texts::recipe_card(r.ingredients.len())));
+            row.set(RECIPE_SUMMARY, Fill::Shift(0.0, RECIPE_NAME_DROP));
+            let icon = |rec: &mut Resources, model: u32, side: f32| {
+                crate::windows::item_icon(rec, model, side).into_iter().collect::<Vec<_>>()
+            };
+            row.set("_ctrItemIcon", Fill::Pieces(icon(rec, r.item, 18.0)));
+            for n in 0..RECIPE_KINDS {
+                match r.ingredients.get(n) {
+                    Some(i) => {
+                        row.set(&format!("_ctr{n}"), Fill::Pieces(icon(rec, i.model, 20.0)));
+                    }
+                    None => {
+                        row.set(&format!("_ctr{n}"), Fill::Hidden);
+                        if n > 0 {
+                            row.set(&format!("_lblPlus{n}"), Fill::Hidden);
+                        }
+                    }
+                }
+            }
+            row
+        })
+        .collect();
+    f.set(RECIPES_LIST, Fill::Rows(rows));
+    crate::template::draw(c, rec, "CraftViewer", origin, &f, depth);
+    shown.iter().map(|r| r.ingredients.iter().map(|i| (i.model, i.needed)).collect()).collect()
+}
+
+/// The recipes of the open workbench that the filter lets through (a recipe of `n` ingredients needs bit `n - 1`).
+fn shown_recipes(panel: &crate::craft_panel::CraftPanel, filter: u8) -> Vec<&crate::craft_panel::RecipeRow> {
+    panel
+        .recipes
+        .iter()
+        .filter(|r| r.ingredients.len().checked_sub(1).is_some_and(|n| n < RECIPE_KINDS && filter & (1 << n) != 0))
+        .collect()
+}
+
+/// A click on the recipe panel of the workbench: a filter box turns its number of ingredients on or off; a recipe puts
+/// its ingredients from the bag on the workbench (those the bag has enough of). `None` when the click is elsewhere.
+pub fn recipe_panel_click(w: &mut Window, game: &GameState, x: f32, y: f32) -> Option<WindowOutput> {
+    let (px, py) = (x - RECIPE_PANEL.0, y - RECIPE_PANEL.1);
+    if py >= RECIPE_FILTER_AT.1 && py < RECIPE_FILTER_AT.1 + RECIPE_FILTER_SIDE {
+        let n = ((px - RECIPE_FILTER_AT.0) / RECIPE_FILTER_STEP).floor();
+        if n >= 0.0 && (n as usize) < RECIPE_KINDS {
+            w.recipe_filter ^= 1 << n as u8;
+            return Some(WindowOutput::default());
+        }
+        return None;
+    }
+    if !(0.0..RECIPE_PANEL_WIDTH).contains(&px)
+        || !(RECIPE_LIST_TOP..RECIPE_LIST_TOP + RECIPE_LIST_HEIGHT).contains(&py)
+    {
+        return None;
+    }
+    let row = ((py - RECIPE_LIST_TOP) / RECIPE_ROW).floor() as usize;
+    let ingredients = w.recipe_rows.borrow().get(row).cloned()?;
+    let requests = ingredients
+        .iter()
+        .filter_map(|&(model, needed)| {
+            let item = game
+                .items
+                .iter()
+                .find(|(_, it)| it.position.is_none() && it.model == model && it.quantity >= needed)
+                .map(|(id, _)| *id)?;
+            Some(Request::Send(C::TradeItem { add: true, item, quantity: needed }))
+        })
+        .collect();
+    Some(WindowOutput { requests, ..Default::default() })
+}

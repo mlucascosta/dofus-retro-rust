@@ -295,6 +295,11 @@ impl Painter for CpuCompositor {
             match d {
                 Drawing::Piece(p) => self.piece(p, pages, rule),
                 Drawing::Rect { x, y, width, height, color } => self.rect(*x, *y, *width, *height, *color),
+                // the plain texts (names over the map, tooltips, the map name) in the game font when the pack has it;
+                // the 8 x 8 bitmap font only without it
+                Drawing::Text { x, y, text, color, scale: 1 } if pages.font(TEXT_FACE.0, TEXT_FACE.1).is_some() => {
+                    self.label((*x - 2.0, *y, 0.0, 8.0), text, *color, 0, TEXT_FACE.0, TEXT_FACE.1, pages);
+                }
                 Drawing::Text { x, y, text, color, scale } => self.text(*x, *y, text, *color, *scale),
                 Drawing::Label { rect, text, color, align, face, size } => {
                     self.label(*rect, text, *color, *align, face, *size, pages);
@@ -304,6 +309,9 @@ impl Painter for CpuCompositor {
         &self.image
     }
 }
+
+/// Font of the plain texts of the scene: the game font of the template texts.
+const TEXT_FACE: (&str, u16) = crate::template::DEFAULT_FACE;
 
 /// The font size a label uses: `size` when the text fits in `width` (or the width is unknown), else the largest
 /// smaller size, down to 60% of it, whose text fits; `size` again when none does.

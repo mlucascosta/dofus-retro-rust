@@ -374,6 +374,9 @@ pub const STATS_WINDOW: ScreenTemplate = ScreenTemplate {
         (Role::Value(14), "Label#27"),
         (Role::Value(15), "Label#28"),
         (Role::OpenJobs, "Label#13"),
+        (Role::JobBox(0), "_ctrJob0"),
+        (Role::JobBox(1), "_ctrJob1"),
+        (Role::JobBox(2), "_ctrJob2"),
         (Role::Gauge(gauge::EXPERIENCE), "_pbXP"),
         (Role::Gauge(gauge::ENERGY), "ProgressBar#1"),
     ],
@@ -666,8 +669,6 @@ pub const CRAFT_WINDOW: ScreenTemplate = ScreenTemplate {
         (Role::Gauge(gauge::LOAD), "PlayerWeight#0/ProgressBar#0"),
     ],
     hidden: &[
-        "Window#5",
-        "Rectangle#0",
         "Button#1",
         "Button#2",
         "Button#3",
@@ -864,6 +865,8 @@ pub mod gauge {
 /// Game windows that have their roles in a pack template.
 pub const WINDOWS: &[(crate::windows::Kind, &ScreenTemplate)] = &[
     (crate::windows::Kind::Stats, &STATS_WINDOW),
+    // the jobs open the sheet, with the job viewer in its left panel
+    (crate::windows::Kind::Jobs, &STATS_WINDOW),
     (crate::windows::Kind::Spells, &SPELLS_WINDOW),
     (crate::windows::Kind::Inventory, &INVENTORY_WINDOW),
     (crate::windows::Kind::Shop, &SHOP_WINDOW),

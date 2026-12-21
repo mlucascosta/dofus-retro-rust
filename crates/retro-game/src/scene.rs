@@ -252,19 +252,18 @@ pub fn actor_depth(c: i32) -> i64 {
 pub fn by_diamond(scene: &mut Scene, grid: &Grid, c: i32, color: [u8; 4], offset: (f32, f32)) {
     let (cx, cy) = grid.center(c);
     let (cx, cy) = (cx + offset.0, cy + offset.1);
-    for i in 0..27 {
-        let t = i as f32 / 26.0;
-        let (w, h) = (26.5, 13.5);
-        for (px, py) in [
-            (cx - w + t * w, cy - t * h),
-            (cx + t * w, cy - h + t * h),
-            (cx + w - t * w, cy + t * h),
-            (cx - t * w, cy + h - t * h),
-        ] {
-            scene.push(
-                DrawOrder { layer: layer::OBJECT1, depth: i64::MAX },
-                Drawing::Rect { x: px - 1.0, y: py - 1.0, width: 2.0, height: 2.0, color },
-            );
-        }
+    // the cell filled, as the game shows a highlighted cell: one band of pixels per row of the diamond
+    let (w, h) = (DIAMOND_HALF.0, DIAMOND_HALF.1);
+    let rows = (2.0 * h) as i32;
+    for r in 0..rows {
+        let y = -h + r as f32 + 0.5;
+        let half = w * (1.0 - y.abs() / h);
+        scene.push(
+            DrawOrder { layer: layer::OBJECT1, depth: i64::MAX },
+            Drawing::Rect { x: cx - half, y: cy + y - 0.5, width: 2.0 * half, height: 1.0, color },
+        );
     }
 }
+
+/// Half width and half height of the diamond of a cell on the screen.
+const DIAMOND_HALF: (f32, f32) = (26.5, 13.5);

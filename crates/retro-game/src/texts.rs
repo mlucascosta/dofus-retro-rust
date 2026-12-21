@@ -738,6 +738,19 @@ pub fn bank_kamas(k: i64) -> String {
 
 // ----- jobs
 pub const NO_JOBS: &str = "Nenhum ofício aprendido.";
+/// Headings of the job viewer: the skills of the job and the tool in hand.
+pub const JOB_SKILLS: &str = "Competências";
+pub const JOB_TOOL: &str = "Ferramenta";
+/// The recipe list on the left of the workbench.
+pub const RECIPES_WINDOW: &str = "Receitas do ofício atual";
+pub const RECIPES: &str = "Receitas";
+pub const RECIPES_FILTER: &str = "Filtro";
+pub const NO_RECIPES: &str = "Nenhuma receita para esta bancada.";
+pub const JOB_NO_TOOL: &str = "Nenhuma ferramenta na mão.";
+/// Tabs of the job viewer.
+pub const JOB_TAB_SKILLS: &str = "Características";
+pub const JOB_TAB_RECIPES: &str = "Receitas";
+pub const JOB_TAB_OPTIONS: &str = "Opções";
 
 pub fn job_row(name: &str, level: u32, (floor, now, ceiling): (i64, i64, i64)) -> String {
     format!("{name}: nível {level} (experiência {} de {})", now - floor, ceiling - floor)
