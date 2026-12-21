@@ -18,38 +18,38 @@ neutral): the element and the roll are the same.
 3. The target loses that damage. As with direct damage, a character hit also loses a tenth of the max-life damage
    (erosion). The erosion uses the full damage, not the capped one: the reference computes it before the cap.
 4. The caster recovers half of the cut damage (integer division), without going above its max life.
-5. Messages, in this order: `GA;100;<lançador>;<alvo>,-<dano>` and, after, `GA;100;<alvo>;<lançador>,+<cura>` (the actor of the
+5. Messages, in this order: `GA;100;<caster>;<target>,-<damage>` and, after, `GA;100;<target>;<caster>,+<heal>` (the actor of the
    heal is the target, as in the reference). The heal is sent even when it is zero.
 
-It only works against a living enemy in range. A spell that mixes life steal with healing is refused (project rule, see the open questions of this group).
+It only works against a living enemy in range. A spell that mixes life steal with healing is not refused (the game has no such rule; see the open questions of this group).
 
 ### Heal (108)
 
 The heal is the reference's spell heal formula, not the item one:
 
-- `cura = sorteio × (100 + inteligência) / 100 + curas / 2`, with negative intelligence counting as 0, half of the
+- `heal = roll × (100 + intelligence) / 100 + heals / 2`, with negative intelligence counting as 0, half of the
   heals (178) taken before the sum (integer division), and the total truncated to an integer.
 
-The item heal is `sorteio × (100 + inteligência) / 100 + curas`, which is the table in spec 42 §3. It is not used by spells.
+The item heal is `roll × (100 + intelligence) / 100 + heals`, which is the table in spec 42 §3. It is not used by spells.
 
 - Target: a living ally (the character itself counts) in range; any ally may be the target, not a monster.
 - Does not exceed max life: the missing amount is the cap. Below 1 it does not heal (the reference applies nothing).
-- Message: `GA;108;<lançador>;<alvo>,<cura>`, without sign, even when it is zero.
+- Message: `GA;108;<caster>;<target>,<heal>`, without sign, even when it is zero.
 
 ## Group 2 — AP and MP: steal and removal (84, 77, 101)
 
 Lost points (the same rule for PA and PM): for each point, a roll from 0 to 100 is compared
-with `arredondar(pontos que restam do alvo / pontos do turno × esquiva do lançador / esquiva do alvo × 0,5 × 100)`; the point is lost
+with `round(points the target has left / points of the turn × dodge of the caster / dodge of the target × 0.5 × 100)`; the point is lost
 if the chance is greater than or equal to the roll (`formulas::points_lost`, `spec 42` §3). The dodge is that of PA (160) for
 PA and that of PM (161) for PM. Never more is lost than the target has (project rule, which covers the case of zero chance with zero roll).
 
-- **Removal of PA (101)**: the target loses the points. Messages: `GA;308;<lançador>;<alvo>,<não perdidos>`, if any point
-  was dodged, and `GA;101;<alvo>;<alvo>,-<perdidos>`. The actor of the loss line is the target itself, as in the reference.
+- **Removal of PA (101)**: the target loses the points. Messages: `GA;308;<caster>;<target>,<not lost>`, if any point
+  was dodged, and `GA;101;<target>;<target>,-<lost>`. The actor of the loss line is the target itself, as in the reference.
 - **Steal of PA (84)**: the target loses the points as in removal, and the caster gains the same total. Messages:
-  `GA;308;<lançador>;<alvo>,<não perdidos>` if there was a dodge; `GA;101;<lançador>;<alvo>,-<perdidos>,<duração>` (the actor is the
-  caster, as in the reference); and, for the caster, `GA;111;<lançador>;<lançador>,+<perdidos>` (not in the reference; see the open questions).
-- **Steal of PM (77)**: as for PA, with `GA;309` for the dodge, `GA;127;<lançador>;<alvo>,-<perdidos>,<duração>` for the loss and
-  `GA;128;<lançador>;<lançador>,+<perdidos>` for the gain (not in the reference). It costs only PA, like the other spells.
+  `GA;308;<caster>;<target>,<not lost>` if there was a dodge; `GA;101;<caster>;<target>,-<lost>,<duration>` (the actor is the
+  caster, as in the reference); and, for the caster, `GA;111;<caster>;<caster>,+<lost>` (not in the reference; see the open questions).
+- **Steal of PM (77)**: as for PA, with `GA;309` for the dodge, `GA;127;<caster>;<target>,-<lost>,<duration>` for the loss and
+  `GA;128;<caster>;<caster>,+<lost>` for the gain (not in the reference). It costs only PA, like the other spells.
 
 The `GA` duration (third field) comes from the packet's `turns` in the reference. The table does not carry the duration, so
 `1` is sent (the value the reference stores when the duration is zero; not in the reference). The effect is immediate: the target loses and the caster
@@ -63,7 +63,7 @@ gains now, in the current turn. Buffs with a duration, which would continue in t
 - **Removal of PM (127)**: for each target, the effect's roll is given to it; the lost points come
   from the points count with the MP dodge (161). What is left of the roll goes out as `GA;309` from the caster. What was lost
   becomes a buff of 127 with the lost value and the effect's turns (through the buff function, with no message when set). The message
-  `GA;127;<alvo>;<alvo>,-<perdidos>` only goes out when the turns are 0 or 1 (the reference's condition). The current MP does not change
+  `GA;127;<target>;<target>,-<lost>` only goes out when the turns are 0 or 1 (the reference's condition). The current MP does not change
   at once (the reference does not call the MP swap for 127): the loss takes effect from the start of the target's next turn, read from the
   buff. Open: without the immediate change, the MP shown in the turn itself may differ from the client.
 - **Effects 168 and 169** (PA/PM): not read yet.
@@ -73,12 +73,12 @@ gains now, in the current turn. Buffs with a duration, which would continue in t
 ## Group 3 — teleport and push/pull (4, 5, 6)
 
 - **Teleport (4)**: the caster goes to the spell's cell, if it is walkable in the fight and no living fighter is there. If
-  not, nothing happens (the PA is spent). Message `GA;4;<lançador>;<lançador>,<casa>`. Project rule: the aim is a free cell in range,
-  not a fighter; the teleport spell does not mix with healing or with damage (refused).
-- **Push (5)**: the target, on the spell's cell, moves `distância` cells in the direction that goes from the origin (the caster's cell,
+  not, nothing happens (the PA is spent). Message `GA;4;<caster>;<caster>,<cell>`. Project rule: the aim is a free cell in range,
+  not a fighter; a teleport mixed with healing or damage is not refused.
+- **Push (5)**: the target, on the spell's cell, moves `distance` cells in the direction that goes from the origin (the caster's cell,
   because the target is on the spell's cell) to the target. It stops before a cell that is not walkable in the fight or that a living
-  fighter occupies. If it did not move, nothing is sent. Message `GA;5;<alvo>;<alvo>,<casa nova>`.
-- **Pull (6)**: the same, in the opposite direction (toward the origin). Message `GA;5;<lançador>;<alvo>,<casa nova>`: the reference
+  fighter occupies. If it did not move, nothing is sent. Message `GA;5;<target>;<target>,<new cell>`.
+- **Pull (6)**: the same, in the opposite direction (toward the origin). Message `GA;5;<caster>;<target>,<new cell>`: the reference
   sends type 5 for the pull too, with the caster as actor.
 - **Distance**: the first value of the effect (`args[0]`, the minimum of the packet), fixed, as in the reference; the roll is not
   used.
@@ -87,7 +87,7 @@ gains now, in the current turn. Buffs with a duration, which would continue in t
 ### Left out of this group
 
 - **Push damage against an obstacle**: in the reference, when the target hits a wall or a fighter with distance
-  remaining, it takes `(8 + 1d8 × nível / 50) × distância restante`, and whoever is behind it also takes half. Not done:
+  remaining, it takes `(8 + 1d8 × level / 50) × remaining distance`, and whoever is behind it also takes half. Not done:
   the caster's level in the fight is missing (the `Hero` does not store a level), and the `1d8` die is not in the reference table.
 - Traps on the path: the push stops at a trap; the reference's trap call does not exist in the fight yet.
 - Held target (state 6, which the reference treats as immune to push) and the "hold" state.
@@ -108,9 +108,9 @@ gains now, in the current turn. Buffs with a duration, which would continue in t
 | 108 | heal | `GA;108` caster to target |
 | 101 | removal of PA | `GA;308` dodge, `GA;101` loss (actor is the target) |
 | 84 | steal of PA | `GA;308`, `GA;101` loss (actor is the caster), `GA;111` gain of the caster (not in the reference) |
-| 4 | caster teleport | `GA;4;<lançador>;<lançador>,<casa>` |
-| 5 | push | `GA;5;<alvo>;<alvo>,<casa>` |
-| 6 | pull | `GA;5;<lançador>;<alvo>,<casa>` (the reference sends type 5) |
+| 4 | caster teleport | `GA;4;<caster>;<caster>,<cell>` |
+| 5 | push | `GA;5;<target>;<target>,<cell>` |
+| 6 | pull | `GA;5;<caster>;<target>,<cell>` (the reference sends type 5) |
 | 77 | steal of PM | `GA;309`, `GA;127` loss (actor is the caster), `GA;128` gain of the caster (not in the reference) |
 
 ## Not ported in group 1
@@ -134,8 +134,9 @@ gains now, in the current turn. Buffs with a duration, which would continue in t
    The duration numbers and the `+` on the gain are also not in the reference.
 1. The heal from steal (`GA;100` from the target) is sent with a `+` sign; the reference sends the number without a sign. The
    client accepts `+` as far as is known, but it has not been verified against the original client.
-2. A spell that mixes steal with healing is refused: the reference was not read for that case.
+2. A spell that mixes steal with healing is not refused (see the choice of targets); the reference was not read for that case.
 3. The target of the heal is an ally on the cell; the reference may use the spell's area (not read in this section).
+
 ## Group 4 — effects with duration and armour
 
 Covers the buff function, the renewal of shield and buff at the end of the turn, the reading of stat effects, and effects 122 to 126, 265 and 266 to 271.
@@ -147,7 +148,7 @@ The spell table carries turns, chance and the data of each effect (format `efeit
   dodges, heals, and armour 265 (the stat buff list); the reduction 105; and the stat steals
   266 to 271 (the target gains the loss 152 to 157, the caster gains the stat 123, 125, 119, 126, 124 or 118). The ids
   122 to 126 and 265 to 271 are confirmed against the reference; the others on the list use the same template and are to be checked one by one.
-- **Message**: `GA;<efeito>;<lançador>;<portador>,<valor>,<turnos>`, with the turns already counted as below. Effect 105
+- **Message**: `GA;<effect>;<caster>;<carrier>,<value>,<turns>`, with the turns already counted as below. Effect 105
   sends no message. The buff display packet (`GIE`) is not sent yet.
 - **Turn count** (buff function): a shield spell (1, 4, 5, 6, 7, 14, 18, 20) cast by someone else gains 1 turn;
   a buff the caster puts on itself gains 1 turn, except effects 84 and 950, spell 446, and spells 114, 138 and 170,
@@ -162,8 +163,8 @@ The spell table carries turns, chance and the data of each effect (format `efeit
 - **Armour**: in damage, after the % resistance and before the flat one. Each 265 counts for the spell that
   put it: 1/452 only against fire, 6/453 against earth and neutral, 14/454 against air, 18/451 against water, with the stats
   of whoever cast it. Any other counts against everything, with the target's stats. Each 105 counts against everything with the target's stats.
-  The value is `valor × (100 + inteligência/2 + característica do elemento/2) / 100`. When it is above 0, `GA;105;<quem bate>;
-  <alvo>,<armadura>` goes out before the life change.
+  The value is `value × (100 + intelligence/2 + element stat/2) / 100`. When it is above 0, `GA;105;<attacker>;
+  <target>,<armour>` goes out before the life change.
 
 Out of scope here: PA and PM gains with a duration (111, 120, 78) and losses with a duration (168, 169), which are described in Group 4b; poison (damage with turns)
 is covered in Group 4f; removal of buffs (`debuff`) is covered in Group 4e; the melee
@@ -172,11 +173,11 @@ strike of the monster does not go through armour.
 ## Group 4b — PA and PM with duration
 
 - **Loss of PA (101)**: for each target, roll, and count the lost points with the PA dodge (160). What is left goes out as
-  `GA;308` from the caster. The lost amount becomes buff 101 with the effect's turns. `GA;101;<alvo>;<alvo>,-<perdidos>` goes out **always**
+  `GA;308` from the caster. The lost amount becomes buff 101 with the effect's turns. `GA;101;<target>;<target>,-<lost>` goes out **always**
   (no turns on the line). The target's current PA drops at once only if it is the fighter whose turn it is (the reference removes the current PA only for
   that fighter). For the others, the loss takes effect at the start of the next turn.
 - **Loss of PM (127)**: as for PA, but without an immediate MP drop; the message goes out only with turns 0 or 1 (see Group 2).
-- **Gain of PM (128)**: buff 128 with the effect's roll and the turns; `GA;128;<lançador>;<alvo>,<valor>,<turnos>` (the
+- **Gain of PM (128)**: buff 128 with the effect's roll and the turns; `GA;128;<caster>;<target>,<value>,<turns>` (the
   message from the buff function, with the turns already counted). If the target is the caster itself and it is playing, the PM goes up at once
   (the reference does this; the code applies the same rule only for the caster). Effect 115 (PM repeated among targets) is not read and stays a plain 128 (not in the reference; to be checked).
 - **Start of turn**: the fighter's PA and PM are the sheet (`max_ap`, `max_mp`) plus what the PA and PM buffs give, read
@@ -201,22 +202,22 @@ Max life is the max base plus buff 125, minus erosion. Read life is the raw life
 - **Life stored after the fight**: the raw life, that is, life minus the buffs 125 still active (`hero_life`).
 - **Loss 153**: does not change life or max; it only lowers the vitality stat, as read
   by the effect reading. It has no effect on life.
-- Message: buff 125 goes out like the other stat buffs (`GA;125;<lançador>;<alvo>,<valor>,<turnos>`).
+- Message: buff 125 goes out like the other stat buffs (`GA;125;<caster>;<target>,<value>,<turns>`).
 
 Open questions: (1) when the buff ends and the raw life falls below zero, the reference does not check death at that moment, and neither does the code (to be checked); (2) healing has no cap by max with buff: the reference uses the max life with buff, which covers it.
 
 ## Group 4e — undo spell (132)
 
 - For each target: if it is hidden, it leaves the hiding place (hiding is not handled here); then `debuff`; at
-  the end, `GA;132;<lançador>;<alvo>`, after everything else.
+  the end, `GA;132;<caster>;<target>`, after everything else.
 - `debuff` walks the target's buffs, in this rule order:
   - buff 293 stays;
   - buffs from spells 52, 197 and 228 go out, with no message;
   - buffs from spells 431, 433, 437, 441, 443, 1104 and 1105 stay;
   - the others go out if they are dispellable.
 - With the caster equal to the target, each undone PA or PM buff is also undone in the current score, with a message:
-  78 and 128 (PM gain): `GA;127` with `-valor` and the PM goes down; 111 and 120 (PA gain): `GA;101` with `-valor` and the PA goes down;
-  168 (PA loss): `GA;111` with `valor` and the PA goes up; 169 (PM loss): `GA;128` with `valor` and the PM goes up.
+  78 and 128 (PM gain): `GA;127` with `-value` and the PM goes down; 111 and 120 (PA gain): `GA;101` with `-value` and the PA goes down;
+  168 (PA loss): `GA;111` with `value` and the PA goes up; 169 (PM loss): `GA;128` with `value` and the PM goes up.
 - Dispellable: the reference sets `debuff = true` for the spells on its list (1, 4 to 7, 14, 18, 20, 45, 89, 99, 115, 126,
   127, 159, 167, 168, 171, 192, 197, 284, 431, 433, 437, 441, 443, 511, 513, 686, 701, 704) and for effects 606 to 611,
   125 and 114. The 101 and 127 put by another spell do not go out. The 293 never goes out. The field `Buff.debuffable` follows
@@ -237,11 +238,9 @@ zero; here the value is cut at zero.
 - Open question: the reference uses another roll for spell 101 (odd from 1 to 75) and for 574 (0 to 96), which was not read
   carefully; here they use the common roll. The application chain with the area is also not read (the cell index).
 
-## Group 5 — blocked
+## Group 5 — summons (no longer blocked)
 
-**Summons 180 and 181**: blocked until the summon model exists in the Rust server (a new fighter with its own sheet,
-owned by its owner, with its own turn and death). Today `Fight` holds only characters and group monsters, and the reference's fighter
-is a class with several subclasses (monster, summon, clone). Only the buff function above was read for these.
+**Summons 180 and 181**: the summon model now exists (groups 4g to 4i and the clone section below), so they are no longer blocked. The reference's fighter is a class with several subclasses (monster, summon, clone); here a summon keeps its summoner and a clone has its own `clone` field.
 
 ## Group 4f — poison and heal over time
 
@@ -261,6 +260,7 @@ is a class with several subclasses (monster, summon, clone). Only the buff funct
   the exact order of the turn start relative to the state packet (`states`).
 - **Tests**: `a_poison_does_nothing_at_the_cast_and_takes_life_at_each_turn_of_the_holder`,
   `a_poison_that_kills_the_holder_ends_its_turn_before_it_plays`, `a_heal_over_time_heals_at_each_turn_of_the_character_and_not_at_the_cast`.
+
 ## Group 4g — summons
 
 - **What it is**: a fighter created in the middle of the fight by a fighter (a summon). It keeps the summoner, has the sheet
@@ -277,9 +277,7 @@ is a class with several subclasses (monster, summon, clone). Only the buff funct
   - Death: when the fighter dies (damage, life steal), its summons die at once, without a turn of their own
     (`kill_summons`). They give no XP and no drop (they are left out of `foes`).
   - Damage and erosion: the summon is not a character, so it does not lose max life through erosion.
-- **Not done**: the message to the client (the summon's `GM|+` and the new turn order). `summon`
-  sends nothing itself; the caller sends those messages. Summons 181 (monster grade) and 180 (caster's
-  clone) require this message.
+- **Messages**: `summon` sends nothing itself; the caller sends the messages of group 4h.
 - **Open questions**: the level bonus of the sheet for a character summoner is not wired; whether the reference sends
   the new fighter in `GM|+` with the sheet already set, and the exact order of the messages; whether group monsters attack the summons
   (here no: they attack only characters, per the current rule of `target`).
@@ -290,18 +288,18 @@ is a class with several subclasses (monster, summon, clone). Only the buff funct
 
 - **What it is**: when `Fight::summon` puts the summon in the fight, the client must be told. The server sends two messages, in order.
 - **Rules and messages**:
-  1. `GA;181;<lançador>;<corpo>`: the body is the actor line of a monster fighter, without the `GM|` prefix. Format:
-     `+<célula>;1;0;<id>;<monstro>;-2;<figura>^<tamanho>;<grau>;`
-     `<cor1>;<cor2>;<cor3>;0,0,0,0;<vida máxima>;<PA>;<PM>;<equipe>`. The body comes from the grade's `Look` (the monster,
+  1. `GA;181;<caster>;<body>`: the body is the actor line of a monster fighter, without the `GM|` prefix. Format:
+     `+<cell>;1;0;<id>;<monster>;-2;<figure>^<size>;<grade>;`
+     `<colour1>;<colour2>;<colour3>;0,0,0,0;<max life>;<PA>;<PM>;<team>`. The body comes from the grade's `Look` (the monster,
      the grade, figure, size and colours from `monstros.txt`) and from the stats of the fighter already created.
-  2. `GA;999;<lançador>;GTL|<ordem de turnos>`: the new order, with the summon right after the caster.
+  2. `GA;999;<caster>;GTL|<turn order>`: the new order, with the summon right after the caster.
 - **Project rule**: the format is the one the reference builds (see above), but it has not been checked against the reference client. The
   order of the two messages is also an open question (below). No actor line of a fighter was written in the
   server before this one (`GIC` sends only the cell).
 - **Done**: `Sheet` has `look` (`monsters::Look`, read from the grade's model in `with_sheets`); `Fight::summon_messages`
   builds the two messages.
-- **Not done**: nothing calls `summon_messages` yet (effect 181 will call it); the level bonus
-  (`getBaseStats`) does not enter the stats of the line.
+- **Not done**: the level bonus
+  (`getBaseStats`) does not enter the stats of the line (effect 181 calls `summon_messages`, see group 4i).
 - **Open questions**: whether the reference's summon actor line carries the team at the end (here it does); whether the client accepts `GA;181`
   without the `GM|` message before it.
 
@@ -316,7 +314,7 @@ is a class with several subclasses (monster, summon, clone). Only the buff funct
   - `feiticos.txt` accepts a list with `:` in the first two arguments (`Effect::min_list`/`max_list`; `min`/`max`
     still give the first value). The line is split only at the first six `:`, because the last field (effects) may have
     lists. `Effect` is no longer `Copy` because it holds vectors.
-  - The target of a summon spell is the caster itself (the cell is what matters). A summon spell does not mix with healing, damage or
+  - The target of a summon spell is the caster itself (the cell is what matters). A summon spell is not refused when it mixes with healing, damage or
     teleport.
   - The limit is 1 plus the sum of the values of the effect-182 buffs. No spell gives those buffs yet, so the limit is 1.
   - `Fight::with_summon_sheets` receives the sheets of all the grades of `monstros.txt` (`Monsters::sheets`, a copy per fight;
@@ -329,24 +327,22 @@ is a class with several subclasses (monster, summon, clone). Only the buff funct
 - **Open questions**: whether the reference places the summon on the target cell and not on the caster (here the target is the caster, and the cell is taken separately); whether
   the character limit is 1 even without effect 182 (not in the reference); the grade roll's seed is not the reference's.
 
-## R7-B3 — Critical summon (181)
+## Critical summon (181)
 
 Effect 181 has no critical branch of its own. The critical changes only the effect list of the level (`feiticos-criticos.txt`), and the same summon is made. The character's `Fight::cast` swaps the level for the critical level (`critical_level`) and goes through `apply_spell` and `summon_effect`. A test is still missing that proves that the critical 181 summons and the normal one does not, and that the critical summon appears after `GA;300`/`GA;301`: `a_critical_summon_spell_summons_only_on_a_critical_through_effect_181`, in `fight/`.
 
-## Not ported: poison, summons and monster AI
+## Pending work: poison details, summons and monster AI
 
 - **Poison**: implemented. Poison is effect 96 to 100 with turns greater than zero (the cast puts the buff with value 0). The poison spells are 66, 164, 71, 196, 219, 181 and 200.
   The start-of-turn trigger walks the list of start-of-turn ids in list order and, for each buff with that id, applies the effect as direct (turns at -1), with the original caster as the cause, through the direct damage path.
   - Not yet: the list of start-of-turn ids is not copied in full; only the ids are used.
   - Not yet: `fight/` needs the point where the start of turn applies the buffs from the list (after PA and PM are set, near `next_turn`).
 - **Buff display (`GIE`)**: the packet for spell buffs is not written.
-- **Summons 180 and 181**: parts a and b are done (the fighter and its messages); the message wiring and effects 180 and 181 are not done. The fighter created in the middle of the
-  fight is a large item: a new fighter type with its own turn and death, which leaves with the summoner.
+- **Summons 180 and 181**: both are wired (group 4i and the clone section); the fighter and its messages are in groups 4g and 4h.
 - **Summons, next steps**: (1) the summon's `GM|+` message and the new turn order, tied to
-  `Fight::summon` (see `session/` and `retro-protocol/src/map.rs`, `ActorChange`); (2) effect 181 (read, done) and effect 180 (open); (3) the death of
+  `Fight::summon` (see `session/` and `retro-protocol/src/map.rs`, `ActorChange`); (2) effects 181 and 180 are wired; (3) the death of
   the summons follows the rule above, without a reading of the reference's fighter death; to be checked.
-- **Effect 180 (caster's clone)**: needs the actor line of a character, which the server does not have yet. Start with the monster case
-  (it exists in `summon_messages`), then the character case with its sheet.
+- **Effect 180 (caster's clone)**: done for a character caster (see the clone section).
 - **Effect 182 (summon limit)**: does not yet give a buff, so the limit is always 1.
 - **Monster AI**: not started. It depends on reading the reference's whole AI, in parts of about 80 lines; only AI 1 (random) and 2 (aggressive) are to be ported.
   The current `monster_turn` already has the grade's range and damage spell.
@@ -365,7 +361,8 @@ Effect 181 has no critical branch of its own. The critical changes only the effe
   - `a_life_steal_takes_the_damage_and_gives_the_caster_half_of_it`;
   - `a_life_steal_is_cut_at_the_life_the_target_had_and_heals_no_more_than_the_missing_life`;
   - `a_heal_gives_an_ally_or_the_character_life_up_to_its_maximum`;
-  - `a_spell_that_mixes_a_heal_with_a_hit_is_refused`.
+  - a spell that mixes a heal with a hit is not refused (see the choice of targets).
+
 ## Monster sheet stats
 
 The monster sheet (`monstros-fichas.txt`) may carry two more fields after
@@ -396,7 +393,7 @@ Refused with the line number: a level not in `feiticos.txt`, an area with a size
 effect, more targets than effects, and a number that is not a number. The file is optional: without it, each effect has a one-cell
 area and `TE` 0. The loader (`spells::load`) reads the file only when it exists.
 
-Not yet wired to the cast: `SpellLevel::zone(num)` and `SpellLevel::target(num)` are the reading; the choice of targets in
+The reading is `SpellLevel::zone(num)` and `SpellLevel::target(num)`; the choice of targets in
 `Fight::cast` is described in the next section. Tests in `spells.rs`: reading with area and targets, a level without area, bad lines, and the loader
 with and without the file.
 
@@ -478,23 +475,23 @@ of the caster's turn and does not block; an empty target records none; the count
 
 ## Launch rules: character check
 
-The reference's order of checks. Items 2 (traps) and 3 (states) are left out, since they
-do not exist here. The order, and what each refusal sends to the client:
+The reference's order of checks, without its trap and state checks (they do not exist here),
+and what each refusal sends to the client:
 
 1. not the character's turn: refused with no message;
-4. turn PA less than the cost: `Im1170;<PA do turno>~<custo>`;
-5. the target cell does not exist on the map: `Im1172`;
-6. spell with `line` 1 and a target outside the four diagonals from the caster's cell (any distance):
+2. turn PA less than the cost: `Im1170;<turn PA>~<cost>`;
+3. the target cell does not exist on the map: `Im1172`;
+4. spell with `line` 1 and a target outside the four diagonals from the caster's cell (any distance):
    `Im1173`;
-7. spell 67: no sight from the caster's neighbouring cell, in the direction of the target, up to the target: `Im1174`;
-8. spell that requires sight: the sight from the caster's cell to the target must pass, and no living fighter may be on a
+5. spell 67: no sight from the caster's neighbouring cell, in the direction of the target, up to the target: `Im1174`;
+6. spell that requires sight: the sight from the caster's cell to the target must pass, and no living fighter may be on a
    middle cell (the reference's sight check; the caster and the target do not count): `Im1174`;
-9. range: the distance from the caster's cell must lie between the level's minimum and maximum. Maximum: the level's; if
+7. range: the distance from the caster's cell must lie between the level's minimum and maximum. Maximum: the level's; if
    `modifiable_range` is 1, the caster's effect 117 is added (with the buffs) and, if it falls below the minimum, it becomes minimum + 1;
-   finally, below the minimum it becomes the minimum. Out of range: `Im1171;<mínimo>~<máximo>~<distância>`;
-10. the caster has a record of the spell with wait above 0: refused with no message;
-11. `per_turn` > 0 and the caster already has `per_turn` records of the spell: refused with no message;
-12. `per_target` > 0, there is a living fighter on the target cell, and the caster already has `per_target` records of the spell on it:
+   finally, below the minimum it becomes the minimum. Out of range: `Im1171;<minimum>~<maximum>~<distance>`;
+8. the caster has a record of the spell with wait above 0: refused with no message;
+9. `per_turn` > 0 and the caster already has `per_turn` records of the spell: refused with no message;
+10. `per_target` > 0, there is a living fighter on the target cell, and the caster already has `per_target` records of the spell on it:
     refused with no message.
 
 A refusal with `Im` sends that message and then the action refusal (`ActionRefused`), which the other
@@ -534,13 +531,14 @@ Not done:
 
 Tests: a choice that fails by wait is not cast, and the AI chooses another spell; the per-turn limit of a monster;
 the spell range with `modifiable_range` in the AI; a monster cast writes the record.
+
 ## Launch rules: summary
 
 What `Fight` does for each spell, following the reference's rules (the character check order and the monster checks):
 
 - **New fields**: `feiticos-alvos.txt` accepts the 4-field line or the 10-field one (`line`, `empty`, `per_turn`,
   `per_target`, `cooldown`, `modifiable_range`). `empty` is stored and not checked.
-- **Record**: each character or monster cast writes `(feitiço, alvo ou nenhum, espera)`. The wait
+- **Record**: each character or monster cast writes `(spell, target or none, wait)`. The wait
   drops 1 at the end of the caster's turn; whatever reaches 0 disappears.
 - **Character check**, in the reference's order: turn; PA (`Im1170`); cell (`Im1172`); line (`Im1173`);
   spell 67 (`Im1174`); sight with fighters in the middle (`Im1174`); range with effect 117 when `modifiable_range`
@@ -574,14 +572,14 @@ level, with nine fields separated by `:`: `spell:level:critical_rate:failure_rat
 - The area of `feiticos-alvos.txt` has two characters per normal effect and two more per critical effect (the critical `num`
   is at position `(normais + num) × 2`). The critical file is read before the targets file, for that count.
 
-Not yet wired to the launch: the failure, the critical and the refusal message are described in the next sections.
+The failure, the critical and the refusal message are described in the next sections.
 
 ## Spell failure (`GA;302`)
 
 Reference rule, after the check and after taking the PA:
 
 - The failure roll happens only when the failure rate is not 0. Failure happens when a roll from 1 to the rate gives the rate itself.
-- On failure, the server sends `GA;302;<lançador>;<feitiço>` in place of `GA;300`. No effect is applied. The cast is not recorded
+- On failure, the server sends `GA;302;<caster>;<spell>` in place of `GA;300`. No effect is applied. The cast is not recorded
   (neither the wait nor the limit counts). Then the PA message comes (`GA;102`).
 - If the flag `failure_ends_turn` is 1, the caster's turn ends (the normal turn pass, `Fight::pass`).
 
@@ -591,11 +589,11 @@ Implementation: the roll uses the cast's seed with another salt. Monsters are co
 
 Reference rule, after the failure and before the effects:
 
-- **Character's rate**: `rate' = critical_rate − efeito 115` (critical bonus, with buffs); then
-  `rate' = trunc(rate' × 2,9901 / ln(agilidade + 12))`, with agility = effect 119 (negative counts as 0); finally
+- **Character's rate**: `rate' = critical_rate − effect 115` (critical bonus, with buffs); then
+  `rate' = trunc(rate' × 2.9901 / ln(agility + 12))`, with agility = effect 119 (negative counts as 0); finally
   `rate' ≥ 2`. A roll from 1 to `rate'` is critical when it gives `rate'`.
 - **Monster's rate**: `rate' = critical_rate`, without the calculations above.
-- **Messages**: `GA;300;<lançador>;<feitiço>,<célula>,<sprite>,<nível>,<informações>` and, on a critical, right after,
+- **Messages**: `GA;300;<caster>;<spell>,<cell>,<sprite>,<level>,<information>` and, on a critical, right after,
   `GA;301` with the same text. The sprite and the information come from `feiticos-criticos.txt` (0 and empty when there is none).
 - **Effects**: on a critical, the critical effects with the critical target masks; without a critical, the normal ones. The area of the
   critical effect `num` is at position `(normais + num) × 2` (`SpellLevel::critical_level`).
@@ -606,7 +604,7 @@ Implementation: the critical roll has a different seed from the failure roll. Th
 
 ## Refusal with message (`Im` and `GA;102 … -0`)
 
-Reference rule: when the check refuses the cast and there is an `Im` message (PA, cell, line, sight, range), the reference sends the message and then `GA;102;<lançador>;<lançador>,-0` with nothing else. This replaces the `GA;0`
+Reference rule: when the check refuses the cast and there is an `Im` message (PA, cell, line, sight, range), the reference sends the message and then `GA;102;<caster>;<caster>,-0` with nothing else. This replaces the `GA;0`
 (`ActionRefused`) that is sent after the message. The refusals with no message (turn, wait, limit, spell not
 known) keep `GA;0`: the reference does not send the `GA;102` line for them.
 
@@ -616,12 +614,12 @@ Implementation: `refusal(caster, info)` sends `Im` and the `GA;102 … -0` line 
 
 What the character's `Fight::cast` does now, after the check and after taking the PA (reference rule):
 
-- **Failure**: a roll from 1 to `failure_rate` that gives the rate itself (0: no failure). Sends `GA;302;<lançador>;<feitiço>`,
+- **Failure**: a roll from 1 to `failure_rate` that gives the rate itself (0: no failure). Sends `GA;302;<caster>;<spell>`,
   no effect, no cast recorded; then the `GA;102` of the PA. With `failure_ends_turn` = 1, the turn ends.
-- **Critical**: rate `critical_rate` − effect 115, then `trunc(taxa × 2,9901 / ln(agilidade + 12))` with
+- **Critical**: rate `critical_rate` − effect 115, then `trunc(rate × 2.9901 / ln(agility + 12))` with
   agility = effect 119 (negative as 0), minimum 2; a roll from 1 to that rate. Sends `GA;300` (with sprite and information) and
   `GA;301` with the same text; applies the critical effects with the critical target masks and the area `(normais + num) × 2`.
-- **Refusal with `Im`**: `Im` and then `GA;102;<lançador>;<lançador>,-0`, in place of `GA;0`. The refusals without
+- **Refusal with `Im`**: `Im` and then `GA;102;<caster>;<caster>,-0`, in place of `GA;0`. The refusals without
   a message keep `GA;0`.
 - **Reader**: `feiticos-criticos.txt`, nine fields, `splitn(9)`, optional.
 
@@ -637,7 +635,7 @@ Open items (not yet checked against the reference):
 
 The damage spell that the AI (`monster_turn`) chooses goes through the same reference rule.
 
-- **Failure**: the roll from 1 to `failure_rate` also applies to the monster. On failure it sends `GA;302;<monstro>;<feitiço>` and
+- **Failure**: the roll from 1 to `failure_rate` also applies to the monster. On failure it sends `GA;302;<monster>;<spell>` and
   does not apply the damage nor record the cast. The monster's PA goes out as before (`GA;102`). There is no extra turn end: the
   monster's action already ends there.
 - **Critical**: the monster's rate is `critical_rate`, without the character's calculations (the reference does not apply them to it). Roll
@@ -678,7 +676,7 @@ are kept in the implementation, since they are packet formats, not rules.
 **Trigger (when the target steps on it).** Only if the target is alive: the trap leaves the fight's list and disappears.
 It sends the action `307` with `"<spell>,<cell>,0,1,1,<caster id>"` to the target (team 7). The zone grows `size` times: from the
 cells already in the list, it adds the neighbours in directions `b`, `d`, `f` and `h` (the directions the reference uses; their
-match with the cell directions is not checked, see open item 1 of the diagonal rules above). The fighters on the
+match with the cell directions is not checked against the reference yet). The fighters on the
 cells of the zone are marked as held by the trap (they do not trigger again) while the trap's spell is applied,
 with a clone of the caster placed on the trap's cell as the caster, and the target cell is the trap's
 one. At the end, the fight checks whether any team died.
@@ -688,6 +686,7 @@ The glyph trigger is different when the spell is 1072 or 1073 (not read).
 
 **Open:** the point of the fighter's movement that triggers the trap (after the step), the rule of who may place it
 (type 5 and a free cell), and the rest of the glyph.
+
 ## Undo spell: removal order and the debuff mark
 
 The removal order of the undo effect (132) is given in Group 4e. This section adds the rule of the `debuff` mark of a buff in the buff function:
@@ -701,7 +700,7 @@ The removal order of the undo effect (132) is given in Group 4e. This section ad
 - Not done, buff-function differences found in the reference: the reference does not set the buff when effect 1099 is on the monster model 423 (it leaves before adding), and the
   reference adds the caster's turn only when the caster is not held (the reference always adds it here).
 
-## R7-J2 — effect 180: the character caster's clone
+## Effect 180: the character caster's clone
 
 Reference order for effect 180 (read in the reference). Effect 180:
 
@@ -714,7 +713,7 @@ Reference order for effect 180 (read in the reference). Effect 180:
 7. puts the clone on the cell;
 8. puts it in the turn order right after the caster (`indexOf(caster) + 1`);
 9. joins the team;
-10. sends `GA;180` with the caster's id and the body: the `+` line of the clone without `GM|` (see R8-O3);
+10. sends `GA;180` with the caster's id and the body: the `+` line of the clone without `GM|` (see the `GA;180` section below);
 11. sends `GA;999` with the `GTL`;
 12. runs the trap check.
 
@@ -750,18 +749,18 @@ Not done:
 - The trap check call after the clone.
 - The order of `GA;180` relative to the turn's `GA;999`.
 
-## R7-J1 — Character actor line in fight
+## Character actor line in fight
 
-The reference builds the character's actor line as `[GM|]<c><célula>;1;0;<id>;<nome>;<partes>;<equipe>[;<cor da montaria>]`.
+The reference builds the character's actor line as `[GM|]<c><cell>;1;0;<id>;<name>;<parts>;<team>[;<mount colour>]`.
 `c` is `+` (entry) or `~` (update). `withGm` adds the `GM|` prefix. The cell is the current cell; the name is the display name.
 The 19 parts, in this order:
 
 1. class;
-2. `gfx^tamanho`;
+2. `gfx^size`;
 3. sex;
 4. level;
-5. faction: `alinhamento,0,<grau se mostra asas senão 0>,<nível + id>`, plus a fifth part `1` only when it shows wings and there is
-   dishonour (greater than 0). The sum `nível + id` is literal in the reference, and is copied as it is;
+5. faction: `alignment,0,<grade if it shows wings, else 0>,<level + id>`, plus a fifth part `1` only when it shows wings and there is
+   dishonour (greater than 0). The sum `level + id` is literal in the reference, and is copied as it is;
 6. to 8. three colours, each in lowercase hexadecimal, or `-1` when the colour is `-1`;
 9. equipment text (format not read yet);
 10. current life;
@@ -770,7 +769,7 @@ The 19 parts, in this order:
 
 The team comes after the parts. If the character has a mount, the mount's colour comes last.
 
-## R8-O1 — `Hero` with the character's actor line data
+## `Hero` with the character's actor line data
 
 Source of each part in the current code:
 
@@ -800,7 +799,7 @@ PA dodge 160, PM dodge 161) and the same format.
 
 Open items: alignment, grade, wings and dishonour (not stored); the equipment text format; the character's stat base; the mount colour.
 
-## R8-O2 — fighter list (`GM`) on entry and at the start of a fight
+## Fighter list (`GM`) on entry and at the start of a fight
 
 The reference assembles the fighter list once and sends it to each character fighter of the fight that is online and has not left.
 The list is `GM` followed, for each map cell in order, by `|` and the `+` line (without `GM|`) of each fighter of the fight in that cell.
@@ -824,16 +823,17 @@ Not done:
   filters by life. The update (`GM|~`) of a fighter already in the fight is not ported.
 - A monster summon never enters the start list, because the summon sends its own line (`GA;181`).
 
-## R8-O3 — `GA;180` with the clone's actor line
+## `GA;180` with the clone's actor line
 
-Reference rule for effect 180 (steps 10 and 11 above): the clone sends `GA;180` with the caster's id and, as the body, the `+` line of the clone without `GM|`; then it sends `GA;999` with the `GTL`. The clone's line uses the caster's parts (see R8-O1), with the clone's cell, id and team, and full life (`fullPdv`).
+Reference rule for effect 180 (steps 10 and 11 above): the clone sends `GA;180` with the caster's id and, as the body, the `+` line of the clone without `GM|`; then it sends `GA;999` with the `GTL`. The clone's line uses the caster's parts (see the `Hero` section above), with the clone's cell, id and team, and full life (`fullPdv`).
 
 Current code:
 
 - `Fight::clone_hero` stores the line for the clone as well (`hero_lines`), so the fighter list and the message use the same line.
-- `Fight::clone_messages(caster, id)` assembles `GA;180;<lançador>;<linha +>` and `GA;999;<lançador>;GTL|...` with the new turn
+- `Fight::clone_messages(caster, id)` assembles `GA;180;<caster>;<+ line>` and `GA;999;<caster>;GTL|...` with the new turn
   order, as `summon_messages` does for the summon. It is empty when `id` is not a clone of the fight.
-- Effect 180 calls it through the dispatch described in R7-J2.
+- Effect 180 calls it through the dispatch described in the effect 180 section above.
+
 ## Effects 606 to 611: buff placement and the trigger on receiving damage
 
 The reference applies the trigger rule at each damage point, right after the final damage is calculated and before the life is taken,
@@ -854,7 +854,7 @@ of the die; with the target under effect 782, the maximum; without them, it roll
 1. roll a value with the die stored in the buff (rule above);
 2. add to the target the stat stored in the buff, with the rolled value, with turns -1 (no end by count), having
    as caster the attacker who caused the damage and as spell the buff's spell;
-3. send the `GA` packet of type 7: stat, attacker's id, and `alvo,valor sorteado,-1`.
+3. send the `GA` packet of type 7: stat, attacker's id, and `target,rolled value,-1`.
 
 The trigger happens even when the damage is zero, because the reference does not test the value before calling.
 The reference runs the trigger before taking the life; the Rust server follows the same order.
@@ -912,7 +912,7 @@ Tests: in fight, with the trigger called directly: chance 0 (multiplied damage),
 capped at the missing life), damage factor with the cap at the current life, and the distribution of the roll over many
 seeds (near the chance). Application: turns 0 puts no buff; turns 3 puts a buff of value -1.
 
-## R9-788 — Effect 788: punishment that gives a stat by the damage received
+## Effect 788: punishment that gives a stat by the damage received
 
 **Reference rule.** The line has the stat (1st number, for example 125 for life), the cap per stat
 and per fight (2nd number), and the third number (used only by the message packet).
@@ -926,9 +926,9 @@ and per fight (2nd number), and the third number (used only by the message packe
 - **Cap.** What the target has already gained of that stat in this fight is added; the gain is cut at the cap. If the
   gain reaches zero, nothing happens.
 - **Life (stat 125).** The gain is added to the target's life, without a buff. The packet is `GA;110`, with the attacker as
-  origin and `alvo,ganho`.
+  origin and `target,gain`.
 - **Other stats.** A buff is put with value = gain and 5 turns, with the attacker as caster, and `GA;7` is sent with the stat, the attacker,
-  and `alvo,ganho,5`.
+  and `target,gain,5`.
 - **Accumulation.** The total gained per stat stays in the fighter until the end of the fight (it does not reset with the turns).
 
 **Current code.** `Fighter` has `punishments`, the list of (stat, total) of the fighter.
@@ -951,26 +951,27 @@ Open items:
 Tests: in fight, the gain with the division (character = half), the cap in two hits (the second
 gain is cut), the accumulation stored in the fighter, the life with the cap at the max, and spells 213 and 66, which do not
 trigger. The tests of 79 and 788 that do not change the behaviour of 606 stay green.
-## R11 — Invisibility (effect 150): buff, hidden state and reveal
 
-This section covers effect 150 and the reference's behaviour of a hidden fighter. The charges (effects 50 and 51) are described in R12; the invisibility refusal by a charge comes with them.
+## Invisibility (effect 150): buff, hidden state and reveal
+
+This section covers effect 150 and the reference's behaviour of a hidden fighter. The charges (effects 50 and 51) are described in the effects 50 and 51 section; the invisibility refusal by a charge comes with them.
 
 **Effect 150 (cast).**
 
 1. With turns 0 on the line, nothing happens. With turns above 0, the effect puts buff 150 (value 0) on the target for the line's turns.
-   The packet is `GA;150;<lançador>;<alvo>,<turnos-1>`, sent to everyone in the fight.
+   The packet is `GA;150;<caster>;<target>,<turns-1>`, sent to everyone in the fight.
 2. A target that is already hidden is skipped, with no packet. A held target (carried by another fighter) is also skipped,
    with no packet and no buff (spec 44).
 3. Spells 525, 546, 547 and 548 do not aim at a target: they put the buff on the caster itself for 3 turns, with the packet
-   `GA;150;<lançador>;<lançador>,2`.
+   `GA;150;<caster>;<caster>,2`.
 4. A fighter is hidden while it has buff 150. The buff is itself the state: effect 951 (spec 47) does not remove it.
 
 **When the hidden fighter acts (reference code).**
 
 - *Common cast (any spell other than 0, the melee strike).* The cast goes out as always (`GA;300`). After
-  the cast, the reference shows the caster's cell to everyone with `Gf<lançador>|<célula>`, and the fighter stays hidden.
+  the cast, the reference shows the caster's cell to everyone with `Gf<caster>|<cell>`, and the fighter stays hidden.
   No other reveal effect runs here.
-- *Melee strike (spell 0).* The fighter appears: the reference removes the buff and sends `GA;150;<lutador>;<lutador>,0` and
+- *Melee strike (spell 0).* The fighter appears: the reference removes the buff and sends `GA;150;<fighter>;<fighter>,0` and
   its real position (`GIC`). This is the only case in which the cast itself removes the hidden state.
 - *Instant damage effects (91 to 100).* When one of these, with turns 0, is applied by the hidden caster, the
   reference removes the buff before handling the targets, once per effect applied (even with no target). Spells 66, 71, 181, 196,
@@ -980,7 +981,7 @@ This section covers effect 150 and the reference's behaviour of a hidden fighter
 - *Damage received does not reveal.* A fighter that is hit stays hidden.
 
 **When the buff ends.** At the end of the buff owner's turn, the normal buff count runs. When the
-buff reaches 0, or when whoever put it died, the reference removes the buff and sends `GA;150;<lançador do buff>;<lutador>,0` with the
+buff reaches 0, or when whoever put it died, the reference removes the buff and sends `GA;150;<buff caster>;<fighter>,0` with the
 real position of the fighter (`GIC`). Here the packet's actor is the buff's caster; in the melee strike reveal the
 actor is the fighter itself.
 
@@ -1001,14 +1002,14 @@ Not done:
 1. Effect 202 (spells 113 and 64, which reveal a hidden target): effect 202 is not ported. Without it, these spells do not
    remove the hidden state.
 2. Spell 686 (removes the hidden state from a target): left for later, as in spec 47 §4.
-3. Spectator entry into a fight: the reference sends `GA;150;<lutador>;<lutador>,4` for each hidden fighter. This fight has no spectators, so it is not ported.
+3. Spectator entry into a fight: the reference sends `GA;150;<fighter>;<fighter>,4` for each hidden fighter. This fight has no spectators, so it is not ported.
 4. Path of the hidden fighter to the other players of the fight (see above): the fight's routing does not separate recipients.
-5. The format `GA;150;<lançador>;...,0` on expiry (the actor is the buff's caster) and the `GIC` with the real cell
+5. The format `GA;150;<caster>;...,0` on expiry (the actor is the buff's caster) and the `GIC` with the real cell
    at the moment of appearing have not been seen in a reference client. The rules come from the reference code.
 
 Tests: in `crates/game-server/src/fight/`, see the tests listed in section 20 of spec 47.
 
-## R12 — Effects 50 (carry) and 51 (throw): target and packets
+## Effects 50 (carry) and 51 (throw): target and packets
 
 Effect 50 puts a fighter on the caster (the caster carries the target). Effect 51 drops the carried fighter on a free cell.
 Both are cell effects: the reference does not use the spell zone's target list, only the cast's cell. The rules for the state, the bond, the
@@ -1021,7 +1022,7 @@ walk, death and teleport are in spec 47 §24 and §25.
    models are 282, 556, 2750 and 7000. In both cases nothing goes out.
 3. If it passes, the target goes to the caster's cell. The caster gains state 3 and the target gains state 8, and the two
    stay linked (spec 47 §24).
-4. Packets, in this order: `GA;950;<lançador>;<lançador>,3,1`, `GA;950;<alvo>;<alvo>,8,1` and `GA;50;<lançador>;<alvo>`.
+4. Packets, in this order: `GA;950;<caster>;<caster>,3,1`, `GA;950;<target>;<target>,8,1` and `GA;50;<caster>;<target>`.
 5. Carry states do not become a buff: they have no turns and do not expire on their own.
 
 **Effect 51.**
@@ -1030,7 +1031,7 @@ walk, death and teleport are in spec 47 §24 and §25.
    the caster counts if it is on the cell). Without that, nothing goes out.
 2. Without a carried fighter, nothing goes out; the cell check comes first.
 3. If it passes, the carried fighter goes to the cell, loses states 3 and 8 and the bond. Packets, in this order:
-   `GA;950;<lançador>;<lançador>,3,0`, `GA;950;<alvo>;<alvo>,8,0` and `GA;51;<lançador>;<célula>` (the cell as a number).
+   `GA;950;<caster>;<caster>,3,0`, `GA;950;<target>;<target>,8,0` and `GA;51;<caster>;<cell>` (the cell as a number).
 4. Effect 51 does not check the carried fighter's state 6: this check is turned off in the reference code. A note from outside the
    reference says the "heavy" state prevents being carried; the code checks state 6 only in effect 50. The note stays
    (spec 47 §26).
@@ -1055,7 +1056,7 @@ Open items:
 The walk, death and teleport points of the bond are in spec 47 §25; the note on the
 "heavy" state is in spec 47 §26.
 
-## R12 (continued) — push, pull, swap and AI searches with the carried fighter
+## Push, pull, swap and AI searches with the carried fighter
 
 The rules are in spec 47 §27.
 
@@ -1076,35 +1077,36 @@ Open items:
    (spec 47 §27, open item 1).
 2. A caster that already carries, a caster as the first fighter of its own cell, and a carried fighter
    that dies: open, because the code's rule is not clear enough to port.
-## R13 — Hidden fighter as a target, effect 202 and spell 686
+
+## Hidden fighter as a target, effect 202 and spell 686
 
 **Hidden fighter as a target.** The reference does not remove a hidden fighter from an effect's target list: the zone and the target number choose the
-fighters as always, and a hidden fighter that is hit stays hidden (damage does not reveal it; see R11). The reference differs
+fighters as always, and a hidden fighter that is hit stays hidden (damage does not reveal it; see the invisibility section). The reference differs
 for a hidden fighter in only these points: (a) it does not block the line of sight of a cast (a cell with a fighter blocks only if some
-fighter on it is not hidden); (b) the AI does not aim at it in the common target searches; (c) the state list shows cell `-1` (see R11).
+fighter on it is not hidden); (b) the AI does not aim at it in the common target searches; (c) the state list shows cell `-1` (see the invisibility section).
 The server implements (a) and (c). (b) belongs to the AI (open item 2).
 
 **Effect 202 (perception).** It acts only for spells 113 and 64. Each target that is hidden and is not the caster itself is revealed:
-buff 150 goes out, and `GA;150;<alvo>;<alvo>,0` and the real cell (`GIC`) are sent, the same packets as a fighter that appears on its own. A target that
+buff 150 goes out, and `GA;150;<target>;<target>,0` and the real cell (`GIC`) are sent, the same packets as a fighter that appears on its own. A target that
 is not hidden generates no packet. Other spells with effect 202 do nothing. The same effect also reveals the traps to the
 caster's team.
 
 **Spell 686.** It is an effect 950 (state). The state is put as in spec 47 §4. For each target, the reference calls the
-reveal with the number 686 without checking whether the target is hidden: buff 150 goes out if it exists, and the packets `GA;150;<alvo>;<alvo>,0`
+reveal with the number 686 without checking whether the target is hidden: buff 150 goes out if it exists, and the packets `GA;150;<target>;<target>,0`
 and `GIC` always go out. If the line does not name a state (value -1), the effect leaves first and nothing is revealed. Spell 686 is not among
-the spells that do not reveal (see R11).
+the spells that do not reveal (see the invisibility section).
 
 **Current code.** `Fight::is_fighter_hidden(id)` says whether the fighter carries buff 150; the AI can use it. `sight_clear_from` does not count hidden fighters as a block. `reveal` uses
 `reveal_always`, which sends the packets without checking. Effects 202 and 686 are in `apply_effect`.
 
 Open items:
 
-1. Traps revealed by 202: see R14, open item 5.
+1. Traps revealed by 202: see the traps and glyphs section, open item 5.
 2. `enemy_fighter_around` (used by the grab on leaving a cell and by the AI, in `fight/ai.rs`) still counts hidden fighters as
    enemies, and the reference ignores them. The AI should also filter hidden fighters in the common target
    searches, with `is_fighter_hidden`.
 
-## R14 — Traps and glyphs: placement, trigger, duration and removal
+## Traps and glyphs: placement, trigger, duration and removal
 
 The spell data of the trap or glyph spell (the spell inside the line) is stored on placement, as the reference does.
 
@@ -1112,8 +1114,8 @@ The spell data of the trap or glyph spell (the spell inside the line) is stored 
 for a glyph, the duration (the line's turns). The size is the measure of the first zone of the spell itself that places it (always the
 first, whatever the effect's number). The effects act once, on the cast's cell, and not per target.
 
-- 400 (trap): exits without doing anything if the cell is not walkable and has a fighter who is not hidden, or if a trap is already on that cell. Otherwise it places the trap and sends the caster's team `GA;999;<lançador>;GDZ+<célula>;<tamanho>;<cor>`
-  and `GA;999;<lançador>;GDC<célula>;Haaaaaaaaz3005;`. The other team sees nothing.
+- 400 (trap): exits without doing anything if the cell is not walkable and has a fighter who is not hidden, or if a trap is already on that cell. Otherwise it places the trap and sends the caster's team `GA;999;<caster>;GDZ+<cell>;<size>;<colour>`
+  and `GA;999;<caster>;GDC<cell>;Haaaaaaaaz3005;`. The other team sees nothing.
 - 401 (glyph): exits with nothing if the cell is not walkable and has a fighter. Otherwise it places the glyph and sends everyone the same two packets, with
   the text `Haaaaaaaaa3005;` in the second.
 - 402 (glyph of effect 402): exits with nothing if the cell is not walkable (with or without a fighter). Otherwise it is the same as 401.
@@ -1127,10 +1129,10 @@ whoever steps on the cell). The reference checks the traps after: the end of a w
 final cell), a push, pull, swap, teleport, throw (effect 51), summon (180 and 181) and effect 783 (see the open items).
 Before checking, the order of the traps puts those with spell number 73 last. A walk of the
 character also stops early: at the start of each stretch of the path (except the first), if the fighter is already in the zone of
-any trap, the path ends there, and MP is spent only up to there (see R16). A dead fighter does not trigger the trap.
+any trap, the path ends there, and MP is spent only up to there (see the traps seen by both teams section below). A dead fighter does not trigger the trap.
 
 **Effect of the trigger.** The trap leaves the list. It shows the end to the caster's team (`GDZ-` and `GDC`) and to the team that revealed it
-(if any). It sends everyone `GA;307;<alvo>;<feitiço>,<célula>,0,1,1,<lançador>`. The zone is the trap's cell plus, `tamanho`
+(if any). It sends everyone `GA;307;<target>;<spell>,<cell>,0,1,1,<caster>`. The zone is the trap's cell plus, `size`
 times, the neighbours in the four fight directions (`b`, `d`, `f`, `h`), in the order they enter. Each effect of the spell inside
 (with the chance roll as in a cast) acts, from a clone of the caster placed on the trap's cell, on the first
 fighter of each cell of the zone (without looking at the target flag), with the target cell being that of the fighter that triggered it.
@@ -1140,9 +1142,9 @@ On the server the clone is the caster itself, with the cell swapped only during 
 (`GDZ-` and `GDC` packets to everyone). At the start of each fighter's turn, after announcing the turn start, the reference goes through each glyph. If the
 glyph's caster is the fighter itself, the duration drops and, when it reaches 0, the glyph disappears (without triggering). Then the
 glyph that remains triggers on the fighter if this one is at a distance less than or equal to the size, except for 476, which triggers at the end of the turn. The glyph does not trigger on its caster when some target of the spell that
-placed it has bit 2 (not the caster). The trigger sends `GA;307;<alvo>;<feitiço>,<célula>, 0, 1, 1,<lançador>` (the reference writes
+placed it has bit 2 (not the caster). The trigger sends `GA;307;<target>;<spell>,<cell>, 0, 1, 1,<caster>` (the reference writes
 spaces after the commas in this packet), and the spell inside is really cast by the caster on the target's cell.
-Spells 1072 and 1073 (even and odd glyph) have their own rule (see R17).
+Spells 1072 and 1073 (even and odd glyph) have their own rule (see the glyphs 1072 and 1073 section).
 
 **Removal.** When the caster dies, its glyphs and traps disappear (`GDZ-` and `GDC` to everyone for the glyph; to the caster's
 team for the trap). Entering the fight after the start (as a spectator, or a fighter who left and came back) is not handled.
@@ -1153,12 +1155,12 @@ trap packets of a monster do not go out.
 
 Open items:
 
-1. AI cast: `fight/ai.rs` must call `remember_zone_levels(table, nivel)` before `apply_spell`. Otherwise a
+1. AI cast: `fight/ai.rs` must call `remember_zone_levels(table, level)` before `apply_spell`. Otherwise a
    monster that casts 400 to 402 places nothing.
 2. Effects 4 (teleport), 783 and 1002: the order in which they check traps is to be confirmed. Of the movement effects, 4, 5, 6, 8 and 51 are
-   linked. 1002 is covered in R17. 783 pushes and checks the traps.
+   linked. 1002 is covered in the glyphs 1072 and 1073 section. 783 pushes and checks the traps.
 3. The monster's walk does not stop early for traps. The reference cuts the character's path; the monster's path was not read.
-4. The trigger on whoever is carried, and glyphs 1072 and 1073 (even and odd), are not ported. Glyphs 1072 and 1073 are in R17.
+4. The trigger on whoever is carried, and glyphs 1072 and 1073 (even and odd), are not ported. Glyphs 1072 and 1073 are in their own section.
 5. The reveal of a trap to the caster's team by effect 202: the reference keeps the team that revealed it and sends it the
    appearing packets. The server keeps the team and sends the appearing packets; there is no delivery by team (only team 0 receives).
 6. The disappearance of a glyph at the end of its duration uses the simple packets `GDZ-` and `GDC` in the reference. Here it goes out as action 999, because
@@ -1166,7 +1168,7 @@ Open items:
 7. Damage effects in a trap trigger do not reveal the hidden caster (the clone has its own buffs in the reference; not read).
 8. No packet of this section has been seen in a reference client.
 
-## R15 — Other damage branches that trigger the received-damage buffs
+## Other damage branches that trigger the received-damage buffs
 
 The reference calls the trigger of the received-damage buffs (79, 788 and 606 to 611, in this order) in every branch that takes life from a
 target by damage, not only in effects 91 to 100. The other branches are effects 82, 85 to 90, 109, 671 and 672. The server implements those that
@@ -1178,29 +1180,30 @@ did not yet exist, with the trigger, for turns 0 (direct effect):
   is the percentage damage. The reference uses the maximum if the target has 782, and the minimum if the caster has 781. The value is the current life
   of the caster divided by 100, as an integer, times that roll. It removes the element's fixed resistance (and the character's one, if the
   target is a character), then removes the percentage resistance, calculated on the value divided by 100 as an integer and multiplied
-  by the resistance; below 0 it is 0. Then the trigger runs, and the life goes out (at most what the target has), with `GA;100;<lançador>;<alvo>,-<dano>`.
+  by the resistance; below 0 it is 0. Then the trigger runs, and the life goes out (at most what the target has), with `GA;100;<caster>;<target>,-<damage>`.
   671 sends one more field, the neutral element number (0). There is no armour. The resistance numbers per element: percentage
   earth 210, water 211, air 212, fire 213, neutral 214; fixed fire 240, neutral 241, earth 242, water 243, air 244. The character ones
   are 40 more (percentage) and 20 more (fixed).
 - **90 (donates life).** Acts once, even without a target. The value is the roll times the caster's current life divided by 100.
-  The caster receives this damage as the trigger's target (`GA;100;<lançador>;<lançador>,-<dano>,0`). Then each target receives the value
-  whole (not the damage after the trigger), cut by the life it lacks (`GA;100;<lançador>;<alvo>,+<valor>`). The cut of
+  The caster receives this damage as the trigger's target (`GA;100;<caster>;<caster>,-<damage>,0`). Then each target receives the value
+  whole (not the damage after the trigger), cut by the life it lacks (`GA;100;<caster>;<target>,+<value>`). The cut of
   one target also applies to the following ones. If the caster dies, it dies by itself.
 - **109 (fixed damage on the caster).** The roll becomes neutral damage with the caster's numbers on itself. It goes through the trigger,
-  the life goes out, and `GA;100;<lançador>;<lançador>,-<dano>,0` is sent.
+  the life goes out, and `GA;100;<caster>;<caster>,-<damage>,0` is sent.
 
 Not done:
 
-1. The same effects with turns above 0 (the reference puts a buff, and the buff acts at the start of the turn): see R18.
-2. Effect 672 (punishment): see R17.
+1. The same effects with turns above 0 (the reference puts a buff, and the buff acts at the start of the turn): see the damage branches section with turns above 0.
+2. Effect 672 (punishment): see the glyphs 1072 and 1073 section.
 3. Effect 671 limits the roll by a spell function that has not been read, so it stays without the limit. With turns above 0, 671 puts the buff
    on the caster.
-4. The sacrifice diversion (765) and the spell return (106) are checked in these branches; see R18.
+4. The sacrifice diversion (765) and the spell return (106) are checked in these branches; see the damage branches section with turns above 0.
 5. Healing (108) does not call the trigger, and the reference does not call it there either.
 
 **Current code.** `fight/life.rs` has `percent_life_damage` (85 to 89 and 671), `donate_life` (90) and `self_damage` (109); 82
 enters the branch of life steals. All of them call `on_hit_buffs`.
-## R16 — Traps seen by both teams, the monster's path and push near a trap
+
+## Traps seen by both teams, the monster's path and push near a trap
 
 **Who receives the packets.** The reference sends the trap packets only to players. A trap appears (`GDZ+`/`GDC...z3005`) to the
 caster's team when it is placed; to the team of whoever reveals it by effect 202 (the stored team) when it is revealed; and it disappears (`GDZ-`/`GDC`)
@@ -1243,46 +1246,46 @@ Open items:
 4. The reference's `Trap` marks each fighter in the zone as "held" (`trapped`) during the trigger. This adds the trap damage to the damage and
    changes the end of turn for whoever dies. Not ported.
 
-## R17 — Glyphs 1072 and 1073 (effects 1000 and 1001), effect 672 and effect 1002
+## Glyphs 1072 and 1073 (effects 1000 and 1001), effect 672 and effect 1002
 
 **Placement (effects 1000 and 1001).** These are the effects of spells 1072 (even glyph, effect 1000) and 1073 (odd glyph, effect 1001). The line carries,
 as for traps, the spell inside and its level. The die of the spell inside serves only the common glyph; for these two it is not
 used. They act once per cast, not per target. Each one puts a glyph of size 0 and duration 1 turn on each walkable cell in the fight of a
-group of cells, and sends everyone, for each cell, `GA;999;<lançador>;GDZ+<célula>;0;<cor>` and `GA;999;<lançador>;GDC<célula>;Haaaaaaaaa3005;`
+group of cells, and sends everyone, for each cell, `GA;999;<caster>;GDZ+<cell>;0;<colour>` and `GA;999;<caster>;GDC<cell>;Haaaaaaaaa3005;`
 (the colour of the two spells is 0).
 
-The group is chosen by counting the map's cells in the order of their number. A counter `n` and a flag `curto` start at 0 and false. For each cell `n` goes up by 1. If `n` is 14 and `curto` is on, `curto` turns off and `n` returns to 0. If `n` is 15, `curto` turns on and `n` returns to 0.
-The even glyph (1000) uses the cells for which `curto` is off in this count, and it also skips the cells 28, 57, 86, 115, 144, 173, 202, 231, 260, 289, 318, 347, 376, 405, 434 and 463.
-The odd glyph (1001) uses the cells for which `curto` is on (without the exception list). The two lists complement each other. Neither checks for a fighter on the cell; being walkable in the fight is enough.
+The group is chosen by counting the map's cells in the order of their number. A counter `n` and a flag `short` start at 0 and false. For each cell `n` goes up by 1. If `n` is 14 and `short` is on, `short` turns off and `n` returns to 0. If `n` is 15, `short` turns on and `n` returns to 0.
+The even glyph (1000) uses the cells for which `short` is off in this count, and it also skips the cells 28, 57, 86, 115, 144, 173, 202, 231, 260, 289, 318, 347, 376, 405, 434 and 463.
+The odd glyph (1001) uses the cells for which `short` is on (without the exception list). The two lists complement each other. Neither checks for a fighter on the cell; being walkable in the fight is enough.
 The glyph otherwise follows the common glyph's rules: the duration drops at the start of the caster's turn, the glyph disappears when it reaches 0, and it disappears with a dead caster.
 
 **Trigger (spells 1072 and 1073).** It starts like the common glyph's (at the start of the fighter's turn, if this one is at a distance less than or equal to
 size 0, that is, on the glyph's cell), but without `GA;307` and without casting the spell inside.
 
 - (a) If the target is monster number 1045: on 1072 it receives buffs 217 and 218; on 1073, buffs 215 and 216. All have value 400, 2 turns, and spell 1077, and are put by itself
-  (the turn count of whoever puts a buff on itself counts, as in `add_buff`). Each buff goes with its `GIE`. Then `GA;1077;<lançador>;<alvo>,,1` goes out,
-  and for each buff `GA;<efeito>;-100;<alvo>,400,1` (in the order 217, 218 for the even glyph; 216, 215 for the odd one).
+  (the turn count of whoever puts a buff on itself counts, as in `add_buff`). Each buff goes with its `GIE`. Then `GA;1077;<caster>;<target>,,1` goes out,
+  and for each buff `GA;<effect>;-100;<target>,400,1` (in the order 217, 218 for the even glyph; 216, 215 for the odd one).
 - (b) Any other target (character, other monster, summon) dies at once, by itself, with no damage packet.
 
 The caster is treated the same way: the glyph also kills the caster if the caster stays on a cell of the group during another fighter's turn. In the caster's own turn the
 glyph of duration 1 has already ended before it triggers.
 
-**Effect 672 (punishment).** It acts once per target, without looking at `turnos` (it does not become a buff). The count, once per cast:
+**Effect 672 (punishment).** It acts once per target, without looking at `turns` (it does not become a buff). The count, once per cast:
 
 - `val` is the roll of the line divided by 100 (as `f64`; the minimum if the caster has 781; the target's 782 does not apply, because no target is passed);
 - `base` is the caster's base max life (the max life without the vitality buffs, adding back what the erosion already took; for the clone, that of its
   caster);
 - `p` is the current life divided by the caster's current max life;
-- `taxa = ((cos(2π(p - 0,5)) + 1)^2) / 4`;
-- the damage is `(taxa * val * base)`, truncated to an integer.
+- `rate = ((cos(2π(p - 0.5)) + 1)^2) / 4`;
+- the damage is `(rate * val * base)`, truncated to an integer.
 
 The cosine is 1 at half life and -1 at the extremes, so the rate is 1 at half of the caster's life and 0 at full life or near 0.
 
 Per target: the damage goes through the received-damage buffs (effects 79 and 788, 606 to 611, as in branches 85 to 89). Then the target's neutral percentage resistance comes out (only 214, without the character one and without fixed resistance): if it is greater
-than 2, the damage loses `dano*res/100` (integer division); if it is less than -2, it gains `dano*(-res)/100`. If the target has buff 105 and the spell is not
-66, 71, 196, 213, 181 or 200, `GA;105;<lançador>;<alvo>,<valor do 105>` goes out and the damage loses the value of the first buff 105 (minimum 0). The damage is cut
-at the target's life, takes life (with the character's erosion, as in 91 to 100), and `GA;100;<lançador>;<alvo>,-<dano>,0` goes out. There is no armour
-(the 265 buffs do not enter). The sacrifice diversion (765) and the return (106) are applied as in R18. For the base max life count, the fight keeps the erosion already suffered per fighter (`Fight::eroded`).
+than 2, the damage loses `damage*res/100` (integer division); if it is less than -2, it gains `damage*(-res)/100`. If the target has buff 105 and the spell is not
+66, 71, 196, 213, 181 or 200, `GA;105;<caster>;<target>,<value of 105>` goes out and the damage loses the value of the first buff 105 (minimum 0). The damage is cut
+at the target's life, takes life (with the character's erosion, as in 91 to 100), and `GA;100;<caster>;<target>,-<damage>,0` goes out. There is no armour
+(the 265 buffs do not enter). The sacrifice diversion (765) and the return (106) are applied as in the damage branches section with turns above 0. For the base max life count, the fight keeps the erosion already suffered per fighter (`Fight::eroded`).
 A caster with no max life (division by 0) gives damage 0, as the reference's conversion does.
 
 **Effect 1002 (monster glyph of AI 20).** It acts once per cast, on the cast's cell.
@@ -1291,8 +1294,8 @@ A caster with no max life (division by 0) gives damage 0, as the reference's con
 - A walkable cell: the caster teleports with `GA;4` on the cast's action number and, if its cell changed, the traps are checked.
 - A cell with a living fighter: the teleport does not go out and the traps are not checked; the glyph is still placed.
 - A fighter that carries or is carried does not teleport (spec 47 §25); the glyph is still placed.
-- If the caster is still alive, it places a glyph of size 0 and duration 100 (fixed, not the line's turns) of the spell cast, with the colour from `glyph_color` (949, 1072, 1073 and 476 are worth 0), sending `GDZ+<célula>;0;<cor>` and
-  `GDC<célula>;Haaaaaaaaa3005;`. The spell inside is empty: a later trigger sends `GA;307` and applies no effect. A caster killed by the
+- If the caster is still alive, it places a glyph of size 0 and duration 100 (fixed, not the line's turns) of the spell cast, with the colour from `glyph_color` (949, 1072, 1073 and 476 are worth 0), sending `GDZ+<cell>;0;<colour>` and
+  `GDC<cell>;Haaaaaaaaa3005;`. The spell inside is empty: a later trigger sends `GA;307` and applies no effect. A caster killed by the
   traps leaves no glyph.
 - The dispatch is `place_ia20`.
 
@@ -1303,7 +1306,7 @@ Open items:
 2. The number 1045 is that of a monster whose name is not in the monster table; only the number is used (`Fighter::template`).
 3. The count of 672 and the even and odd glyph rules are not confirmed outside the reference code.
 
-## R18 — Damage branches with turns above 0, sacrifice (765) and spell return (106)
+## Damage branches with turns above 0, sacrifice (765) and spell return (106)
 
 **Turns above 0.** In effects 82, 85 to 88, 89, 90, 109 and 671, a line with turns above 0 does not do the damage now. It puts a buff of the same
 effect (value 0, the line's turns; only 89 stores the first value of the line), with `GIE` and no `GA`. The buff of 82, 85 to 88 and 90 stays
@@ -1314,13 +1317,13 @@ diversions of 765 and 106). The buffs of 82, 85 to 88, 90, 109 and 671 stay as a
 `add_buff` (whoever puts a buff on itself gains one more turn). Effect 672 does not look at turns.
 
 **Sacrifice (765).** Before any damage of branches 82, 85 to 89, 91 to 100, 671 and 672, for each target: if the target has a buff 765 with turns
-above 0 and the fighter who put it (the sacrificed one) is not dead, the two swap cells (`GA;4;<alvo>;<alvo>,<célula do sacrificado>`, then
-`GA;4;<sacrificado>;<sacrificado>,<célula do alvo>`), and the target becomes the sacrificed one. The swap does not happen (but the target still becomes the sacrificed one)
+above 0 and the fighter who put it (the sacrificed one) is not dead, the two swap cells (`GA;4;<target>;<target>,<cell of the sacrificed>`, then
+`GA;4;<sacrificed>;<sacrificed>,<cell of the target>`), and the target becomes the sacrificed one. The swap does not happen (but the target still becomes the sacrificed one)
 if either of the two is carrying or being carried. No trap is checked by the swap.
 
 **Spell return (106).** After 765, and only in the spell branches (not the weapon) of 82, 85 to 89, 91 to 100, 671 and 672: if the target has a buff 106 with
 turns above 0, the sum of the values of its buffs 106 is greater than or equal to the level of the spell being cast, and the spell
-is not one of 66, 71, 164, 181, 196, 200 and 219 (the poison ones), `GA;106;<alvo>;<alvo>,1` goes out and the target becomes the caster. The rest of the branch
+is not one of 66, 71, 164, 181, 196, 200 and 219 (the poison ones), `GA;106;<target>;<target>,1` goes out and the target becomes the caster. The rest of the branch
 (resistances, armour, life) uses the final target. The level of a trap or glyph spell is that of the spell inside.
 
 **Current code.** `apply_effect` sends the target through `redirect_target` (765, then 106) when the effect is one of these branches with turns up to
@@ -1338,13 +1341,14 @@ Open items:
    0, treated as 1, so a buff 106 of any value returns the monster's spell.
 2. The roll limit of 671 by a spell function has not been read.
 3. In 82 and 91 to 95, the caster gains half of the damage. With the 106 diversion the caster is the target and is also the one healed, as in the reference.
+
 ## Stat buffs, heals and reactions: effects 9, 81, 107, 115 to 145
 
 - 115, 116, 117, 122 and 145 are stat buffs. 145 lowers the damage (121) of whoever carries it; 116 lowers the range (117); 115 enters the critical rate. 117 does not add again outside the buff.
 - 144 records two buffs 145 on the target. The first has its value adjusted by the target's buffs 782 and 781; the second gets a new roll. The second is recorded even if the first roll is invalid.
   The two rolls are drawn once per effect and apply to all targets in the zone, as in the reference.
 - 81 and 143 heal at once: the spell heal count over the caster's total stats, capped at the missing life. Effect 81 sends `GA;108` with the third colour field 2
-  (`alvo,cura,2`); effect 143 and the heal 108 send it without colour. With turns above 0 they become a parked buff (value 0), outside the start-of-turn list. 521 (in 81) and 470 (in 143) heal only the same team; 470 heals at once even with turns.
+  (`target,heal,2`); effect 143 and the heal 108 send it without colour. With turns above 0 they become a parked buff (value 0), outside the start-of-turn list. 521 (in 81) and 470 (in 143) heal only the same team; 470 heals at once even with turns.
   450 (in 143) uses the raw value. Effect 143, if the target has buff 87 from spell 1009, applies that buff's percentage damage instead of healing.
 - 9 stores a buff. When the target receives melee damage and the chance passes, it pushes the attacker away and the damage of that strike becomes 0. Poison and the self-strike do not push. Without a grid (percentage damage, self damage, punishment, gift) it does not push.
   Collision: if the push does not move even one cell (another fighter or a wall right behind, and the target is not rooted), the strike stops being 0: the target takes 28 to 33 life, and the displacement packet (`GA;5`) goes to cell 0. If it moves one or more cells, the damage is 0, as before. The push that continues after the hit moves only as far as it can.
