@@ -1301,6 +1301,10 @@ impl Script {
         }
         self.traffic_seen = app.traffic.len();
         let Some(goal) = self.goals.get(self.at).cloned() else { return Outcome::Finished };
+        if goal.monster().is_none() && app.game.fight.is_some() {
+            // a fight on the way (a group that attacked): it is played, and the goal's clock starts again after it
+            self.started_ms = Some(now_ms);
+        }
         let started = *self.started_ms.get_or_insert(now_ms);
         if goal.monster().is_some() {
             if let Some(f) = &app.game.fight {
