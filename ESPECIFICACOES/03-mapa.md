@@ -4,10 +4,10 @@ Implementation: `crates/retro-data` (`map`).
 
 ## 1. File
 
-`data/maps/<id>_<data>X.swf` on the client. Flash container (see `02-idioma.md`) with a code block that writes:
+`data/maps/<id>_<date>X.swf` on the client. Flash container (see `02-idioma.md`) with a code block that writes:
 `id`, `width`, `height`, `backgroundNum` (background), `ambianceId`, `musicId`, `bOutdoor`, `capabilities`, `mapData`
 (the cell text, **encrypted**, in hexadecimal) and some flags (`canAggro`, `canUseInventory`...).
-The key is not in the file: the server sends it in `GDM|<id>|<data>|<chave>`.
+The key is not in the file: the server sends it in `GDM|<id>|<date>|<key>`.
 
 ## 2. Decryption
 
@@ -44,16 +44,16 @@ have no known field; the cell keeps the 10 raw values.
 ## 4. Geometry
 
 The map is drawn at the origin (0, 0) of the play area, **without centering**: the cells occupy 0 to 742 × 0 to 432 and the half-tiles
-along the top and left edges are cut off by the window, as in the original client (loop 98; loop 97 had centered).
+along the top and left edges are cut off by the window, as in the original client (an earlier version had centered the map).
 
 - Alternating rows: the first with `largura` cells, the second with `largura - 1` (offset by half a cell), and so on.
   The number of cells is usually `largura × altura + (largura − 1) × (altura − 1)` (479 for 15×17),
   but there are maps with another total: use what the text gives.
-- Rhombus of 53 × 27 pixels in the original client; row by row, 13,5 pixels down; each height level above
+- Rhombus of 53 × 27 pixels in the original client; row by row, 13.5 pixels down; each height level above
   7 rises 20 pixels.
 
 ## 5. Verified
 
-With the real files and the server keys (tests behind an environment variable): 9.460 files open;
-9.245 of 9.248 maps with a key on the server decrypt (the remaining 3 have a wrong key on the server itself);
-4.163.672 cells read.
+With the real files and the server keys (tests behind an environment variable): 9,460 files open;
+9,245 of 9,248 maps with a key on the server decrypt (the remaining 3 have a wrong key on the server itself);
+4,163,672 cells read.
