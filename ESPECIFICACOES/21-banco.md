@@ -12,10 +12,10 @@ The bank is an exchange of type 5 and uses the same client messages as the excha
 |---|---|---|
 | `ECK5` | server | the bank opened |
 | `EL O<item>;O<item>;...G<kamas>` | server | what the bank stores (no spaces; each item as in the inventory, preceded by `O`; the `G` part disappears when there are no kamas) |
-| `EMO+<item>\|<quantidade>` | client | stores this quantity of an item from the bag |
-| `EMO-<item>\|<quantidade>` | client | withdraws this quantity of an item from the bank |
+| `EMO+<item>\|<quantity>` | client | stores this quantity of an item from the bag |
+| `EMO-<item>\|<quantity>` | client | withdraws this quantity of an item from the bank |
 | `EMG<kamas>` | client | positive stores kamas, negative withdraws |
-| `EsKO+<item>\|<total>\|<modelo>\|<efeitos>` | server | the bank item now has this total |
+| `EsKO+<item>\|<total>\|<model>\|<effects>` | server | the bank item now has this total |
 | `EsKO-<item>` | server | the item left the bank |
 | `EsKG<kamas>` | server | the kamas the bank now stores |
 | `EV` | client and server | leave / the bank closed |
@@ -56,7 +56,7 @@ With the real package the bank is drawn by the template `UI_Storage` (the reserv
 ## 4. Server
 
 Game rules that the server follows. The bank belongs to the account: the kamas stay in the `bank` table and the items in the `item` table, under
-a special owner `@<conta>` (no character has this name; the object numbers stay unique in the world).
+a special owner `@<account>` (no character has this name; the object numbers stay unique in the world).
 All of this lives in the embedded database (spec 49, `--store`). Each bank action is a write transaction (spec 49, §2), and an account without a row has an empty bank.
 
 ### 4.1 Opening
@@ -65,15 +65,15 @@ All of this lives in the embedded database (spec 49, `--store`). Each bank actio
   vault. The banker's first question takes the price as its only parameter (when the dialog table does not bring one).
 - The price is the number of different items (rows) the bank stores, one kama per row; an empty bank opens for free.
 - Order: `DV` (the dialog closes), then the deduction, then `ECK5` and `EL` with the contents. The deduction: if the character has
-  the price, it leaves the bag (`As`, `Im020;<preço>`); otherwise, if the bank has the kamas, it leaves the bank (no message); otherwise, if
-  bag plus bank cover it, the bag goes to zero, the bank keeps the rest (`As`, `Im020;<kamas que a bolsa tinha>`); otherwise
-  `M110|<preço>` and the bank does not open.
+  the price, it leaves the bag (`As`, `Im020;<price>`); otherwise, if the bank has the kamas, it leaves the bank (no message); otherwise, if
+  bag plus bank cover it, the bag goes to zero, the bank keeps the rest (`As`, `Im020;<kamas the bag had>`); otherwise
+  `M110|<price>` and the bank does not open.
 - It does not open during a fight, in a shop, in an exchange or in a workshop; an already open bank also refuses (no answer).
 
 ### 4.2 Storing and withdrawing
 
 - `EMG<n>`: positive stores, negative withdraws; zero does nothing; the value is cut to what there is in the bag (or in the bank).
-  Answer: `As` and `EsKG<kamas do banco>`.
+  Answer: `As` and `EsKG<bank kamas>`.
 - `EMO+<item>|<n>`: only an item from the bag that is not worn; zero quantity or a foreign item does nothing; `n` greater
   than the stack stores the whole stack. If the bank already has an item of the same model and same effects, the quantity adds to it;
   otherwise the item enters with the same number (whole stack) or as a new object (part of the stack). Answer: `EsKO+` with the
