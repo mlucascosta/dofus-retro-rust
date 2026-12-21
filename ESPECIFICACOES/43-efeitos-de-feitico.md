@@ -327,7 +327,7 @@ zero; here the value is cut at zero.
 - **Open questions**: whether the reference places the summon on the target cell and not on the caster (here the target is the caster, and the cell is taken separately); whether
   the character limit is 1 even without effect 182 (not in the reference); the grade roll's seed is not the reference's.
 
-## Critical summon (181)
+## R7-B3 — Critical summon (181)
 
 Effect 181 has no critical branch of its own. The critical changes only the effect list of the level (`feiticos-criticos.txt`), and the same summon is made. The character's `Fight::cast` swaps the level for the critical level (`critical_level`) and goes through `apply_spell` and `summon_effect`. A test is still missing that proves that the critical 181 summons and the normal one does not, and that the critical summon appears after `GA;300`/`GA;301`: `a_critical_summon_spell_summons_only_on_a_critical_through_effect_181`, in `fight/`.
 
@@ -700,7 +700,7 @@ The removal order of the undo effect (132) is given in Group 4e. This section ad
 - Not done, buff-function differences found in the reference: the reference does not set the buff when effect 1099 is on the monster model 423 (it leaves before adding), and the
   reference adds the caster's turn only when the caster is not held (the reference always adds it here).
 
-## Effect 180: the character caster's clone
+## R7-J2 — Effect 180: the character caster's clone
 
 Reference order for effect 180 (read in the reference). Effect 180:
 
@@ -749,7 +749,7 @@ Not done:
 - The trap check call after the clone.
 - The order of `GA;180` relative to the turn's `GA;999`.
 
-## Character actor line in fight
+## R7-J1 — Character actor line in fight
 
 The reference builds the character's actor line as `[GM|]<c><cell>;1;0;<id>;<name>;<parts>;<team>[;<mount colour>]`.
 `c` is `+` (entry) or `~` (update). `withGm` adds the `GM|` prefix. The cell is the current cell; the name is the display name.
@@ -769,7 +769,7 @@ The 19 parts, in this order:
 
 The team comes after the parts. If the character has a mount, the mount's colour comes last.
 
-## `Hero` with the character's actor line data
+## R8-O1 — `Hero` with the character's actor line data
 
 Source of each part in the current code:
 
@@ -799,7 +799,7 @@ PA dodge 160, PM dodge 161) and the same format.
 
 Open items: alignment, grade, wings and dishonour (not stored); the equipment text format; the character's stat base; the mount colour.
 
-## Fighter list (`GM`) on entry and at the start of a fight
+## R8-O2 — Fighter list (`GM`) on entry and at the start of a fight
 
 The reference assembles the fighter list once and sends it to each character fighter of the fight that is online and has not left.
 The list is `GM` followed, for each map cell in order, by `|` and the `+` line (without `GM|`) of each fighter of the fight in that cell.
@@ -823,7 +823,7 @@ Not done:
   filters by life. The update (`GM|~`) of a fighter already in the fight is not ported.
 - A monster summon never enters the start list, because the summon sends its own line (`GA;181`).
 
-## `GA;180` with the clone's actor line
+## R8-O3 — `GA;180` with the clone's actor line
 
 Reference rule for effect 180 (steps 10 and 11 above): the clone sends `GA;180` with the caster's id and, as the body, the `+` line of the clone without `GM|`; then it sends `GA;999` with the `GTL`. The clone's line uses the caster's parts (see the `Hero` section above), with the clone's cell, id and team, and full life (`fullPdv`).
 
@@ -912,7 +912,7 @@ Tests: in fight, with the trigger called directly: chance 0 (multiplied damage),
 capped at the missing life), damage factor with the cap at the current life, and the distribution of the roll over many
 seeds (near the chance). Application: turns 0 puts no buff; turns 3 puts a buff of value -1.
 
-## Effect 788: punishment that gives a stat by the damage received
+## R9-788 — Effect 788: punishment that gives a stat by the damage received
 
 **Reference rule.** The line has the stat (1st number, for example 125 for life), the cap per stat
 and per fight (2nd number), and the third number (used only by the message packet).
@@ -952,7 +952,7 @@ Tests: in fight, the gain with the division (character = half), the cap in two h
 gain is cut), the accumulation stored in the fighter, the life with the cap at the max, and spells 213 and 66, which do not
 trigger. The tests of 79 and 788 that do not change the behaviour of 606 stay green.
 
-## Invisibility (effect 150): buff, hidden state and reveal
+## R11 — Invisibility (effect 150): buff, hidden state and reveal
 
 This section covers effect 150 and the reference's behaviour of a hidden fighter. The charges (effects 50 and 51) are described in the effects 50 and 51 section; the invisibility refusal by a charge comes with them.
 
@@ -1009,7 +1009,7 @@ Not done:
 
 Tests: in `crates/game-server/src/fight/`, see the tests listed in section 20 of spec 47.
 
-## Effects 50 (carry) and 51 (throw): target and packets
+## R12 — Effects 50 (carry) and 51 (throw): target and packets
 
 Effect 50 puts a fighter on the caster (the caster carries the target). Effect 51 drops the carried fighter on a free cell.
 Both are cell effects: the reference does not use the spell zone's target list, only the cast's cell. The rules for the state, the bond, the
@@ -1056,7 +1056,7 @@ Open items:
 The walk, death and teleport points of the bond are in spec 47 §25; the note on the
 "heavy" state is in spec 47 §26.
 
-## Push, pull, swap and AI searches with the carried fighter
+## R12 (continued) — Push, pull, swap and AI searches with the carried fighter
 
 The rules are in spec 47 §27.
 
@@ -1078,7 +1078,7 @@ Open items:
 2. A caster that already carries, a caster as the first fighter of its own cell, and a carried fighter
    that dies: open, because the code's rule is not clear enough to port.
 
-## Hidden fighter as a target, effect 202 and spell 686
+## R13 — Hidden fighter as a target, effect 202 and spell 686
 
 **Hidden fighter as a target.** The reference does not remove a hidden fighter from an effect's target list: the zone and the target number choose the
 fighters as always, and a hidden fighter that is hit stays hidden (damage does not reveal it; see the invisibility section). The reference differs
@@ -1106,7 +1106,7 @@ Open items:
    enemies, and the reference ignores them. The AI should also filter hidden fighters in the common target
    searches, with `is_fighter_hidden`.
 
-## Traps and glyphs: placement, trigger, duration and removal
+## R14 — Traps and glyphs: placement, trigger, duration and removal
 
 The spell data of the trap or glyph spell (the spell inside the line) is stored on placement, as the reference does.
 
@@ -1168,7 +1168,7 @@ Open items:
 7. Damage effects in a trap trigger do not reveal the hidden caster (the clone has its own buffs in the reference; not read).
 8. No packet of this section has been seen in a reference client.
 
-## Other damage branches that trigger the received-damage buffs
+## R15 — Other damage branches that trigger the received-damage buffs
 
 The reference calls the trigger of the received-damage buffs (79, 788 and 606 to 611, in this order) in every branch that takes life from a
 target by damage, not only in effects 91 to 100. The other branches are effects 82, 85 to 90, 109, 671 and 672. The server implements those that
@@ -1203,7 +1203,7 @@ Not done:
 **Current code.** `fight/life.rs` has `percent_life_damage` (85 to 89 and 671), `donate_life` (90) and `self_damage` (109); 82
 enters the branch of life steals. All of them call `on_hit_buffs`.
 
-## Traps seen by both teams, the monster's path and push near a trap
+## R16 — Traps seen by both teams, the monster's path and push near a trap
 
 **Who receives the packets.** The reference sends the trap packets only to players. A trap appears (`GDZ+`/`GDC...z3005`) to the
 caster's team when it is placed; to the team of whoever reveals it by effect 202 (the stored team) when it is revealed; and it disappears (`GDZ-`/`GDC`)
@@ -1246,7 +1246,7 @@ Open items:
 4. The reference's `Trap` marks each fighter in the zone as "held" (`trapped`) during the trigger. This adds the trap damage to the damage and
    changes the end of turn for whoever dies. Not ported.
 
-## Glyphs 1072 and 1073 (effects 1000 and 1001), effect 672 and effect 1002
+## R17 — Glyphs 1072 and 1073 (effects 1000 and 1001), effect 672 and effect 1002
 
 **Placement (effects 1000 and 1001).** These are the effects of spells 1072 (even glyph, effect 1000) and 1073 (odd glyph, effect 1001). The line carries,
 as for traps, the spell inside and its level. The die of the spell inside serves only the common glyph; for these two it is not
@@ -1306,7 +1306,7 @@ Open items:
 2. The number 1045 is that of a monster whose name is not in the monster table; only the number is used (`Fighter::template`).
 3. The count of 672 and the even and odd glyph rules are not confirmed outside the reference code.
 
-## Damage branches with turns above 0, sacrifice (765) and spell return (106)
+## R18 — Damage branches with turns above 0, sacrifice (765) and spell return (106)
 
 **Turns above 0.** In effects 82, 85 to 88, 89, 90, 109 and 671, a line with turns above 0 does not do the damage now. It puts a buff of the same
 effect (value 0, the line's turns; only 89 stores the first value of the line), with `GIE` and no `GA`. The buff of 82, 85 to 88 and 90 stays
