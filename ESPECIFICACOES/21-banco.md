@@ -1,4 +1,4 @@
-# 21 — Bank (C20, fifth part)
+# 21 — Bank
 
 The account vault: items and kamas stored outside the character, shared by all the characters of the account. Written from
 the behaviour of the real server. Messages in `retro-protocol`, state in `retro_game::state` (`bank`),
@@ -29,7 +29,7 @@ The bank is an exchange of type 5 and uses the same client messages as the excha
 
 ## 2. On screen
 
-The panel opens on `ECK5` and closes on `EV`. For now it is the reserve panel: the bank's kamas ("+10" stores, "−10"
+The panel opens on `ECK5` and closes on `EV`. Without the package's template it is the reserve panel: the bank's kamas ("+10" stores, "−10"
 withdraws), each item in the bag ("guardar"), a separator line, and each item in the bank ("retirar"), one unit per
 click. The "x" leaves the bank.
 
@@ -46,19 +46,18 @@ With the real package the bank is drawn by the template `UI_Storage` (the reserv
 - Clicking the bag's kamas stores 10; the bank's kamas, withdraws 10.
 - The close button notifies the server (`EV`). The mounts' load does not appear.
 
-## 3. To check and to do
+## 3. Not checked and not done
 
 - In the template: drag between the grids, filters by type (drawn, no effect), a field to type kamas and
   quantity.
 - Free quantity; house and guild chests (same family of messages, other exchange types).
-- Proven against the fake server (a banker whose dialog opens the vault); against the real server, not.
+- Checked against the fake server (a banker whose dialog opens the vault). Not checked against the real server.
 
-## 4. Server (port S12)
+## 4. Server
 
 Game rules that the server follows. The bank belongs to the account: the kamas stay in the `bank` table and the items in the `item` table, under
 a special owner `@<conta>` (no character has this name; the object numbers stay unique in the world).
-Since 27/11 all of this lives in the embedded database (spec 49, `--store`); before, it was text (`banco.txt` and the
-inventories file). Each bank action is a write transaction (spec 49, §2), and an account without a row has an empty bank.
+All of this lives in the embedded database (spec 49, `--store`). Each bank action is a write transaction (spec 49, §2), and an account without a row has an empty bank.
 
 ### 4.1 Opening
 
@@ -84,10 +83,10 @@ inventories file). Each bank action is a write transaction (spec 49, §2), and a
   `OAKO`). Then `EsKO-` (everything left) or `EsKO+` with what remained, and the weight.
 - `EV`: leaves the bank, answer `EV`.
 
-### 4.3 Pending
+### 4.3 Not implemented
 
-- Someone with dishonour does not open the bank (`Im183` in the game): the character here does not yet have dishonour.
+- Someone with dishonour does not open the bank (`Im183` in the game): dishonour is not implemented.
 - The owner recorded on character objects (an item "bound" to the owner) is not checked when withdrawing.
 - The price as a parameter of the question depends on the dialog table bringing the banker's question; answer 259
   does not need an `R` row in the table.
-- There is still no opening through a map object or a chat command; the game also opens the bank through them.
+- Opening through a map object or a chat command (the reference game also opens the bank through them).
