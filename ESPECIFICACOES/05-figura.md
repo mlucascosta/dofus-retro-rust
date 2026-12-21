@@ -49,15 +49,14 @@ frames, event after the last frame, attachment with a different number of frames
 The anchor is the point of the frame (in sheet pixels) that sits over the **symbol's origin**: the center of the cell, for
 figures and map graphics. To place on screen a frame drawn with zoom `z`: corner = origin − anchor ÷ `z`.
 
-How the converter arrives at an exact anchor (and why the earlier one was wrong):
+How the converter computes an exact anchor:
 
 - The external drawer (JPEXS) draws each frame on a canvas the size of the **box of everything the clip contains in
-  all frames**. The old calculation redid this box, but ignored two things the drawer counts: (1) empty clips — such as the
-  attachment point of an accessory — enter the box as a point at their position; (2) pieces placed with the new placement
-  form (the one that admits filters), which were skipped. That is why it matched only in part. Measured on
-  character 80 (101 animations drawn by JPEXS, zoom 1): counting the new placements but not the empty clips, 80 of 101
-  match; counting the empties, 96 of 101 (in the other 4 the calculation gives a box larger than the drawer's; cause not
-  isolated). With the envelope, the anchor no longer depends on this calculation.
+  all frames**. This box counts two kinds of content: (1) empty clips, such as the attachment point of an accessory,
+  which enter the box as a point at their position; (2) pieces placed with the new placement form (the one that admits
+  filters). Recomputing the box without these two kinds matches the drawer only in part: counting the empty clips is
+  needed, and 4 of the 101 animations of one character still disagree, with the cause not isolated. With the envelope,
+  the anchor no longer depends on this calculation.
 - To avoid depending on redoing the drawer's calculation, each symbol is drawn inside an **envelope**: a new clip with the
   symbol at the origin and a transparent frame the size of the computed box plus 32 pixels of margin.
   The canvas comes out the size of the frame and the symbol's origin falls on a known point. When there is a filter (blur,
@@ -68,10 +67,10 @@ How the converter arrives at an exact anchor (and why the earlier one was wrong)
 
 ## Painting (color cells)
 
-The program paints pieces by the character's colors (cells 1 to 5; 1 to 3 are the colors chosen by the player, deduction).
+The program paints pieces by the character's colors (cells 1 to 5; 1 to 3 are the colors chosen by the player, inferred).
 The converter makes a second copy of the file in which each paintable piece becomes the flat key color of its cell; where the
 two versions differ, the point goes to the mask. Reading: `point_slot` (nearest key color, tolerance 96).
-The exact rule for mixing the color with the drawing **has not yet been checked** with the client open (the preview multiplies).
+The exact rule for mixing the color with the drawing **is not checked** against the original client (the preview multiplies).
 
 ## Per-frame events
 
@@ -100,7 +99,7 @@ draws back, rider, front. The rider comes from `figuras/chevauchor/<n>`.
 
 ## Pending
 
-- Directions that are missing (3 of the 8) come out by mirroring: to be specified with the client open.
+- Directions that are missing (3 of the 8) come out by mirroring; this is not checked against the original client.
 - The exact painting rule (above).
 - Accessories (`figuras/accessories/*`): each exported symbol is an animation; the link item → symbol comes from the
   `items` language and from the server (to be specified).
