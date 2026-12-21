@@ -595,7 +595,7 @@ separated by `:`, no spaces.
 **`ferramentas-oficios.txt`**: `job:type:N` or `job:none`
 - `type:N` is the type of weapon that the profession requires (woodcutter 19, miner 21, farmer 22).
 - `none` means that the gathering does not check a tool. This is the case of the alchemist: his list of ids goes into the craft, but
-  in gathering the game only copies the type and a unique id field, which the list does not fill (spec 45, §9, pending item 3).
+  in gathering the game only copies the type and a unique id field, which the list does not fill (spec 45, §9, pending item 1).
 
 **`animacoes-coleta.txt`**: `graphic:object:in_use_ms:readying_ms`
 - `graphic`: the graphic of the object on the map (the number the map carries in the object layer).
@@ -609,7 +609,7 @@ separated by `:`, no spaces.
   that the level requires (the same convention as the character table).
 
 **Pending items of this step**
-- **P10.** The alchemist has no tool check in gathering (spec 45, §9, pending item 3).
+- **P10.** The alchemist has no tool check in gathering (spec 45, §9, pending item 1).
 - **P11.** The respawn and reward lists of the woodcutter carry a "fix" comment in the data itself; the
   table comes out as it is, and the check in the game is left for later.
 - **P12.** The fisherman stays out of `coleta-pericias.txt`: his skills have another rule (success chance and time
