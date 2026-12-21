@@ -1,4 +1,4 @@
-# 40 — Login server (S1)
+# 40 — Login server
 
 Crate `crates/login-server`: library with the per-connection state machine and a binary that listens only on
 `127.0.0.1`. Written from the protocol our client already speaks (`01-protocolo.md` and `retro-protocol`).
@@ -8,7 +8,7 @@ There is no real server code here.
 
 - Account with a password checked by the protocol's cipher (key drawn per connection).
 - Entry queue (`Af`), servers where the account has characters (`Ax`) and server choice (`AX`).
-- Transfer ticket for the game server, kept in memory for S2 to use.
+- Transfer ticket for the game server, kept in memory for the game server to use.
 - Refusals: nonexistent account or wrong password (`f`), different version (`v`), server not on the list (`r`).
 
 ## 2. What it does not do yet (S1 has the 10 handlers; gaps)

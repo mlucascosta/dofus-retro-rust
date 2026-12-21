@@ -1,6 +1,6 @@
-# 15 — Fight (C19)
+# 15 — Fight
 
-Own specification, written from the behavior of the real server and the formats measured on it. Implementation:
+Written from the behavior and the message formats of the real server. Implementation:
 `retro_protocol::fight` (messages), `retro_game::fight` (state and client-side checks), `retro_game::state` (link to the game),
 `retro_game::ui` (reserve panel), `headless_client::fake_server`
 (invented fight for the tests).
@@ -26,7 +26,7 @@ Fight actions inside `GA;<tipo>;<origem>;<dados>` (`FightAction`): `300`/`301` s
 in the fight is the same `GA<ação>;1;<id>;<caminho>` as outside it. Death arrives through `GTM` (`;1`) and through life at zero;
 a dedicated action number for death has not been confirmed on the real server and is not used.
 
-From the client (these already existed): `Gp<célula>` place, `GR1`/`GR0` ready, `GA001<caminho>` walk, `GA300<feitiço>;<célula>`
+From the client: `Gp<célula>` place, `GR1`/`GR0` ready, `GA001<caminho>` walk, `GA300<feitiço>;<célula>`
 cast, `Gt` pass the turn, `GKK<ação>` end of walk.
 
 ## 2. Client state
@@ -43,8 +43,8 @@ forgotten on map loading after `GE`.
   remain (`reachable` gives the reachable cells).
 - Cast: on my turn; enough AP; distance between the minimum and maximum range of the level (range increase is not
   counted); "only in line" requires the same column or row of the grid; "free cell" requires a cell with no fighter; "line of
-  sight" requires the map line (`12`) **and** no fighter in the middle cells (this second part **to check** against
-  the server; the map part was already checked in C12). `castable` gives the valid cells.
+  sight" requires the map line (`12`) **and** no fighter in the middle cells. The second part is **not yet checked**
+  against the server. `castable` gives the valid cells.
 - Refusal: one reason (`FightRefusal`) and one text for the player in `retro_game::texts::fight_refusal`.
 
 ## 4. On screen
@@ -53,17 +53,17 @@ The logical scene (`13` §6) highlights: in placement, the cells of my team; on 
 Click on a cell: places, walks or casts (with the spell chosen); click on the bar
 chooses the spell; Enter with an empty chat: ready (placement) or passes the turn.
 
-Today's fight panel is the **own reserve** (plain text in the bottom panel: phase or turn, time, AP/MP, life
-of each fighter). By the author's rule (19/11/2026), the fight screen must use the graphics and layout of the package
-(families `interface` and `leiaute-1`), with the component → role link as in `14`; this **has not been done yet**: the
-names of the fight templates in the real package were not identified here (there is no real package on this machine).
+The fight panel of the client is a **reserve panel** (plain text in the bottom panel: phase or turn, time, AP/MP, life
+of each fighter). The fight screen must use the graphics and layout of the package (families `interface` and
+`leiaute-1`), with the component → role link as in `14`. This is **not implemented**: the names of the fight templates
+in the real package are not identified in this specification.
 
 ## 5. How it is tested
 
 - Messages: round trip with synthetic samples in the server format (`retro-protocol/tests/fight.rs`).
 - State and checks: synthetic map, no package (`retro-game/tests/fight.rs`).
-- Whole fight without a window against the fake server (`client/tests/headless_fight.rs`): get close to the group, place,
-  stand ready, see the reachable cells, walk, choose a spell, see the range, cast until the monster falls, return to the map. The
-  fight rules of the fake server are invented (every spell costs 3 AP, range 1 to 6, takes 10 life).
-- Frames without a server: `client --shot <pasta> --map <n> --fight` records the placement and a turn with the range
-  (`retro-game/tests/shot.rs` with the synthetic package). **Against the real server: not run.**
+- Whole fight without a window against the fake server (`client/tests/headless_fight.rs`): placement, ready, reachable
+  cells, walk, spell choice and range, casts until the monster falls, return to the map. The fight rules of the fake
+  server are invented (every spell costs 3 AP, range 1 to 6, takes 10 life).
+- Images without a server: `client --shot <pasta> --map <n> --fight` writes the placement and a turn with the range
+  (`retro-game/tests/shot.rs` with the synthetic package). **Not yet run against the real server.**

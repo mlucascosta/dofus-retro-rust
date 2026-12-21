@@ -1,4 +1,4 @@
-# 12 — Grid, path, line of sight and zones (C11, C12)
+# 12 — Grid, path, line of sight and zones
 
 Implementation: `retro_game::grid`, `retro_game::pathfinding`, `retro_game::sight`. Written from the behavior of the
 real server, measured with a test rig that
@@ -59,6 +59,6 @@ random paths (straight ones, many wrong) with the same check; 2.550 lines of sig
 distances — 0 differences.** Test: `retro-game/tests/real_server.rs` (behind `DOFUS_RETRO_SERVER_DATA` and
 `DOFUS_RETRO_RIG`); the repository's cases are synthetic (`tests/caminho_sintetico.rs`).
 
-Outside what was measured: end-of-movement actions (they depend on the server's scripts; the client does not know them and the server
+Not checked: end-of-movement actions (they depend on the server's scripts; the client does not know them and the server
 cuts the path at them), aggressive monsters, interactive objects and the fight rules (tackle, traps, occupied cells),
 which belong to the fight phase.

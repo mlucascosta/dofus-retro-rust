@@ -208,7 +208,7 @@ Pending items of set 2:
   `EMOTE`, `LSPELL`, `UNLSPELL`, `GETCASES`, `RETURNTP`, `SAVETHAT`, `APPLYTHAT`.
 - Traps (`ADDTRIGGER`...), map (`ERASEMAP`, `RMOBS`, `MOVEMOB`, `ADDNPC`, `DELNPC`...), sub-area monsters,
   `SF`, `FIGHTPOS`, guild created by command, gifts, `RELOAD`, `UTILITY`.
-- `RENAMEPERSO`: whoever is online sees the old name until they enter again; the name is the key of the objects and of the stall (done)
+- `RENAMEPERSO`: whoever is online sees the old name until they enter again; the name is the key of the objects and of the stall
   and of nothing else the server stores by name (to check when the name stops being a key).
 
 ## 9. Batch 2 of player commands
