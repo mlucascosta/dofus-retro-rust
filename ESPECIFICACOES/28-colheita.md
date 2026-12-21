@@ -1,4 +1,4 @@
-# 28 — Gathering from an interactive object (crafts, second part)
+# 28 — Gathering from an interactive object
 
 Using a craft skill on a map object (tree, cereal, ore, fish): ask, wait, receive. Written from
 the behavior of the real server and from the language data. Messages in `retro-protocol` (`map::SkillUse`,
@@ -45,17 +45,16 @@ the behavior of the real server and from the language data. Messages in `retro-p
 
 - Click on an object cell with a usable skill: walks (if needed) and asks. Without a usable skill, the cell is
   just an obstacle.
-- The start of the use and the quantity received become game notices; game notices now go into the chat box, as lines
-  without an author (before, they stayed only in the state).
+- The start of the use and the quantity received become game notices, which go into the chat box as lines without an author.
 - Fake server: the tree of the synthetic map (graphic 10) accepts skill 6, takes 4 s, gives 2 of item 100 and 10
   experience, and stays spent until the end of the session.
 
-## 6. To check and to do
+## 6. Not checked and not done
 
-- The object's skill menu (the original opens a menu with all of them, the unavailable ones erased); today the first
-  usable one is used directly.
+- The object's skill menu (the original opens a menu with all of them, the unavailable ones erased); the client
+  uses the first usable one directly.
 - Drawing the object per state (locked, in use, spent, returning) and the animation of the character gathering.
-- Number above the head (`IQ`) drawn on the map; today it is a line in the chat.
+- Number above the head (`IQ`) drawn on the map; it is a line in the chat.
 - Skills everyone has (zaap, door, well, save position) and the crafting ones (workbench): outside this part.
 - Equipped tool and minimum level: the client does not check, it lets the server decide.
 - Interrupting the gathering (`GKE`) and what another player sees.
