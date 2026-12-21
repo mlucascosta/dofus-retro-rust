@@ -235,11 +235,14 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
                 .collect();
         game.apply(&S::PartyCreated(texts::SHOT_CHARACTER.to_owned()));
         game.apply(&S::PartyLeader(ME));
-        game.apply(&S::PartyMembers { joined: true, members });
-        ui.toggle(crate::windows::Kind::Party, &mut game);
+        let joined = S::PartyMembers { joined: true, members };
+        game.apply(&joined);
+        // the party panel at the side opens from the message, as in the game
+        ui.message(&joined, &mut game);
         others.push(("group.png".to_owned(), draw(&ui, &game, rec)));
         ui.window = None;
         game.party = None;
+        ui.message(&S::PartyLeft(String::new()), &mut game);
     }
     // friends and enemies (made-up names: the lists only exist on a server)
     {
@@ -507,7 +510,16 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
     ui.screen = Screen::Game;
     // the map frame shows a four-digit life in the game bar (the heart counter), the case that overflowed the heart
     game.stats = Some(retro_protocol::map::Stats::minimal((3311, 3311), 6, 3, 1200));
+    // and a few chat lines, a notice and two speakers, so the chat box shows text
+    for (name, text) in [
+        ("", texts::SHOT_CHAT_NOTICE),
+        (texts::SHOT_CHARACTER, texts::SHOT_CHAT_LINE),
+        ("Ayla", texts::SHOT_CHAT_REPLY),
+    ] {
+        game.chat.push(crate::state::ChatLine { channel: String::new(), name: name.into(), text: text.into() });
+    }
     out.push((format!("map-{}.png", o.map), draw(&ui, &game, rec)));
+    game.chat.clear();
     game.stats = None;
     if !o.fight {
         out.extend(others);

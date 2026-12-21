@@ -125,6 +125,15 @@ pub fn from_pack_now(kind: Kind, game: &GameState) -> bool {
     }
 }
 
+/// Colors of the reserve panel, those of the game's windows (dark taupe title bar, beige body, dark text, orange
+/// actions and picked row), so a window without a mold of its own still looks like one of the game's.
+const PANEL_BODY: [u8; 4] = [214, 207, 174, 250];
+const PANEL_TITLE_BAR: [u8; 4] = [88, 80, 66, 255];
+const PANEL_TITLE_TEXT: [u8; 4] = [255, 255, 255, 255];
+const PANEL_TEXT: [u8; 4] = [81, 74, 60, 255];
+const PANEL_ACTION: [u8; 4] = [204, 92, 20, 255];
+const PANEL_PICKED: [u8; 4] = [238, 160, 80, 255];
+
 /// Width of each of the two action columns of the reserve panel, at its right edge.
 pub const ACTION_COLUMN: f32 = 80.0;
 
@@ -345,13 +354,13 @@ impl Window {
         // filled, would only get in the way of the rows
         let from_pack = false;
         if !from_pack {
-            c.push(order, Drawing::Rect { x: x0, y: y0, width: w, height: h, color: [40, 34, 28, 235] });
-            c.push(order, Drawing::Rect { x: x0, y: y0, width: w, height: 20.0, color: [90, 70, 50, 255] });
+            c.push(order, Drawing::Rect { x: x0, y: y0, width: w, height: h, color: PANEL_BODY });
+            c.push(order, Drawing::Rect { x: x0, y: y0, width: w, height: 20.0, color: PANEL_TITLE_BAR });
         }
         let text = |c: &mut Scene, x: f32, y: f32, t: String, color: [u8; 4]| {
             c.push(DrawOrder { layer: layer::UI, depth: 101 }, Drawing::Text { x, y, text: t, color, scale: 1 })
         };
-        text(c, x0 + 6.0, y0 + 6.0, self.kind.title().to_owned(), [255, 240, 200, 255]);
+        text(c, x0 + 6.0, y0 + 6.0, self.kind.title().to_owned(), PANEL_TITLE_TEXT);
         text(c, x0 + w - 14.0, y0 + 6.0, "x".into(), [255, 255, 255, 255]);
         for (i, r) in self.rows(game, Some(rec)).iter().enumerate() {
             let y = y0 + 24.0 + i as f32 * ROW;
@@ -361,15 +370,15 @@ impl Window {
             if crate::character::row_picked(self, game, i) {
                 c.push(
                     DrawOrder { layer: layer::UI, depth: 101 },
-                    Drawing::Rect { x: x0 + 2.0, y: y - 2.0, width: w - 4.0, height: ROW, color: [120, 90, 50, 255] },
+                    Drawing::Rect { x: x0 + 2.0, y: y - 2.0, width: w - 4.0, height: ROW, color: PANEL_PICKED },
                 );
             }
-            text(c, x0 + 8.0, y, r.clone(), [235, 235, 220, 255]);
+            text(c, x0 + 8.0, y, r.clone(), PANEL_TEXT);
             let actions = crate::character::row_actions(self.kind, game, i, self.pending_destroy);
             for (k, a) in actions.iter().enumerate() {
                 if let Some(a) = a {
                     let x = x0 + w - (2 - k) as f32 * ACTION_COLUMN + 4.0;
-                    text(c, x, y, (*a).to_owned(), [255, 200, 120, 255]);
+                    text(c, x, y, (*a).to_owned(), PANEL_ACTION);
                 }
             }
         }
@@ -414,6 +423,20 @@ pub fn server_art(rec: &mut Resources, server: u16) -> Option<Piece> {
 pub fn item_icon(rec: &mut Resources, model: u32, side: f32) -> Option<Piece> {
     let (kind, gfx) = rec.lang.items.items.get(&model).map(|i| (i.kind, i.gfx))?;
     let sheet = rec.sheet_at(&format!("itens/{kind}/{gfx}"))?;
+    let anim = rec.sheet(sheet).animations.iter().position(|a| a.name == "raiz").unwrap_or(0);
+    let mut p = rec.piece(sheet, anim, 0)?;
+    let (w, h) = rec.art_size(sheet, anim)?;
+    let z = p.zoom.max(1.0);
+    let s = if w.max(h) > 0.0 { (side / w.max(h)).min(1.0) } else { 1.0 };
+    p.scale = (s, s);
+    p.x = -w * s / 2.0 + p.anchor.0 / z * s;
+    p.y = -h * s / 2.0 + p.anchor.1 / z * s;
+    Some(p)
+}
+
+/// Icon of a job (`interface/clips/jobs/<id>`), centered on (0, 0), fitted to `side`.
+pub fn job_icon(rec: &mut Resources, job: u32, side: f32) -> Option<Piece> {
+    let sheet = rec.sheet_at(&format!("interface/clips/jobs/{job}"))?;
     let anim = rec.sheet(sheet).animations.iter().position(|a| a.name == "raiz").unwrap_or(0);
     let mut p = rec.piece(sheet, anim, 0)?;
     let (w, h) = rec.art_size(sheet, anim)?;

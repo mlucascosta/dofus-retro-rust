@@ -502,6 +502,10 @@ pub fn fight_refusal(e: crate::fight::FightRefusal) -> &'static str {
 
 /// Name over the character in the frames.
 pub const SHOT_CHARACTER: &str = "Provador";
+/// Chat lines of the test frame of the map.
+pub const SHOT_CHAT_NOTICE: &str = "Bem-vindo ao jogo.";
+pub const SHOT_CHAT_LINE: &str = "Alguém quer formar um grupo?";
+pub const SHOT_CHAT_REPLY: &str = "Eu vou, espere na porta.";
 
 pub fn shot_written(file: &str) -> String {
     format!("quadro gravado: {file}")

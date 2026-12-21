@@ -611,6 +611,14 @@ pub fn window_fills(
     use crate::template::Fill;
     use crate::ui::Role;
     use crate::ui_roles::{gauge, text};
+    if kind == Kind::Stats {
+        // the jobs sit in the three job boxes of the window, by their icon (`clips/jobs/<id>`)
+        for (i, id) in game.jobs.keys().take(JOB_BOXES).enumerate() {
+            if let Some(icon) = crate::windows::job_icon(rec, *id, JOB_ICON_SIDE) {
+                f.set(&format!("_ctrJob{i}"), Fill::Pieces(vec![icon]));
+            }
+        }
+    }
     let mut set = |r: Role, x: Fill| {
         for (_, p) in l.paths.iter().filter(|(role, _)| *role == r) {
             f.set(p, x.clone());
@@ -1554,3 +1562,7 @@ pub fn guild_rows(game: &GameState) -> Vec<GuildRow> {
         None => vec![GuildRow::Nothing],
     }
 }
+
+/// Job boxes of the stats window (`_ctrJob0` to `_ctrJob2`) and the side of a job icon in one.
+const JOB_BOXES: usize = 3;
+const JOB_ICON_SIDE: f32 = 32.0;

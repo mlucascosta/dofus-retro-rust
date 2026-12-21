@@ -11,7 +11,7 @@ use crate::inventory_panel::{bag_order, InventoryPanel};
 use crate::items_ui::{centred, part, Place, Spec};
 use crate::market::MarketState;
 use crate::resources::Resources;
-use crate::scene::{Piece, Scene};
+use crate::scene::{layer, DrawOrder, Drawing, Piece, Scene};
 use crate::state::GameState;
 use crate::template::{self, Fill, Fills, ItemRow, ITEM_ROW};
 use crate::texts;
@@ -31,6 +31,9 @@ const PRICE_COLUMNS: [f32; 4] = [21.0, 108.0, 195.0, 282.0];
 /// How far apart the rectangles of the explorer are drawn, and how many each side of the map of the character.
 const CELL: (f32, f32) = (40.0, 23.0);
 const REACH: (i32, i32) = (8, 7);
+/// Size of one map in the world art at full size, and how many maps a block of that art covers on each side.
+const WORLD_ART_MAP: (f32, f32) = (60.0, 34.5);
+const WORLD_ART_BLOCK: i32 = 10;
 
 /// How many rows the search of the market lists at most.
 const FOUND_ROWS: usize = 40;
@@ -965,14 +968,44 @@ impl TravelUi {
         template::draw(c, rec, place.template, place.origin, &f, depth);
         let Some((x, y, w, h)) = place.rect("map") else { return };
         let centre = (x + w / 2.0, y + h / 2.0);
+        // the art of the super area under the slots: blocks of 10 by 10 maps named "<x>_<y>" (the map coordinates
+        // divided by 10, rounded down), 60 by 34.5 pixels a map at full size, cut to the map box
+        if let Some((hx, hy, superarea)) = here.and_then(|id| {
+            let maps = &rec.lang.maps;
+            let m = maps.maps.get(&id)?;
+            let area = maps.subareas.get(&m.subarea).and_then(|s| maps.areas.get(&s.area))?;
+            Some((m.x, m.y, area.superarea))
+        }) {
+            if let Some(sheet) = rec.sheet_at(&format!("graficos-de-mapa/fundos/{superarea}")) {
+                let scale = CELL.0 / WORLD_ART_MAP.0;
+                let (bx, by) = ((REACH.0 + 1) / WORLD_ART_BLOCK + 1, (REACH.1 + 1) / WORLD_ART_BLOCK + 1);
+                for cy in hy.div_euclid(WORLD_ART_BLOCK) - by..=hy.div_euclid(WORLD_ART_BLOCK) + by {
+                    for cx in hx.div_euclid(WORLD_ART_BLOCK) - bx..=hx.div_euclid(WORLD_ART_BLOCK) + bx {
+                        let name = format!("{cx}_{cy}");
+                        let Some(anim) = rec.sheet(sheet).animations.iter().position(|a| a.name == name) else {
+                            continue;
+                        };
+                        let Some(mut p) = rec.piece(sheet, anim, 0) else { continue };
+                        let z = p.zoom.max(1.0);
+                        // the top left of the block is the top left of the slot of its first map
+                        let (mx, my) = (cx * WORLD_ART_BLOCK - hx, cy * WORLD_ART_BLOCK - hy);
+                        p.scale = (scale, scale);
+                        p.x = centre.0 + mx as f32 * CELL.0 - CELL.0 / 2.0 + p.anchor.0 / z * scale;
+                        p.y = centre.1 + my as f32 * CELL.1 + p.anchor.1 / z * scale;
+                        p.clip = Some((x, y, x + w, y + h));
+                        c.push(DrawOrder { layer: layer::UI, depth: depth + 2 }, Drawing::Piece(p));
+                    }
+                }
+            }
+        }
         for (dx, dy, id) in &around {
             let at = (centre.0 + *dx as f32 * CELL.0, centre.1 + *dy as f32 * CELL.1);
             template::draw(c, rec, "UI_MapExplorerRectangle", at, &Fills::default(), depth + 1);
             if Some(*id) == self.map.picked {
-                template::draw(c, rec, "UI_MapExplorerSelectRectangle", at, &Fills::default(), depth + 2);
+                template::draw(c, rec, "UI_MapExplorerSelectRectangle", at, &Fills::default(), depth + 3);
             }
         }
-        template::draw(c, rec, "UI_MapExplorerFlag", (centre.0, centre.1 + CELL.1 / 2.0), &Fills::default(), depth + 3);
+        template::draw(c, rec, "UI_MapExplorerFlag", (centre.0, centre.1 + CELL.1 / 2.0), &Fills::default(), depth + 4);
     }
 
     /// Draws the open screens, each over the one opened before.
