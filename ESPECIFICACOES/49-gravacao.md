@@ -12,7 +12,7 @@ change place.
 | characters (account, name, class, sex, level, colors, place, experience, kamas, life, energy, save point) | `character` | create, delete, walk, fight, zaap, shop, bank, craft | server startup |
 | character crafts (craft, experience) | `jobs` | whoever saves the character | server startup |
 | character bags | `item` (owner = character name) | fight, shop, trade, bank, craft, creation | server startup |
-| account bank items | `item` (owner `@<conta>`) | bank | server startup |
+| account bank items | `item` (owner `@<account>`) | bank | server startup |
 | bank kamas | `bank` | bank | server startup |
 | known zaaps | `zaaps` | zaap | zaap, server startup |
 
@@ -37,7 +37,7 @@ redb keys and values. The values are bytes in the format of §4.
 | `account` | account name | password hash, nickname (§12, §14, §16) |
 | `character` | character number (u64, permanent: §10) | account, name, class, sex, level, three colors, place (optional), experience (optional), kamas, life (optional), energy, save point (optional) |
 | `jobs` | character number | list of (craft, experience), in the order the character learned them |
-| `item` | object number (u64, unique in the world: §11) | owner, object number, model, quantity, position (optional), effects. The owner is the character's name, or `@<conta>` for the account's bank |
+| `item` | object number (u64, unique in the world: §11) | owner, object number, model, quantity, position (optional), effects. The owner is the character's name, or `@<account>` for the account's bank |
 | `bank` | account | bank kamas (i64, always positive; no line = zero) |
 | `zaaps` | character number | list of maps of the known zaaps, in the order they were learned |
 | `friends` | account | list of friend accounts, in the order they were added (spec 23 §4; no line = empty list) |
@@ -73,7 +73,7 @@ effects text. Version 2 of the item record appends the forge-magic well (i32) af
 `crates/store` (crate `store`, depends on `redb`, and on `argon2` for §12). It does not know the game's types: it offers
 simple records.
 
-- `Store::open(caminho)` creates the file and the tables if missing. `Store::in_memory` is for tests.
+- `Store::open(path)` creates the file and the tables if missing. `Store::in_memory` is for tests.
 - `Store::load` reads everything in one read transaction and returns a `State` (accounts, characters, crafts, items,
   banks, zaaps).
 - `Store::save_players(&Players)` compares the snapshot with the player tables (`character`, `jobs`, `item`, `bank`,
@@ -88,8 +88,8 @@ simple records.
 - The known zaaps are read from the database at startup, and written on each zaap learned. They **persist**.
 - Login: accounts come from the database (`--store`). `Accounts::parse` remains for tests.
 - The game data's text files do not change.
-- Arguments: `server --store ARQUIVO` (login and game in the same process, a single file). `game-server --store ARQUIVO`
-  and `login-server --store ARQUIVO` work the same way. redb locks the file for one process only: the login and the game
+- Arguments: `server --store FILE` (login and game in the same process, a single file). `game-server --store FILE`
+  and `login-server --store FILE` work the same way. redb locks the file for one process only: the login and the game
   **separated** cannot open the same file at the same time, because the login uses a file of accounts only and the game
   one of players. `server` is the normal mode.
 - Creating a character writes only the new line. Deleting a character removes its lines, with no renumbering (§10).
@@ -98,7 +98,7 @@ simple records.
 
 ## 7. One-time import of the old texts
 
-`server --store ARQUIVO --import-text DIR` reads `DIR/accounts.txt` and `DIR/characters.txt` (required), and
+`server --store FILE --import-text DIR` reads `DIR/accounts.txt` and `DIR/characters.txt` (required), and
 `DIR/inventarios.txt` and `DIR/banco.txt` (optional; if missing, the lists are empty). It writes everything to the
 database in a single transaction (`Store::import`). It refuses a database that already has characters (it does not
 overwrite), and a text with a bad line (it writes nothing). After importing, the command ends without serving. The old text
@@ -182,7 +182,7 @@ raised in the future without changing the format, and the check is constant-time
 was not used: it lets billions of passwords be guessed per second.
 
 - The `store` crate depends on `argon2`.
-- Module `store::password`: `hash(clear)` returns the chain. `verify(clear, cadeia)` says whether it matches. An invalid
+- Module `store::password`: `hash(clear)` returns the chain. `verify(clear, chain)` says whether it matches. An invalid
   chain becomes "does not match", never a panic.
 - `account` record: version 2 (the password field is called `password_hash`). The reader still understands version 1 (the
   old plain-text password), but the server never hands it to the login. When a format 2 file is opened, the migration to
@@ -214,7 +214,7 @@ empty.
 |---|---|---|
 | `marriages` | character number | the spouse. There is one line per married character, so a pair takes two (spec 41 §35). The replies of a marriage in progress are not written: restarting cancels the ceremony. The end of a marriage (`Marriages::end`) writes the removal of both lines |
 | `paddock_states` | paddock map | owner (optional), guild (optional), asking price (optional), creation objects (cell, model, who put it, durability, maximum) (spec 52 §7.1). An untouched paddock has no line. The paddock table (`cercados.txt`) is data; the mounts placed stay in `mounts` (version 4) |
-| `gifts` | account | list of (model, quantity, perfect) in the order they came in. An account without a gift has no line (spec 41 §3c) |
+| `gifts` | account | list of (model, quantity, perfect) in the order they came in. An account without a gift has no line (spec 41 §34) |
 | `eaten` | number stored in effect 969 of the host | model and effects of the object eaten by the mimibiote (spec 48 §12b). The number counter restarts after the highest number written |
 
 Who writes: `persist::save_marriages` (after the marriage), `save_paddocks` (buying, putting up for sale, removing an object,
@@ -280,7 +280,7 @@ the `Conquest` comes back the same).
 Format 14 changes the account record to version 4. It ends with the answer to the secret question (text) and the account
 points (number). Version 3 is read with an empty answer and zero points. Older files open.
 
-- The answer is asked when deleting a character of level 20 or more (`AD<id>|<resposta>`, spec 41 §3). An account with an
+- The answer is asked when deleting a character of level 20 or more (`AD<id>|<answer>`, spec 41 §3). An account with an
   empty answer refuses. The answer is written by `Store::set_account_answer`. The reference keeps it on the account; here
   no package changes it, so it comes from the database, or from `Accounts::set_answer` when the login gets the command.
 - The points are the shops' currency `-2` (`lojas.txt`, spec 41 §4t). `Characters::spend_points` reads and writes in the
