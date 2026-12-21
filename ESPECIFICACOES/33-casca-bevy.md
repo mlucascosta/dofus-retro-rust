@@ -1,6 +1,6 @@
 # 33. Bevy shell
 
-Own specification. Covers the second shell (`PORTE.md`, C24), the one that shows the core's frame with Bevy instead of
+Specification of the second shell (`PORTE.md`), the one that shows the core's frame with Bevy instead of
 winit + softbuffer. Read together with `13-cena-e-desenho.md`.
 
 ## 1. Where it lives
@@ -14,7 +14,7 @@ winit + softbuffer. Read together with `13-cena-e-desenho.md`.
 - The `shells/bevy/target` folder is outside git (`.gitignore`). It takes about 2.8 GB after building.
 - Outside the repository's CI: the CI only knows the main workspace. Building the shell is manual, here.
 
-## 2. What the shell does now
+## 2. What the shell does
 
 - **Live core**: the `Core` trait (`step`, `event`, `frame`) is implemented by `client::app::App`, the same object the light shell
   runs. It stays as a non-`Send` resource (`CoreHandle`), because the `App` has a sound player `Box<dyn ...>`.
@@ -32,17 +32,17 @@ winit + softbuffer. Read together with `13-cena-e-desenho.md`.
   tests.
 - `main` (with a window): reads `DOFUS_RETRO_DADOS` (package folder, required), opens the core without a server, on the entry
   screen. It is not run in the development checks: it opens a window.
-- `frame_from_pack(pasta, mapa)` still exists (the `--shot` frame), unused by `main`.
+- `frame_from_pack(pasta, mapa)` builds a frame from the package for `--shot`; `main` does not use it.
 
 ## 3. What is missing
 
-1. **Local map**: `main` opens the entry screen. To open a package map, the same as what `--shot` assembles is needed
-   (character, map state and game screen); this has not been done or tested yet.
+1. **Local map**: `main` opens the entry screen. To open a package map, what `--shot` assembles is needed
+   (character, map state and game screen); this is not implemented.
 2. **Sound**: the light shell plays the core's commands with `rodio`; Bevy does not play anything yet.
 3. **Atlas per page and color mask**: the core today delivers a ready frame. When the scene is drawn in pieces by the
    graphics card (sprites with an atlas per page, color mask as a material), that goes in here,
    without touching the core.
-4. **Visual check**: belongs to the author (there is no screenshot or window in the checks).
+4. **Visual check**: not part of the automated checks, which open no window.
 
 ## 4. Scripted mode (no window)
 
@@ -56,13 +56,9 @@ winit + softbuffer. Read together with `13-cena-e-desenho.md`.
 - A script error says the line (`linha N: ...`) and exits before opening the server.
 - Module `shells/bevy/src/play.rs` (tests with a core that only records events: parsing, a click lands on a point of the
   frame, keys and text, `$CONTA` without a flag, `wait`, `shot` and `--every`).
-- Played on 23/11 against the real local server (same Mac, test account): login screen (click OK), server list (601),
-  characters (Provador), Incarnam map (Campos), click on a ground cell. Each step was
-  checked on the saved frame. One attempt
-  refused the game ticket ("O jogo recusou o bilhete"); the next one passed, with no code change.
-- Animation: between frames of `--every 150`, the character's region changes when walking (five frames of 0.5 s along the track,
-  with the name and the highlighted cells); standing still, only parts of the background change (grass and plants).
-- Not done: inventory and NPC (the button and the coordinate were missing from the frame); the author's account was not touched.
+- A run against a real local server goes through the login screen (click OK), the server list, the character choice and
+  the starting map, and a click on a ground cell lands on the map.
+- Not done: inventory and NPC (the button and its coordinate are not in the frame).
 
 ## 5. How it is tested
 
@@ -72,5 +68,4 @@ winit + softbuffer. Read together with `13-cena-e-desenho.md`.
   does not reach it; mapping of the command keys.
 - `cargo clippy --all-targets` inside `shells/bevy`: no warnings.
 - `cargo build --release` inside `shells/bevy`: compiles (there is a future-incompatibility warning from the `block` crate, a Bevy dependency).
-- First-time build: about 45 s on the Mac (it ran without a window, only with `cargo build`).
-- The visual check belongs to the author: run with `DOFUS_RETRO_DADOS` pointing to the package folder.
+- The visual check is done by running the shell with `DOFUS_RETRO_DADOS` pointing to the package folder.
