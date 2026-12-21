@@ -9,25 +9,25 @@ Written from the behavior and the message formats of the real server. Implementa
 
 | Message | Form | Type in code |
 |---|---|---|
-| entered the fight | `GJK<estado>\|<cancelar>\|<duelo>\|<espectador>\|<tempo ms>\|<tipo>` | `FightJoined(FightJoin)` |
-| placement cells | `GP<células do time 0>\|<células do time 1>\|<meu time>` (two letters per cell, the path alphabet) | `FightPlaces` |
-| cell swap during placement | `GIC\|<id>;<célula>;1\|...` | `FightCells` |
+| entered the fight | `GJK<state>\|<cancel>\|<duel>\|<spectator>\|<time ms>\|<type>` | `FightJoined(FightJoin)` |
+| placement cells | `GP<cells of team 0>\|<cells of team 1>\|<my team>` (two letters per cell, the path alphabet) | `FightPlaces` |
+| cell swap during placement | `GIC\|<id>;<cell>;1\|...` | `FightCells` |
 | ready | `GR<0\|1><id>` | `FighterReady` |
 | start | `GS` | `FightStarted` |
 | turn order | `GTL\|<id>\|...` | `TurnOrder` |
-| start of turn | `GTS<id>\|<tempo ms>[\|<turno>]` | `TurnStarted` |
+| start of turn | `GTS<id>\|<time ms>[\|<turn>]` | `TurnStarted` |
 | end of turn, ready for the next | `GTF<id>`, `GTR<id>` | `TurnFinished`, `TurnReady` |
-| fighters' state | `GTM\|<id>;1` (dead) or `\|<id>;0;<vida>;<PA>;<PM>;<célula ou -1>;;<vida máxima>` | `FighterStates` |
+| fighters' state | `GTM\|<id>;1` (dead) or `\|<id>;0;<life>;<AP>;<MP>;<cell or -1>;;<max life>` | `FighterStates` |
 | sequence of actions | `GAS<id>`, `GAF<n>\|<id>` | `ActionStarted`, `ActionFinishedBy` |
-| end | `GE<duração ms>\|<personagem>\|<tipo>\|` and one entry `2;<id>;<nome>;<nível>;<figura>;<morto>;<xp mín>;<xp>;<xp máx>;<xp ganho>;;;;<kamas>\|` per character (spec 41 §4o); `retro_protocol::fight::read_fight_end` reads | `FightEnded`, `FightEnd` |
+| end | `GE<duration ms>\|<character>\|<type>\|` and one entry `2;<id>;<name>;<level>;<sprite>;<dead>;<min xp>;<xp>;<max xp>;<xp gained>;;;;<kamas>\|` per character (spec 41 §4o); `retro_protocol::fight::read_fight_end` reads | `FightEnded`, `FightEnd` |
 
-Fight actions inside `GA;<tipo>;<origem>;<dados>` (`FightAction`): `300`/`301` spell cast (`<feitiço>,<célula>,
-<figura>,<nível>,...`; 301 = critical hit), `100` life (`<alvo>,<±n>`), `102` AP and `129` MP (`<lutador>,<±n>`). Walking
-in the fight is the same `GA<ação>;1;<id>;<caminho>` as outside it. Death arrives through `GTM` (`;1`) and through life at zero;
+Fight actions inside `GA;<type>;<origin>;<data>` (`FightAction`): `300`/`301` spell cast (`<spell>,<cell>,
+<sprite>,<level>,...`; 301 = critical hit), `100` life (`<target>,<±n>`), `102` AP and `129` MP (`<fighter>,<±n>`). Walking
+in the fight is the same `GA<action>;1;<id>;<path>` as outside it. Death arrives through `GTM` (`;1`) and through life at zero;
 a dedicated action number for death has not been confirmed on the real server and is not used.
 
-From the client: `Gp<célula>` place, `GR1`/`GR0` ready, `GA001<caminho>` walk, `GA300<feitiço>;<célula>`
-cast, `Gt` pass the turn, `GKK<ação>` end of walk.
+From the client: `Gp<cell>` place, `GR1`/`GR0` ready, `GA001<path>` walk, `GA300<spell>;<cell>`
+cast, `Gt` pass the turn, `GKK<action>` end of walk.
 
 ## 2. Client state
 
@@ -65,5 +65,5 @@ in the real package are not identified in this specification.
 - Whole fight without a window against the fake server (`client/tests/headless_fight.rs`): placement, ready, reachable
   cells, walk, spell choice and range, casts until the monster falls, return to the map. The fight rules of the fake
   server are invented (every spell costs 3 AP, range 1 to 6, takes 10 life).
-- Images without a server: `client --shot <pasta> --map <n> --fight` writes the placement and a turn with the range
+- Images without a server: `client --shot <folder> --map <n> --fight` writes the placement and a turn with the range
   (`retro-game/tests/shot.rs` with the synthetic package). **Not yet run against the real server.**
