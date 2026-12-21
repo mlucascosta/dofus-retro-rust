@@ -19,7 +19,7 @@ with continuous sound gets `fluxo.mp3`, the MP3 blocks of its timeline joined.
 
 The original program draws each screen from a template and a style table, both stored as data inside the program. The
 template says where each thing is, what type it is, and with which skin and style. The behavior of each screen (what each
-button does, how the lists fill) is the program's code, and becomes engine code (`PORTE.md`, C17 to C20). How the engine
+button does, how the lists fill) is the program's code, and becomes engine code. How the engine
 draws a screen from this data is in `16-interface-do-pacote.md`.
 
 ## 3. Screen layout (`leiaute-1`)
