@@ -9,13 +9,13 @@ Each section says which parts are confirmed and which are pending.
   the animations of the objects. The code bridges are the action entry, the cell state with the `GA` packet, and the
   received item, the trade level and the character's XP.
 - A resource is an **interactive object** of the map (tree, ore, plant, fish). The object has a list of skills
-  (`RegisterIODef(id, ResourceObjectType, {perícia})`, for example the ash tree, id 1, skill 6). The object's graphic
+  (`RegisterIODef(id, ResourceObjectType, {skill})`, for example the ash tree, id 1, skill 6). The object's graphic
   (sprite) links to the object id (example: `[7500] = 1`).
-- The skill id is what the client sends: `GA500<célula>;<perícia>`.
+- The skill id is what the client sends: `GA500<cell>;<skill>`.
 
 ## 2. Packets and steps, in order
 
-1. **Client**: `GA500<célula>;<perícia>`. The server already reads and writes this packet (`UseSkill` in the client
+1. **Client**: `GA500<cell>;<skill>`. The server already reads and writes this packet (`UseSkill` in the client
    protocol).
 2. **Entry**: the action is kept and the cell's action starts. On this path the game only checks whether the cell's
    object **allows** the skill (`allowSkill`). There is no distance check between the character and the cell. If the
@@ -28,10 +28,10 @@ Each section says which parts are confirmed and which are pending.
 5. **Cell state** must be `ready`. If not, return with no packet (internal message `OBJECT NOT READY`).
 6. **Cell in `locked`**: `GDF` to the map, with frame 2.
 7. **Swap action** `UsingObjectAction` on the character.
-8. **Actor packet**: `GA0;501;<ator>;<célula>,<duração>` for everyone on the map, including the actor. The `GA` packet
+8. **Actor packet**: `GA0;501;<actor>;<cell>,<duration>` for everyone on the map, including the actor. The `GA` packet
    is assembled as `GA` + action id + `;` + type + `;` + actor + `;` + text.
 9. **Wait** for the duration: see §3.
-10. **Reward**: quantity (§3); `addItem(itemID, quantidade)` and `IQ<ator>|<quantidade>`; trade XP if greater than zero,
+10. **Reward**: quantity (§3); `addItem(itemID, quantity)` and `IQ<actor>|<quantity>`; trade XP if greater than zero,
     with `JX` always and, if it rose a level, `JS`, `JN`, `STATS`, `Ow` and `JO` (§13.2).
 11. **Cell in `in_use`** and end of the swap action.
 12. **Animation by itself**: `in_use` lasts 633 ms on ores, plants and fish, and 1033 ms on trees; then the cell goes
@@ -94,7 +94,7 @@ level 3, and an item of 1 to 3 units. These values are for the client test only.
   answer. It is not known whether the client expects something (`GKK`, or the end of the `GA`).
 - **`GKK` after `GA501`**: what the game does at the end of a gathering action is pending. Until then, `GKK` has no
   effect (§12.4).
-- **Received item packet**: `addItem` chooses between `OAKO` and other packets by the `display` flag. Not closed.
+- **Received item packet**: `addItem` chooses between `OAKO` and other packets by the `display` flag. Not settled.
 - **Tool with no weapon**: whether an empty weapon slot fails the tool check is not confirmed. The game only fails if the
   type does not match.
 - **Walking to the cell** before `GA500`: the game does not check the distance on this path. Whether the client must
@@ -302,7 +302,7 @@ Each swap sends `GDF` to everyone on the map. The time of each frame comes from 
 
 ### 12.4 `GA500` accepted (packet order)
 
-When the client sends `GA500<célula>;<perícia>`, the server accepts only if everything below holds. Any failure: no
+When the client sends `GA500<cell>;<skill>`, the server accepts only if everything below holds. Any failure: no
 packet (refusal, §6).
 
 1. The character has a place (map and cell) and is not in a fight.
@@ -315,8 +315,8 @@ packet (refusal, §6).
 
 When accepted, the duration comes from the rule of §3 with the level at the start (`gather_time_ms`). Then, in this order:
 
-1. The cell goes to locked, and the server sends `GDF|<célula>;2` to everyone on the map, the actor included.
-2. The server sends `GA0;501;<ator>;<célula>,<duração>` to everyone on the map, the actor included.
+1. The cell goes to locked, and the server sends `GDF|<cell>;2` to everyone on the map, the actor included.
+2. The server sends `GA0;501;<actor>;<cell>,<duration>` to everyone on the map, the actor included.
 3. It schedules the `Harvest` for after the duration.
 
 The `GKK` that the client sends after `GA501` has no effect in this section.
@@ -324,10 +324,10 @@ The `GKK` that the client sends after `GA501` has no effect in this section.
 ### 12.5 End of the duration (reward, in this order)
 
 1. The quantity comes from the rule of §3 with the level at the end of the action (`gather_quantity`). The item goes to
-   the character's bag (`Inventories::add`). `IQ<ator>|<quantidade>` goes to the character (§13.1).
+   the character's bag (`Inventories::add`). `IQ<actor>|<quantity>` goes to the character (§13.1).
 2. If the skill gives XP, it adds to the trade. `JX` goes to the character whenever the XP is greater than zero. If the
-   level rose, `JN<ofício>|<nível>` goes too.
-3. The cell goes to in use: `GDF|<célula>;3` to everyone on the map.
+   level rose, `JN<trade>|<level>` goes too.
+3. The cell goes to in use: `GDF|<cell>;3` to everyone on the map.
 4. It schedules `Frame` for not ready, after `in_use_ms`, and schedules `Respawn` after the drawn `respawn_ms`.
 
 About the trade's XP: the level rises while the XP is greater than or equal to the threshold of the next level in the
@@ -336,9 +336,9 @@ base of the bar in `JX`. At the last level, the ceiling is the threshold itself.
 
 ### 12.6 Reappearance
 
-- `Respawn` fired: if the cell is not in not ready, nothing happens. If it is, it goes to reappearing (`GDF|<célula>;5`),
+- `Respawn` fired: if the cell is not in the not-ready phase, nothing happens. If it is, it goes to reappearing (`GDF|<cell>;5`),
   and the `Frame` for ready is scheduled after `readying_ms`.
-- `Frame` for ready: `GDF|<célula>;1` to everyone on the map.
+- `Frame` for ready: `GDF|<cell>;1` to everyone on the map.
 
 ### 12.7 Map the character enters
 
@@ -348,7 +348,7 @@ does for whoever enters a map with objects outside the initial state. The ready 
 ### 12.8 Not ported and not checked
 
 - **Interruption and map change**: see §13.3. The gathering itself goes on in both cases.
-- **Interactive flag**: the `GDF` comes out as `célula;quadro`, without the frame's flag. The animation table does not
+- **Interactive flag**: the `GDF` comes out as `cell;frame`, without the frame's flag. The animation table does not
   bring the flag of each frame. Confirm in the game whether the client needs it.
 - **Reward packets**: the item packets and the level-up packets of §13.1 and §13.2 are the reference order. The server
   sends the trade packets of §15 and `IQ`/`JX`/`JN` as stated above. The new-item packet (`OAKO`, or another, §6) is not
@@ -373,10 +373,10 @@ When gathering ends (§12.5, item 1), the game puts the item in the bag and send
 order:
 
 1. If there is already a stack of the same model, with no effects and outside the equipment, the stack grows and the
-   game sends `OQ<id>|<total>`. If there is none, the new object goes as `OAKO<objeto>`.
-2. Only on the stack: `Ow<peso>|<máximo>`. The game does not send `Ow` when the object is new (followed as is; §13.7).
-3. `Im021;<quantidade>~<modelo>` (received item notice).
-4. `IQ<personagem>|<quantidade>` (the number that rises over the character).
+   game sends `OQ<id>|<total>`. If there is none, the new object goes as `OAKO<object>`.
+2. Only on the stack: `Ow<weight>|<maximum>`. The game does not send `Ow` when the object is new (followed as is; §13.7).
+3. `Im021;<quantity>~<model>` (received item notice).
+4. `IQ<character>|<quantity>` (the number that rises for the character).
 5. Then, the trade's XP (§13.2).
 
 The packets go to the character's connection, even if it has changed map (§13.3). Without an open connection, nothing
@@ -384,9 +384,9 @@ goes out, and the bag is updated the same way.
 
 ### 13.2 Level-up and XP (game order)
 
-- When the XP adds up and the level rises, the game sends, in this order: `JS` (trade abilities), `JN<ofício>|<nível>`,
+- When the XP adds up and the level rises, the game sends, in this order: `JS` (trade abilities), `JN<trade>|<level>`,
   `STATS` (sheet), `Ow` (weight and pods), and `JO` (trade options). `JS` and `JO` are described in §15.
-- Then, whenever gathering gives XP, `JX<ofício>;<nível>;<piso>;<XP>;<teto>` goes to the character, even without a
+- Then, whenever gathering gives XP, `JX<trade>;<level>;<floor>;<XP>;<ceiling>` goes to the character, even without a
   level-up.
 - Level 100 is the ceiling: a trade that is already at level 100 does not add XP (the game leaves before adding). `JX`
   still goes out, with the same numbers.
@@ -487,9 +487,9 @@ message. So the failure sends nothing beyond the action. To be confirmed in the 
 
 - `JS`: the abilities of each trade, with the current level. Each entry has the ability, the minimum and maximum quantity
   (or the number of slots and 0, at creation), and the time (or the chance of success, at creation). In the game's
-  format: `JS` followed by `|ofício;habilidade~a~b~0~d,...`.
+  format: `JS` followed by `|trade;skill~a~b~0~d,...`.
 - `JX`: level and XP of each trade (§13.2).
-- `JO`: options and public slots of a trade, at its position (slot): `JO<vaga>|<opções>|<vagas>`.
+- `JO`: options and public slots of a trade, at its position (slot): `JO<slot>|<options>|<slots>`.
 
 **When the game sends them, per the reference.**
 
@@ -535,7 +535,7 @@ saved with the character (§17); §19 describes how they are kept while the char
 
 ## 16. Learning the trade through the dialogue
 
-The trade is learned by a dialogue answer with action `J` (table in `46-formato-de-dados.md`, §6.16). Game rules:
+The trade is learned by a dialogue answer with action `J` (table in `46-formato-de-dados.md`, §6.17). Game rules:
 
 ### 16.1 Which trades
 
@@ -562,8 +562,8 @@ levels 30 and 65 do not appear in it.
 
 ### 16.3 Packets of a learned trade
 
-In order: `Im02;<ofício>`, `JS` (the trade's abilities at level 1, by the list of §15), `JX<ofício>;1;<piso>;0;<teto>`
-(the progress, by the experience table), `JO` (the trade's position, without options), and `OT<ofício>` only if the
+In order: `Im02;<trade>`, `JS` (the trade's abilities at level 1, by the list of §15), `JX<trade>;1;<floor>;0;<ceiling>`
+(the progress, by the experience table), `JO` (the trade's position, without options), and `OT<trade>` only if the
 weapon in hand is the trade's tool. Then the success question, if there is one; otherwise the dialogue closes.
 
 ### 16.4 Pending items of this section
@@ -594,11 +594,11 @@ The reference saves each character's trades at the moment the game saves the cha
 
 ### 17.2 Format in the character file
 
-- One more field, always the last of the line: `j<ofício>,<experiência>;<ofício>,<experiência>`. The field starts with
+- One more field, always the last of the line: `j<trade>,<experience>;<trade>,<experience>`. The field starts with
   `j`, which sets it apart from the place and experience fields, which are numbers.
 - Without the field, the character has no trade. Old lines read the same, and no old line needs to change.
 - With or without place and experience, the field comes after them. A line with no place and with a trade stays
-  `...:cor3:j<ofício>,<experiência>`.
+  `...:cor3:j<trade>,<experience>`.
 - The trades come out in slot order, so that reading keeps the slots.
 
 ### 17.3 When it saves
@@ -654,17 +654,17 @@ wiring is in `session/`. The recipes come from the table `receitas.txt` (spec 46
 
 ### 18.3 Opening
 
-- The character uses the skill on the object (`GA500<célula>;<habilidade>`, as in gathering). The workshop accepts the skill
+- The character uses the skill on the object (`GA500<cell>;<skill>`, as in gathering). The workshop accepts the skill
   when: the character knows the skill's trade, the skill has a recipe, the cell's object is ready, and the character is not
   in a fight, in a trade, in a shop, in a dialogue, nor already crafting.
-- Opened, the window receives `ECK3|<espaços>;<habilidade>`, with the window slots of the trade's current level (§18.1).
+- Opened, the window receives `ECK3|<spaces>;<skill>`, with the window slots of the trade's current level (§18.1).
 - No answer when the check fails (the same as gathering).
 
 ### 18.4 Putting in and taking out ingredients
 
-- Putting in: the trade packet `EMO+<objeto>|<quantidade>` (the same as the trade between players). The object must be in
+- Putting in: the trade packet `EMO+<object>|<quantity>` (the same as the trade between players). The object must be in
   the bag and outside the equipment. The quantity of each packet is limited to what the bag has (§18.10).
-- Taking out: `EMO-<objeto>` (§18.10 gives the notices).
+- Taking out: `EMO-<object>` (§18.10 gives the notices).
 - Nothing leaves the bag on putting in: the bag changes only on crafting.
 
 ### 18.5 Craft
@@ -675,9 +675,9 @@ wiring is in `session/`. The recipes come from the table `receitas.txt` (spec 46
   taken stay taken (§18.10, item 4).
 - With a recipe, it draws the result (§18.6) and delivers the object, or the failure.
 - Success: the crafted object enters the bag (a new object, or it adds to an equal stack). The answer is the stack change
-  (`OQ`) or the new object (`OAKO`), the weight (`Ow`), and `Ec K;<modelo>`.
+  (`OQ`) or the new object (`OAKO`), the weight (`Ow`), and `Ec K;<model>`.
 - Failure: `Ec EF` and the notice `Im0118`, with the weight (`Ow`) after the removal.
-- In any result, the window stays open and empty, ready to put ingredients in again. `EV` (or the client's `EV`) closes it.
+- In any result, the window stays open and empty, ready to put ingredients in again. The client closes it with `EV`.
 
 ### 18.6 Draw
 
@@ -728,18 +728,18 @@ beyond the slots is accepted. On each putting-in packet, the game:
 
 - refuses a zero or negative quantity, and refuses an object the character does not have;
 - cuts **the packet's quantity** to the quantity the bag has of the object (not the total in the window);
-- adds the packet to what was already in the window, and reports the total (`EMKO+<objeto>|<total>`).
+- adds the packet to what was already in the window, and reports the total (`EMKO+<object>|<total>`).
 
 So two packets together can pass what the bag has. The craft decides: it checks the quantity again when it takes from the
 bag, and answers `EI` if it is missing.
 
 When taking out (`EMO-`), the game silently refuses a packet that asks for more than the window has of the object, or an
-object that is not in the window. If quantity is left over, the notice is `EMKO+<objeto>|<sobra>` (the total that
-remained). If nothing is left, the notice is `EMKO-<objeto>`.
+object that is not in the window. If quantity is left over, the notice is `EMKO+<object>|<leftover>` (the total that
+remained). If nothing is left, the notice is `EMKO-<object>`.
 
 **Slots and chance.** Two rules, one for each use:
 
-- the window opens with `ECK3|<espaços>;<habilidade>`, and its slots are: level less than 10, 2; level 100, 9; otherwise,
+- the window opens with `ECK3|<spaces>;<skill>`, and its slots are: level less than 10, 2; level 100, 9; otherwise,
   `level ÷ 20 + 4` (integer division);
 - the success chance uses the chance count of §18.1 (`level less than 10, 2; level 100, 9; otherwise level ÷ 20 + 3`).
   With up to that count minus two ingredient types in the window, the chance is 100. Above that, it is the base chance of
@@ -794,7 +794,7 @@ the wait is ignored; `EV` during the wait cancels.
 
 ## 19. Gathering start rules, time zone and trade options
 
-- **One gathering at a time.** The official game does not let the character act in two places. The server refuses a
+- **One gathering at a time.** The server does not let the character act in two places (whether the official game does is not confirmed, §13.4). The server refuses a
   second one: with a gathering or fishing in progress, a new `GA500` answers nothing (as any refusal) until the end of the
   first. The state is kept per character, and is released at the end of the action, even when the table lost the skill.
   The reference lets the second one start (§13.4).
@@ -804,7 +804,7 @@ the wait is ignored; `EV` during the wait cancels.
 - **Time zone of the fishing hour.** `server_hour_in(clock, offset)` gives the hour of the day in a given time zone. The
   constant `SERVER_UTC_OFFSET_HOURS` (0, UTC) is the server's time zone. The reference reads the machine's clock, and the
   official game's time zone is not known (§11, item 1).
-- **Client's `JO<vaga>|<opções>|<vagas>`.** The game records the trade's options in the slot (bits 1, 2 and 4) and the
+- **Client's `JO<slot>|<options>|<slots>`.** The game records the trade's options in the slot (bits 1, 2 and 4) and the
   public slots, and answers with the `JO` of what stayed (`JobBook::set_options`). A slot without a trade gets no answer.
   Only the three bits count. The options live in memory: they are not saved in the character file (see spec 49), and they
   come back in each `JO` of login and of level-up.
