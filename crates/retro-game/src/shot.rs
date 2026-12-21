@@ -582,6 +582,16 @@ pub fn frames(rec: &mut Resources, o: &ShotOptions) -> Result<Vec<(String, Image
         game.chat.push(crate::state::ChatLine { channel: String::new(), name: name.into(), text: text.into() });
     }
     out.push((format!("map-{}.png", o.map), draw(&ui, &game, rec)));
+    // the items page of the bar: two places with the model of an object the pack has an icon for
+    let models: Vec<u32> = rec.lang.items.items.keys().copied().collect();
+    if let Some(model) = models.into_iter().find(|m| crate::windows::item_icon(rec, *m, 24.0).is_some()) {
+        game.shortcuts.insert(1, (model, String::new()));
+        game.shortcuts.insert(2, (model, "x".into()));
+        game.shortcut_tab = crate::state::ShortcutTab::Items;
+        out.push((format!("map-{}-items.png", o.map), draw(&ui, &game, rec)));
+        game.shortcuts.clear();
+        game.shortcut_tab = crate::state::ShortcutTab::Spells;
+    }
     game.chat.clear();
     game.stats = None;
     if !o.fight {

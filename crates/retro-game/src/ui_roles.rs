@@ -36,6 +36,9 @@ pub struct RowTemplate {
 pub const SLOTS: u8 = 5;
 /// Spell bar slots (two rows of 7).
 pub const SHORTCUTS: u8 = 14;
+/// Size of a tab button of the bar (the template leaves it at zero; the game sets it by code). The visible part of a tab
+/// is a strip on the right of the seventh column of slots (bar x 193 to 214); the two tabs stack in it, one under the other.
+pub const SHORTCUT_TAB_SIZE: (f32, f32) = (21.0, 30.0);
 /// Scale of the character standing on its pedestal in the choice screen (as the original screen sets it).
 pub const PEDESTAL_SCALE: f32 = 1.8;
 /// Parts of a character slot: the "no character" mark, the selection highlight, and what only special servers show.
@@ -71,6 +74,12 @@ mod tests {
         // the number goes on the weight label (`Label#2`); it has no fixed caption, which would paint over the number
         assert!(INVENTORY_WINDOW.roles.contains(&(Role::Value(text::PODS), "Label#2")));
         assert!(!INVENTORY_WINDOW.labels.iter().any(|(sel, _, _)| *sel == "Label#2"));
+    }
+
+    #[test]
+    fn the_banner_has_the_spells_and_the_items_tabs_of_the_bar() {
+        assert!(GAME.roles.contains(&(Role::TabSpells, "_msShortcuts/_btnTabSpells")));
+        assert!(GAME.roles.contains(&(Role::TabItems, "_msShortcuts/_btnTabItems")));
     }
 
     #[test]
@@ -321,6 +330,8 @@ pub const GAME: ScreenTemplate = ScreenTemplate {
         (Role::Shortcut(13), "_msShortcuts/_ctr13"),
         (Role::Shortcut(14), "_msShortcuts/_ctr14"),
         (Role::Weapon, "_msShortcuts/_ctrCC"),
+        (Role::TabSpells, "_msShortcuts/_btnTabSpells"),
+        (Role::TabItems, "_msShortcuts/_btnTabItems"),
     ],
     // outside special servers and events
     hidden: &["_btnFights", "_btnTemporis", "_cChat/_sSmileys", "_cChat/_btnHelpForPanel"],

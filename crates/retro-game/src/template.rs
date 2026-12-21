@@ -54,6 +54,9 @@ pub enum Fill {
     Focused,
     /// Selected slot or row: a light frame around the component box.
     Selected,
+    /// Width and height the game sets by code on a component the template leaves at zero (the tab buttons of the bar).
+    /// The box starts at the component origin.
+    Size(f32, f32),
 }
 
 /// One row of an item list.
@@ -596,6 +599,12 @@ impl Pass<'_> {
                 (bx, by, sw, sh)
             }
         };
+        // the size the game sets on it by code (a tab of the bar is zero in the template)
+        if let Some((w, h)) =
+            self.fills.get(path).iter().find_map(|x| if let Fill::Size(w, h) = x { Some((*w, *h)) } else { None })
+        {
+            rect = (f.x, f.y, w, h);
+        }
         // a static piece without a box in the template takes the box of its art
         if let (Some(art), true) = (&c.art, rect.2 <= 0.0 || rect.3 <= 0.0) {
             if let Some((sheet, anim)) = rec.ui_art(art) {

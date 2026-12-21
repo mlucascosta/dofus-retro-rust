@@ -138,6 +138,9 @@ pub enum Role {
     Shortcut(u8),
     /// The weapon place of the spell bar: strikes with the worn weapon (the fist without one).
     Weapon,
+    /// The tabs of the bar: the page of the spells (combat) and the page of the items (standard objects).
+    TabSpells,
+    TabItems,
     OpenStats,
     OpenSpells,
     OpenInventory,
@@ -396,6 +399,15 @@ const CREATION_DESCRIPTION: &str = "@113";
 const CREATION_SYMBOL_SIDE: f32 = 46.0;
 
 /// Spell bar slot (1 to 10) under a screen point, if any (same boxes as the game panel draws).
+/// The page of the shortcut bar a tab opens; None for the other roles.
+pub fn tab_page(role: Role) -> Option<crate::state::ShortcutTab> {
+    match role {
+        Role::TabSpells => Some(crate::state::ShortcutTab::Spells),
+        Role::TabItems => Some(crate::state::ShortcutTab::Items),
+        _ => None,
+    }
+}
+
 pub fn spell_slot_at(x: f32, y: f32) -> Option<u8> {
     let y0 = MAP_HEIGHT + 84.0;
     if !(y0..y0 + 30.0).contains(&y) || x < 400.0 {
@@ -1084,6 +1096,10 @@ impl Ui {
         }
         let templated = self.layout_ref(Screen::Game).is_some_and(|l| l.template.is_some());
         let role = if templated { self.game_role_at(x, y) } else { None };
+        if let Some(page) = role.and_then(tab_page) {
+            game.shortcut_tab = page;
+            return vec![];
+        }
         let slot = match role {
             Some(Role::Shortcut(n)) => Some(n),
             Some(Role::Weapon) => {
@@ -1095,6 +1111,14 @@ impl Ui {
             None => None,
         };
         if let Some(slot) = slot {
+            // the items page: a click uses the object of the place, as the bag's use does
+            if game.shortcut_tab == crate::state::ShortcutTab::Items {
+                return game
+                    .shortcut_use(u32::from(slot))
+                    .map(|id| Request::Send(C::UseItem(id)))
+                    .into_iter()
+                    .collect();
+            }
             // with a spell picked in the spells window, a click on a place of the bar puts the spell there
             let picked = self
                 .window
@@ -1887,7 +1911,26 @@ impl Ui {
         if selected == Some(crate::fight::WEAPON) {
             set(Role::Weapon, Fill::Selected);
         }
+        // the two tabs: the page in view is pressed; their size is set here, the template leaves it at zero
+        // the tabs are a strip on the right of the seventh column of slots: the box starts where the slots end
+        let (tab_w, tab_h) = ui_roles::SHORTCUT_TAB_SIZE;
+        for role in [Role::TabSpells, Role::TabItems] {
+            set(role, Fill::Shift(-tab_w, 0.0));
+            set(role, Fill::Size(tab_w, tab_h));
+        }
+        let items_page = game.shortcut_tab == crate::state::ShortcutTab::Items;
+        set(Role::TabSpells, if items_page { Fill::Released } else { Fill::Pressed });
+        set(Role::TabItems, if items_page { Fill::Pressed } else { Fill::Released });
         for slot in 1..=ui_roles::SHORTCUTS {
+            // the items page shows the model of each item place, the spells page the spell of each slot
+            if items_page {
+                if let Some((model, _)) = game.shortcuts.get(&u32::from(slot)) {
+                    if let Some(p) = crate::windows::item_icon(rec, *model, 24.0) {
+                        set(Role::Shortcut(slot), Fill::Pieces(vec![p]));
+                    }
+                }
+                continue;
+            }
             if let Some(sp) = game.spells.iter().find(|f| f.in_bar() == Some(slot)) {
                 match crate::windows::spell_icon(rec, sp.id) {
                     Some(p) => set(Role::Shortcut(slot), Fill::Pieces(vec![p])),
@@ -2097,5 +2140,18 @@ mod breed_tests {
         assert_eq!(ui.breeds[0], (1, texts::breed_by_number(1)));
         assert_eq!(ui.breed, 1);
         assert_eq!(breed_list(None), ui.breeds);
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tab_tests {
+    use super::*;
+
+    #[test]
+    fn each_tab_of_the_bar_opens_its_page_and_the_other_roles_open_none() {
+        use crate::state::ShortcutTab;
+        assert_eq!(tab_page(Role::TabSpells), Some(ShortcutTab::Spells));
+        assert_eq!(tab_page(Role::TabItems), Some(ShortcutTab::Items));
+        assert_eq!(tab_page(Role::Shortcut(3)), None, "a slot is not a tab");
     }
 }

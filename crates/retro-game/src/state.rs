@@ -66,6 +66,15 @@ impl ChatLine {
     }
 }
 
+/// The page of the shortcut bar in view: the spells (the combat ones) or the items (the standard ones, as potions and
+/// bread). The bar starts on the spells; the game switches it when a fight starts (spells) and when it ends (items).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShortcutTab {
+    #[default]
+    Spells,
+    Items,
+}
+
 /// What the server said about the conquest, as the window shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ConquestState {
@@ -128,6 +137,8 @@ pub struct GameState {
     pub merchant_tax: Option<u64>,
     /// The shortcut bar the server filled (`OrA`, `OrR`): place, model and effects.
     pub shortcuts: std::collections::BTreeMap<u32, (u32, String)>,
+    /// The page of the shortcut bar in view.
+    pub shortcut_tab: ShortcutTab,
     /// The lines of the book of artisans the server sent (`EJ`).
     pub book: Vec<String>,
     /// The fights of the map and the options their chiefs set (`fL`, `fD`, `Go`).
@@ -248,6 +259,7 @@ impl GameState {
             stand: None,
             merchant_tax: None,
             shortcuts: Default::default(),
+            shortcut_tab: ShortcutTab::default(),
             book: Vec::new(),
             fights: Default::default(),
             infos: Vec::new(),
@@ -321,6 +333,8 @@ impl GameState {
         if let S::FightJoined(j) = m {
             self.fight = Some(FightState::new(j.clone(), self.me.unwrap_or_default()));
             self.shown_path.clear();
+            // a fight opens the spells of the bar
+            self.shortcut_tab = ShortcutTab::Spells;
         }
         if let Some(f) = &mut self.fight {
             if let S::MapActors(v) = m {
@@ -342,6 +356,8 @@ impl GameState {
             // after the end of my fight the server waits for the game to be created again before it sends the map
             if let S::FightEnded { .. } = m {
                 out.push(Output::Send(C::CreateGame(1)));
+                // the fight is over: the bar goes back to the items
+                self.shortcut_tab = ShortcutTab::Items;
                 // what the fight gave me stays in the log, since the map comes back at once
                 let mine = f.end.as_ref().and_then(|e| e.entries.iter().find(|x| x.id == f.me)).cloned();
                 if let Some(mine) = mine {
@@ -812,6 +828,7 @@ impl GameState {
             S::FightLeft => {
                 // out of the fight before it began: the server waits for the game to be created again
                 self.fight = None;
+                self.shortcut_tab = ShortcutTab::Items;
                 out.push(Output::Send(C::CreateGame(1)));
             }
             S::Spells(f) => {
@@ -1162,6 +1179,19 @@ impl GameState {
         }
     }
 
+    /// The bag object an item place of the bar stands for: the one with its model and effects, not worn. None when
+    /// the object is used up (the place keeps its model, as the server keeps it).
+    pub fn shortcut_item(&self, place: u32) -> Option<&retro_protocol::inventory::CarriedItem> {
+        let (model, effects) = self.shortcuts.get(&place)?;
+        self.items.values().find(|i| i.model == *model && i.effects == *effects && i.position.is_none())
+    }
+
+    /// The object a click on an item place uses, when the bag's use applies to it (`UseItem`).
+    pub fn shortcut_use(&self, place: u32) -> Option<u32> {
+        let item = self.shortcut_item(place)?;
+        (crate::character::item_action(self, item) == crate::character::ItemAction::Use).then_some(item.id)
+    }
+
     /// In a fight, the confirm key: ready in placement, pass in my turn.
     pub fn fight_confirm(&mut self) -> Vec<Output> {
         let Some(f) = &self.fight else { return vec![] };
@@ -1287,5 +1317,60 @@ impl GameState {
             Some(map) => crate::render2d::render(&logical, &map.plain, &map.grid, rec, width, height, offset),
             None => Scene::new(width, height, crate::render2d::MAP_BACKGROUND),
         }
+    }
+}
+
+#[cfg(test)]
+mod shortcut_bar_tests {
+    use super::*;
+    use retro_protocol::fight::FightJoin;
+    use retro_protocol::inventory::CarriedItem;
+
+    fn join() -> S {
+        S::FightJoined(FightJoin { state: 2, cancel_button: true, duel: false, spectator: false, time_ms: 0, kind: 4 })
+    }
+
+    fn bag_item(id: u32, model: u32, effects: &str) -> CarriedItem {
+        CarriedItem { id, model, quantity: 1, position: None, effects: effects.into() }
+    }
+
+    #[test]
+    fn the_bar_starts_on_the_spells_and_a_fight_opens_them_while_its_end_turns_to_the_items() {
+        let mut game = GameState::new(7);
+        assert_eq!(game.shortcut_tab, ShortcutTab::Spells, "the spells page is the one drawn first");
+        game.shortcut_tab = ShortcutTab::Items;
+        game.apply(&join());
+        assert_eq!(game.shortcut_tab, ShortcutTab::Spells, "entering a fight shows the spells");
+        game.shortcut_tab = ShortcutTab::Items;
+        game.apply(&S::FightEnded { duration_ms: Some(9), raw: "9|5|0".into() });
+        assert_eq!(game.shortcut_tab, ShortcutTab::Items, "the end of the fight shows the items");
+    }
+
+    #[test]
+    fn leaving_a_fight_before_it_began_also_shows_the_items() {
+        let mut game = GameState::new(7);
+        game.apply(&join());
+        game.apply(&S::FightLeft);
+        assert_eq!(game.shortcut_tab, ShortcutTab::Items);
+    }
+
+    #[test]
+    fn an_item_place_stands_for_the_bag_object_with_its_model_and_effects_and_uses_it() {
+        let mut game = GameState::new(7);
+        game.apply(&S::ShortcutAdded { place: 3, model: 4001, effects: "a#1".into() });
+        assert_eq!(
+            game.shortcut_item(3),
+            None,
+            "no object in the bag: the place keeps its model and shows nothing to use"
+        );
+        game.items.insert(9, bag_item(9, 4002, "a#1"));
+        game.items.insert(10, bag_item(10, 4001, ""));
+        game.items.insert(11, bag_item(11, 4001, "a#1"));
+        game.item_kinds.insert(4001, 33);
+        assert_eq!(game.shortcut_item(3).map(|i| i.id), Some(11), "the model and the effects must both match");
+        assert_eq!(game.shortcut_use(3), Some(11), "a usable object is used the way the bag does");
+        game.item_kinds.insert(4001, 1);
+        assert_eq!(game.shortcut_use(3), None, "an object the bag would wear is not used from the bar");
+        assert_eq!(game.shortcut_use(4), None, "an empty place uses nothing");
     }
 }
